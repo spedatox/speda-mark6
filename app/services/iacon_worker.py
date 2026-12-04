@@ -309,6 +309,13 @@ class Orion:
     async def drain(self, context, *, limit=None, library_only=False):
         if (not self.enabled and not library_only) or self.lock.locked():
             return {"status": "disabled_or_busy", "processed": 0}
+        if not library_only:
+            sem = getattr(getattr(self.catalogue, "store", None), "semantic", None)
+            if sem is not None and sem.enabled:
+                try:
+                    await sem.backfill_user(context.user_id, unit_batch=128, source_batch=128, max_rounds=6)
+                except Exception:
+                    pass
         _, policy = await self.budget.policy(context.user_id)
         if policy.paused:
             return {"status": "paused", "processed": 0}

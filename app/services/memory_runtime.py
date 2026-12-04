@@ -12,7 +12,7 @@ from app.schemas.memory_runtime import Deadline, EvidenceSection, MemoryPacket, 
 from app.services.memory_store import fold
 from app.services.semantic_index import rrf_fuse, mmr_order
 from app.services.memory_query import (
-    conversation_content, query_terms, turn_query, withdrawal_reply,
+    async_turn_query, conversation_content, query_terms, turn_query, withdrawal_reply,
 )
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ class MemoryRuntime:
     async def prepare(self, context) -> MemoryPacket:
         if withdrawal_reply(context):
             return MemoryPacket(request_id=context.request_id, user_id=context.user_id)
-        query = turn_query(context)
+        query = await async_turn_query(context)
         owner_chat = context.triggered_by == "user"
         personal_job = (context.triggered_by == "n8n" and context.trigger_payload.get("automation_key")
                         and (context.trigger_payload.get("include_attention_digest")
@@ -138,20 +138,34 @@ class MemoryRuntime:
 
         try:
             async with asyncio.timeout(deadline.remaining()):
+                terms = query_terms(query)
+                query_vec = None
+                if not reference_ids and terms and getattr(self.store, "semantic", None) and self.store.semantic.enabled:
+                    query_vec = await self.store.semantic.embed_query(query)
                 async with self.store.reader(deadline) as db:
-                    result = await search_archive(db, context, query, limit=4, recent=True, continuity=True,
-                                                  reference_ids=reference_ids)
+                    anchor_sessions: list[int] = []
+                    anchor_mids: list[int] = []
+                    if not reference_ids and terms:
+                        if hasattr(self.store, "matching_episode_anchors"):
+                            anchor_sessions, anchor_mids = await self.store.matching_episode_anchors(
+                                db, context.user_id, terms, query_vec=query_vec, limit=12
+                            )
+                        else:
+                            anchor_sessions = await self.store.matching_sessions(db, context.user_id, terms)
+                    result = await search_archive(
+                        db, context, query, limit=4, recent=True, continuity=True,
+                        reference_ids=reference_ids, anchor_message_ids=anchor_mids,
+                    )
                     rows = result.get("results", [])
                     coverage = result.get("coverage") or ("matched" if rows else "no_match")
-                    if rows or coverage in {"greeting", "private_conversation_withheld"} or reference_ids or not query_terms(query):
+                    if rows or coverage in {"greeting", "private_conversation_withheld"} or reference_ids or not terms:
                         return finish(rows, coverage)
-                    # Indexed source hits can suggest older sessions. Hydration enforces
-                    # owner, audience, project and original input boundary again.
-                    sessions = await self.store.matching_sessions(db, context.user_id, query_terms(query))
-                    if not sessions:
+                    if not anchor_sessions:
                         return finish([], "no_match")
-                    indexed = await search_archive(db, context, query, limit=4, recent=True, continuity=True,
-                                                   session_ids=sessions)
+                    indexed = await search_archive(
+                        db, context, query, limit=4, recent=True, continuity=True,
+                        session_ids=anchor_sessions,
+                    )
                     rows = indexed.get("results", [])
                     return finish(rows, "indexed_episode" if rows else "no_match")
         except Exception as exc:
@@ -163,7 +177,7 @@ class MemoryRuntime:
         if context.triggered_by not in {"user", "n8n"} or not ids or "memory_lookup" not in (context.allowed_tools or ()):
             return []
         seconds = min(2.5, self.prepare_timeout, max(0, 12 - context.memory_budget.elapsed_seconds))
-        rows, _, _ = await self._recent(context, turn_query(context), seconds, reference_ids=ids)
+        rows, _, _ = await self._recent(context, await async_turn_query(context), seconds, reference_ids=ids)
         return rows
 
     async def lookup(self, context, query: str, *, source_ids=(), as_of=None) -> MemoryPacket:
@@ -172,7 +186,7 @@ class MemoryRuntime:
             packet.omissions = ["Routine memory lookup budget exhausted; use the evidence already supplied."]
             return packet
         context.memory_budget.lookup_batches += 1
-        return await self._read(context, turn_query(context, query), automatic=False, source_ids=source_ids, as_of=as_of)
+        return await self._read(context, await async_turn_query(context, query), automatic=False, source_ids=source_ids, as_of=as_of)
 
     async def _read(self, context, query, *, automatic, source_ids=(), as_of=None, reserved_bytes=0):
         started = monotonic()
@@ -190,7 +204,25 @@ class MemoryRuntime:
                     if re.search(rf"(?:^(?:hey|hi|hello|selam|merhaba)?\s*{re.escape(aid_term)}\b|\b{re.escape(aid_term)}[\s?!.,]*$)", primary_folded):
                         terms = [t for t in terms if t != aid_term]
                 result = await self.store.read(context, terms, source_ids=source_ids,
-                                               include_recent=automatic, deadline=deadline, raw_query=query)
+                                               include_recent=automatic, deadline=deadline, raw_query=query, as_of=as_of)
+                if not source_ids:
+                    from app.services.episodic_cortex import _MARKDOWN_KV_LINE, classify_enrollment_intent, prewarm_vectors
+                    await prewarm_vectors(queries=[query])
+                    if classify_enrollment_intent(query):
+                        sec_passages: list[str] = []
+                        for unit in result.get("units", ()):
+                            for sec in unit.get("sections", ()):
+                                if sec.get("attribution") != "canonical_record" or sec.get("historical"):
+                                    continue
+                                txt = sec.get("text", "")
+                                if unit.get("kind") == "core":
+                                    sec_passages.extend(
+                                        s.strip() for s in re.split(r"\n|(?<=[.!?])\s+", txt) if len(s.strip()) >= 8
+                                    )
+                                if unit.get("kind") != "person":
+                                    sec_passages.extend(m.group(0).strip() for m in _MARKDOWN_KV_LINE.finditer(txt))
+                        if sec_passages:
+                            await prewarm_vectors(passages=sec_passages)
             self._ready = True
             packet.publication_epoch = result["epoch"]
             packet.source_boundary = result["boundary"]
@@ -486,7 +518,17 @@ class MemoryRuntime:
                         else:
                             evidence = checked
                         field_candidates.append((field, rank, evidence, unit["key"], unit["title"], unit["revision"]))
-                iacon_bonus = (150 if not checked.historical else -120) if unit["key"].startswith("iacon:") else 0
+                valid_at_as_of = bool(
+                    as_of is not None
+                    and (checked.valid_from is not None or checked.valid_until is not None)
+                    and (checked.valid_from is None or checked.valid_from <= today)
+                    and (checked.valid_until is None or checked.valid_until > today)
+                )
+                effective_hist = (
+                    (bool(checked.historical) or bool(checked.valid_until and checked.valid_until <= today))
+                    and not valid_at_as_of
+                )
+                iacon_bonus = (150 if not effective_hist else -120) if unit["key"].startswith("iacon:") else 0
                 dossier_heading_bonus = 40 if (unit["kind"] == "core" and re.match(r"\s*#{1,6}\s*DOSSIER:", section["text"], re.I)) else 0
                 identity_bonus = 50 if unit["kind"] == "person" and (exact or family_match) and data_is_identity(section["text"]) else 0
                 try:
@@ -513,13 +555,16 @@ class MemoryRuntime:
                 living = (automatic and not relation_matched and bool(terms) and unit["kind"] == "situation"
                           and not unit["key"].startswith("iacon:") and not section.get("historical"))
                 ppr_score = float(ppr_record_scores.get(unit["key"][6:], 0.0)) if unit["key"].startswith("iacon:") else 0.0
-                sem_hit = sem_score >= 0.26 and not checked.historical
+                sem_hit = sem_score >= (0.34 if effective_hist else 0.26)
                 ppr_hit = ppr_score >= 0.02
                 if unit["kind"] != "core" and not living and not family_match and not exact and not relevance and not title_relevance and not sem_hit and not ppr_hit:
                     continue
-                lex_score = score + iacon_bonus + dossier_heading_bonus + min(relevance, 10) + 10 * title_relevance + identity_bonus + recency_bonus
+                if as_of is not None and checked.valid_until and checked.valid_until <= today and not relevance and not exact and sem_score < 0.45:
+                    continue
+                as_of_bonus = 180 if (valid_at_as_of and (relevance > 0 or sem_score >= 0.28)) else 0
+                lex_score = score + iacon_bonus + dossier_heading_bonus + as_of_bonus + min(relevance, 10) + 10 * title_relevance + identity_bonus + recency_bonus
                 vec_ref = ("unit", unit_id_by_key.get(unit["key"]), sidx)
-                candidates.append((lex_score, sem_score, ppr_score, bool(checked.historical), checked.attribution, vec_ref,
+                candidates.append((lex_score, sem_score, ppr_score, effective_hist, checked.attribution, vec_ref,
                     unit["key"], unit["title"], section, unit["revision"]))
         for alias, keys in matched_aliases.items():
             if len(keys) > 1:
@@ -540,7 +585,8 @@ class MemoryRuntime:
             context_match = any(t in prior_body for t in terms)
             relevant = sum(t in body or t in prior_body for t in terms)
             sem_score = float(sem_source_scores.get(source["id"], 0.0))
-            sem_hit = sem_score >= 0.26 and not source["provenance"].get("historical")
+            src_hist = bool(source["provenance"].get("historical"))
+            sem_hit = sem_score >= (0.34 if src_hist else 0.26)
             fresh_pending = source["role"] == "owner" and source.get("recent") and source["outcome"] not in {"accepted", "valid_empty", "source_only"}
             if not relevant and terms and source["id"] not in requested_sources and not fresh_pending and not sem_hit:
                 continue
@@ -596,8 +642,10 @@ class MemoryRuntime:
                     base += 0.045  # Direct owner-anchored identity clause match
                 elif lex_sc >= 300:
                     base += 0.015  # Exact identity / explicit relation anchor
+                if as_of is not None and (sec_obj.get("valid_from") or sec_obj.get("valid_until")) and not is_hist and sem_sc >= 0.28:
+                    base += 0.025  # Explicit point-in-time interval bracketing as_of
                 if is_hist and ppr_sc == 0.0:
-                    base *= 0.35
+                    base *= (0.72 if sem_sc >= 0.42 else 0.35)
                 if attr == "quoted_material":
                     base *= 0.75
                 vec = None
@@ -655,7 +703,8 @@ class MemoryRuntime:
         # Guarantee a hard evidence floor (45% of available budget) so states + narratives never starve evidence.
         evidence_reserve = int(available * 0.45) if candidates else 0
         non_evidence_cap = max(0, available - selected - evidence_reserve)
-        has_auto = bool(result.get("autobiographical_narratives") or result.get("associative_chains"))
+        auto_narratives = result.get("autobiographical_narratives", ()) if automatic else ()
+        has_auto = bool(auto_narratives or result.get("associative_chains"))
         state_budget = int(non_evidence_cap * (0.48 if has_auto else 1.0))
         selected += self._select_current_states(
             packet, result.get("current_states", ()), budget=budget,
@@ -665,7 +714,7 @@ class MemoryRuntime:
         auto_budget = max(0, available - selected - evidence_reserve)
         selected += self._select_autobiographical_context(
             packet,
-            narratives=result.get("autobiographical_narratives", ()),
+            narratives=auto_narratives,
             chains=result.get("associative_chains", ()),
             budget=budget,
             available=auto_budget,

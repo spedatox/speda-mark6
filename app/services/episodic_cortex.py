@@ -6,12 +6,14 @@ n-gram typo resilience, and smooth temporal decay.
 """
 from __future__ import annotations
 
+import asyncio
 from collections import Counter, OrderedDict
 from datetime import datetime, time, timedelta, timezone
 import math
 import os
 import re
 import threading
+from typing import Iterable
 
 import numpy as np
 
@@ -270,7 +272,7 @@ def _cached_query_vec(text: str) -> np.ndarray | None:
         return None
     with _VEC_CACHE_LOCK:
         _QUERY_VEC_CACHE[key] = vec
-        while len(_QUERY_VEC_CACHE) > 256:
+        while len(_QUERY_VEC_CACHE) > 512:
             _QUERY_VEC_CACHE.popitem(last=False)
     return vec
 
@@ -291,9 +293,65 @@ def _cached_passage_vec(text: str) -> np.ndarray | None:
         return None
     with _VEC_CACHE_LOCK:
         _PASSAGE_VEC_CACHE[key] = vec
-        while len(_PASSAGE_VEC_CACHE) > 512:
+        while len(_PASSAGE_VEC_CACHE) > 4096:
             _PASSAGE_VEC_CACHE.popitem(last=False)
     return vec
+
+
+def warm_episodic_cortex_sync() -> None:
+    """Pre-compute prototype and intent matrices on a worker thread (zero foreground stall)."""
+    if not _semantic_enabled():
+        return
+    _prototype_matrix()
+    _intent_prototypes()
+
+
+def _prewarm_batch_sync(missing_queries: list[str], missing_passages: list[str]) -> None:
+    if not _semantic_enabled():
+        return
+    warm_episodic_cortex_sync()
+    combined: list[str] = []
+    seen: set[str] = set()
+    for item in (*missing_queries, *missing_passages):
+        if item not in seen:
+            seen.add(item)
+            combined.append(item)
+    if not combined:
+        return
+    try:
+        from app.services.semantic_index import NeuralEmbedder
+        mat = NeuralEmbedder.shared().embed_passages_sync(combined)
+    except Exception:
+        return
+    vec_map = {text: mat[idx] for idx, text in enumerate(combined)}
+    with _VEC_CACHE_LOCK:
+        for q in missing_queries:
+            if q in vec_map:
+                _QUERY_VEC_CACHE[q] = vec_map[q]
+                _QUERY_VEC_CACHE.move_to_end(q)
+        while len(_QUERY_VEC_CACHE) > 512:
+            _QUERY_VEC_CACHE.popitem(last=False)
+        for p in missing_passages:
+            if p in vec_map:
+                _PASSAGE_VEC_CACHE[p] = vec_map[p]
+                _PASSAGE_VEC_CACHE.move_to_end(p)
+        while len(_PASSAGE_VEC_CACHE) > 4096:
+            _PASSAGE_VEC_CACHE.popitem(last=False)
+
+
+async def prewarm_vectors(*, queries: Iterable[str] = (), passages: Iterable[str] = ()) -> None:
+    """Batch-embed any cache-miss queries/passages off the asyncio event loop."""
+    if not _semantic_enabled():
+        return
+    q_keys = [q[:1500] for q in queries if isinstance(q, str) and q.strip()]
+    p_keys = [p[:1500] for p in passages if isinstance(p, str) and p.strip()]
+    need_protos = _PROTOTYPE_MATRIX is None or _INTENT_PROTOTYPES is None
+    with _VEC_CACHE_LOCK:
+        missing_q = list(dict.fromkeys(k for k in q_keys if k not in _QUERY_VEC_CACHE))
+        missing_p = list(dict.fromkeys(k for k in p_keys if k not in _PASSAGE_VEC_CACHE))
+    if not missing_q and not missing_p and not need_protos:
+        return
+    await asyncio.to_thread(_prewarm_batch_sync, missing_q, missing_p)
 
 
 def _prototype_matrix() -> tuple[list[str], np.ndarray] | None:
@@ -380,6 +438,8 @@ def hybrid_episode_score(
     query_concepts: Counter[str] | None = None,
     idf: dict[str, float] | None = None,
     age_hours: float = 0.0,
+    query_vec: np.ndarray | None = None,
+    passage_vec: np.ndarray | None = None,
 ) -> float:
     """Compute genuine neural semantic + lexical + char-ngram + temporal episode score."""
     folded_ep = fold(episode_text)
@@ -405,8 +465,8 @@ def hybrid_episode_score(
 
     # 3. Genuine multilingual neural dense cosine similarity
     neural_sim = 0.0
-    q_vec = _cached_query_vec(query)
-    ep_vec = _cached_passage_vec(episode_text[:1500]) if q_vec is not None else None
+    q_vec = query_vec if query_vec is not None else _cached_query_vec(query)
+    ep_vec = passage_vec if passage_vec is not None else (_cached_passage_vec(episode_text[:1500]) if q_vec is not None else None)
     if q_vec is not None and ep_vec is not None:
         neural_sim = float(np.dot(q_vec, ep_vec))
 

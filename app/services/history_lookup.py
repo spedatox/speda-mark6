@@ -12,12 +12,15 @@ from app.models.coordination import AgentStep, Room, RoomEvent
 from app.models.iacon import IaconSourceRetirement
 from app.services.lexical import fold
 from app.services.episodic_cortex import (
+    _cached_passage_vec,
+    _cached_query_vec,
     char_ngrams,
     concept_vector,
     detect_named_peer,
     detect_temporal_window,
     hybrid_episode_score,
     is_unanchored_or_implicit_opening,
+    prewarm_vectors,
 )
 
 
@@ -66,6 +69,7 @@ async def search_archive(
     continuity=False,
     reference_ids=(),
     session_ids=(),
+    anchor_message_ids=(),
 ):
     ranked = recent or episode
     if ranked:
@@ -232,6 +236,7 @@ async def search_archive(
     if after and before and date.fromisoformat(after) > date.fromisoformat(before):
         return {"status": "invalid_date", "detail": "The date range is reversed."}
 
+    base_stmt = stmt
     if terms and not recent:
         if db.bind.dialect.name == "postgresql":
             scope = stmt.with_only_columns(Message.id, Message.content).cte("archive_scope").prefix_with("MATERIALIZED")
@@ -245,6 +250,27 @@ async def search_archive(
 
     candidate_limit = 72 if recent else 80
     candidates = list((await db.execute(stmt.order_by(Message.id.desc()).limit(candidate_limit + 1))).all())
+    if ranked and anchor_message_ids and cursor is None and not reference_ids and not session_ids:
+        existing_mids = {m.id for m, _ in candidates[:candidate_limit]}
+        expanded_anchor_ids: set[int] = set()
+        for amid in anchor_message_ids[:16]:
+            if isinstance(amid, int) and amid > 0:
+                for offset in (-1, 0, 1, 2):
+                    if amid + offset > 0 and (amid + offset) not in existing_mids:
+                        expanded_anchor_ids.add(amid + offset)
+        if expanded_anchor_ids:
+            extra_candidates = list((await db.execute(
+                base_stmt.where(Message.id.in_(sorted(expanded_anchor_ids))).order_by(Message.id.desc()).limit(48)
+            )).all())
+            if extra_candidates:
+                merged_by_id = {m.id: (m, s) for m, s in candidates[:candidate_limit]}
+                for m, s in extra_candidates:
+                    merged_by_id.setdefault(m.id, (m, s))
+                has_extra_page = len(candidates) > candidate_limit
+                candidates = [merged_by_id[mid] for mid in sorted(merged_by_id.keys(), reverse=True)]
+                candidate_limit = len(candidates)
+                if has_extra_page:
+                    candidates.append(candidates[-1])
     if not candidates:
         return {"status": "success", "results": [], "has_more": False, "next_before_message_id": None}
 
@@ -306,12 +332,11 @@ async def search_archive(
     )
 
     score_candidates = ranked and not reference_ids
-    q_ngrams = char_ngrams(query) if score_candidates else None
-    q_concepts = concept_vector(query) if score_candidates else None
     now_utc = local_now.astimezone(timezone.utc)
 
     results = []
     ranks = {}
+    pending_scores: list[tuple[int, str, float]] = []
     consumed = None
     for message, session in candidates[:candidate_limit]:
         consumed = message.id
@@ -376,16 +401,30 @@ async def search_archive(
                 msg_time = msg_time.replace(tzinfo=timezone.utc)
             age_hours = max(0.0, (now_utc - msg_time).total_seconds() / 3600.0)
             title_prefix = f"{session.title or ''} " if session.title else ""
-            ranks[message.id] = hybrid_episode_score(
+            pending_scores.append((message.id, title_prefix + text, age_hours))
+        elif not ranked and len(results) >= min(8, max(1, limit)):
+            break
+
+    if score_candidates and pending_scores:
+        await prewarm_vectors(
+            queries=[query],
+            passages=[ep_text[:1500] for _, ep_text, _ in pending_scores],
+        )
+        q_ngrams = char_ngrams(query)
+        q_concepts = concept_vector(query)
+        q_vec = _cached_query_vec(query)
+        for mid, ep_text, age_hours in pending_scores:
+            p_vec = _cached_passage_vec(ep_text[:1500]) if q_vec is not None else None
+            ranks[mid] = hybrid_episode_score(
                 query,
                 terms,
-                title_prefix + text,
+                ep_text,
                 query_ngrams=q_ngrams,
                 query_concepts=q_concepts,
                 age_hours=age_hours,
+                query_vec=q_vec,
+                passage_vec=p_vec,
             )
-        elif not ranked and len(results) >= min(8, max(1, limit)):
-            break
 
     more = bool(candidates and (consumed != candidates[-1][0].id or len(candidates) > candidate_limit))
     if ranked:

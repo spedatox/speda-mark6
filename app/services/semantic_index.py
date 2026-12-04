@@ -192,7 +192,7 @@ def mmr_order(
 class _MatrixBucket:
     """In-memory normalized float32 matrix for one `(user_id, target_kind)`."""
 
-    __slots__ = ("keys", "key_to_idx", "hashes", "matrix", "loaded")
+    __slots__ = ("keys", "key_to_idx", "hashes", "matrix", "loaded", "ephemeral_marker")
 
     def __init__(self, dims: int = DEFAULT_DIMS):
         self.keys: list[tuple[int, int]] = []
@@ -200,6 +200,7 @@ class _MatrixBucket:
         self.hashes: dict[tuple[int, int], str] = {}
         self.matrix: np.ndarray = np.zeros((0, dims), dtype=np.float32)
         self.loaded: bool = False
+        self.ephemeral_marker: tuple[int, int] | None = None
 
     def rebuild(self, rows: list[tuple[tuple[int, int], str, np.ndarray]], dims: int = DEFAULT_DIMS) -> None:
         self.keys = [k for k, _, _ in rows]
@@ -298,7 +299,13 @@ class SemanticIndex:
         if not self.enabled:
             return
         try:
-            await asyncio.to_thread(self.embedder.warm_sync)
+            from app.services.episodic_cortex import warm_episodic_cortex_sync
+
+            def _warm_all():
+                self.embedder.warm_sync()
+                warm_episodic_cortex_sync()
+
+            await asyncio.to_thread(_warm_all)
         except Exception:
             logger.exception("semantic_embedder_warm_failed")
 
@@ -464,18 +471,76 @@ class SemanticIndex:
         await self._upsert_rows(db, rows)
         return len(rows)
 
-    async def sync_recent_sources(self, db, user_id: int, *, scan_limit: int = 300, max_new: int = 64) -> int:
-        """Incrementally embed recent active owner sources and purge revoked ones."""
+    async def sync_recent_sources(self, db, user_id: int, *, scan_limit: int = 2000, max_new: int = 256) -> int:
+        """Incrementally embed active owner sources across the full archive and purge revoked/retired ones."""
         if not self.enabled:
             return 0
+        from sqlalchemy import and_, or_
+        from app.models.iacon import IaconSourceRetirement
+
         bucket = await self._ensure_loaded(db, user_id, "source")
-        sources = (await db.execute(select(MemoryChange).where(
+        # Purge stale model-version, revoked, or retired source embeddings
+        retired_subq = select(IaconSourceRetirement.source_id).where(IaconSourceRetirement.user_id == user_id)
+        revoked_subq = select(MemoryChange.id).where(MemoryChange.user_id == user_id, MemoryChange.revoked.is_(True))
+        stale_sids = list((await db.scalars(select(MemoryEmbedding.target_id).where(
+            MemoryEmbedding.user_id == user_id,
+            MemoryEmbedding.target_kind == "source",
+            or_(
+                MemoryEmbedding.model_id != self.model_id,
+                MemoryEmbedding.target_id.in_(retired_subq),
+                MemoryEmbedding.target_id.in_(revoked_subq),
+            ),
+        ))).all())
+        if stale_sids:
+            await db.execute(delete(MemoryEmbedding).where(
+                MemoryEmbedding.user_id == user_id,
+                MemoryEmbedding.target_kind == "source",
+                or_(
+                    MemoryEmbedding.model_id != self.model_id,
+                    MemoryEmbedding.target_id.in_(stale_sids),
+                ),
+            ))
+            for sid in set(stale_sids):
+                bucket.remove_target(sid)
+
+        recent_sources = (await db.execute(select(MemoryChange).where(
             MemoryChange.user_id == user_id,
             MemoryChange.source_role == "owner",
             MemoryChange.revoked.is_(False),
-        ).order_by(MemoryChange.id.desc()).limit(scan_limit))).scalars().all()
+            MemoryChange.id.notin_(retired_subq),
+        ).order_by(MemoryChange.id.desc()).limit(min(256, scan_limit)))).scalars().all()
+
+        seen_ids = {s.id for s in recent_sources}
+        candidates = list(recent_sources)
+        if len(candidates) < scan_limit:
+            unembedded_stmt = (
+                select(MemoryChange)
+                .outerjoin(
+                    MemoryEmbedding,
+                    and_(
+                        MemoryEmbedding.user_id == MemoryChange.user_id,
+                        MemoryEmbedding.target_kind == "source",
+                        MemoryEmbedding.target_id == MemoryChange.id,
+                        MemoryEmbedding.model_id == self.model_id,
+                    ),
+                )
+                .where(
+                    MemoryChange.user_id == user_id,
+                    MemoryChange.source_role == "owner",
+                    MemoryChange.revoked.is_(False),
+                    MemoryChange.id.notin_(retired_subq),
+                    MemoryEmbedding.id.is_(None),
+                )
+                .order_by(MemoryChange.id.desc())
+                .limit(scan_limit)
+            )
+            for src in (await db.execute(unembedded_stmt)).scalars().all():
+                if src.id not in seen_ids:
+                    seen_ids.add(src.id)
+                    candidates.append(src)
+
         pending: list[tuple[int, str, str]] = []
-        for src in sources:
+        for src in candidates:
             if not (src.content or "").strip() or (src.provenance or {}).get("iacon_record"):
                 continue
             passage = _source_passage_text(src)
@@ -505,14 +570,282 @@ class SemanticIndex:
         await self._upsert_rows(db, rows)
         return len(rows)
 
+    async def backfill_user(
+        self,
+        user_id: int,
+        *,
+        unit_batch: int = 128,
+        source_batch: int = 128,
+        max_rounds: int = 20,
+    ) -> dict:
+        """Incrementally persist missing unit and source embeddings without holding write locks during ONNX."""
+        if not self.enabled:
+            return {"units_embedded": 0, "sources_embedded": 0}
+        from sqlalchemy import and_, or_
+        from app.database import write_session
+        from app.models.iacon import IaconSourceRetirement
+
+        total_units = 0
+        total_sources = 0
+        for _ in range(max_rounds):
+            # 1. Read-only discovery of missing/stale unit & source passages
+            async with self.sessions() as rdb:
+                async with self._lock:
+                    u_bucket = await self._ensure_loaded(rdb, user_id, "unit")
+                    s_bucket = await self._ensure_loaded(rdb, user_id, "source")
+
+                units = (await rdb.execute(select(MemoryServingUnit).where(
+                    MemoryServingUnit.user_id == user_id
+                ))).scalars().all()
+                live_uids = {u.id for u in units}
+                stale_uids = {tid for tid, _ in u_bucket.keys if tid not in live_uids}
+                shrink_units: list[tuple[int, int]] = []
+                u_pending: list[tuple[int, int, str, str]] = []
+                for u in units:
+                    secs = u.sections or []
+                    if any(tid == u.id and sidx >= len(secs) for tid, sidx in u_bucket.keys):
+                        shrink_units.append((u.id, len(secs)))
+                    for sidx, sec in enumerate(secs):
+                        passage = _unit_passage_text(u.title, u.aliases, sec.get("text", ""))
+                        if not passage.strip():
+                            continue
+                        chash = _digest(f"{self.model_id}:{passage}")
+                        if u_bucket.hashes.get((u.id, sidx)) != chash:
+                            u_pending.append((u.id, sidx, chash, passage))
+                            if len(u_pending) >= unit_batch:
+                                break
+                    if len(u_pending) >= unit_batch:
+                        break
+
+                retired_subq = select(IaconSourceRetirement.source_id).where(IaconSourceRetirement.user_id == user_id)
+                revoked_subq = select(MemoryChange.id).where(MemoryChange.user_id == user_id, MemoryChange.revoked.is_(True))
+                stale_sids = list((await rdb.scalars(select(MemoryEmbedding.target_id).where(
+                    MemoryEmbedding.user_id == user_id,
+                    MemoryEmbedding.target_kind == "source",
+                    or_(
+                        MemoryEmbedding.model_id != self.model_id,
+                        MemoryEmbedding.target_id.in_(retired_subq),
+                        MemoryEmbedding.target_id.in_(revoked_subq),
+                    ),
+                ))).all())
+
+                unemb_sources = (await rdb.execute(
+                    select(MemoryChange)
+                    .outerjoin(
+                        MemoryEmbedding,
+                        and_(
+                            MemoryEmbedding.user_id == MemoryChange.user_id,
+                            MemoryEmbedding.target_kind == "source",
+                            MemoryEmbedding.target_id == MemoryChange.id,
+                            MemoryEmbedding.model_id == self.model_id,
+                        ),
+                    )
+                    .where(
+                        MemoryChange.user_id == user_id,
+                        MemoryChange.source_role == "owner",
+                        MemoryChange.revoked.is_(False),
+                        MemoryChange.id.notin_(retired_subq),
+                        MemoryEmbedding.id.is_(None),
+                    )
+                    .order_by(MemoryChange.id.desc())
+                    .limit(max(256, source_batch * 4))
+                )).scalars().all()
+
+                s_pending: list[tuple[int, str, str]] = []
+                for src in unemb_sources:
+                    if not (src.content or "").strip() or (src.provenance or {}).get("iacon_record"):
+                        continue
+                    passage = _source_passage_text(src)
+                    chash = _digest(f"{self.model_id}:{passage}")
+                    s_pending.append((src.id, chash, passage))
+                    if len(s_pending) >= source_batch:
+                        break
+
+            if not u_pending and not s_pending and not stale_uids and not shrink_units and not stale_sids:
+                break
+
+            # 2. Compute ONNX embeddings in worker thread with ZERO database locks held
+            u_vecs = await self.embedder.embed_passages([p for _, _, _, p in u_pending]) if u_pending else np.zeros((0, self.dims), dtype=np.float32)
+            s_vecs = await self.embedder.embed_passages([p for _, _, p in s_pending]) if s_pending else np.zeros((0, self.dims), dtype=np.float32)
+            now = datetime.now(timezone.utc)
+
+            # 3. Short bounded write transaction for persistence + bucket update
+            async with write_session(self.sessions) as wdb:
+                async with self._lock:
+                    u_bucket = await self._ensure_loaded(wdb, user_id, "unit")
+                    s_bucket = await self._ensure_loaded(wdb, user_id, "source")
+                    if stale_uids:
+                        await wdb.execute(delete(MemoryEmbedding).where(
+                            MemoryEmbedding.user_id == user_id,
+                            MemoryEmbedding.target_kind == "unit",
+                            MemoryEmbedding.target_id.in_(stale_uids),
+                        ))
+                        for tid in stale_uids:
+                            u_bucket.remove_target(tid)
+                    for uid, min_sec in shrink_units:
+                        await wdb.execute(delete(MemoryEmbedding).where(
+                            MemoryEmbedding.user_id == user_id,
+                            MemoryEmbedding.target_kind == "unit",
+                            MemoryEmbedding.target_id == uid,
+                            MemoryEmbedding.section_idx >= min_sec,
+                        ))
+                        u_bucket.remove_target(uid, min_section=min_sec)
+                    await wdb.execute(delete(MemoryEmbedding).where(
+                        MemoryEmbedding.user_id == user_id,
+                        MemoryEmbedding.target_kind == "unit",
+                        MemoryEmbedding.model_id != self.model_id,
+                    ))
+                    if stale_sids:
+                        await wdb.execute(delete(MemoryEmbedding).where(
+                            MemoryEmbedding.user_id == user_id,
+                            MemoryEmbedding.target_kind == "source",
+                            or_(
+                                MemoryEmbedding.model_id != self.model_id,
+                                MemoryEmbedding.target_id.in_(stale_sids),
+                            ),
+                        ))
+                        for sid in set(stale_sids):
+                            s_bucket.remove_target(sid)
+
+                    if u_pending:
+                        u_rows = []
+                        for (uid, sidx, chash, _), vec in zip(u_pending, u_vecs):
+                            u_rows.append({
+                                "user_id": user_id,
+                                "target_kind": "unit",
+                                "target_id": uid,
+                                "section_idx": sidx,
+                                "content_hash": chash,
+                                "model_id": self.model_id,
+                                "dims": self.dims,
+                                "vector": pack_vector(vec),
+                                "updated_at": now,
+                            })
+                            u_bucket.upsert((uid, sidx), chash, vec)
+                        await self._upsert_rows(wdb, u_rows)
+                        total_units += len(u_rows)
+
+                    if s_pending:
+                        s_rows = []
+                        for (sid, chash, _), vec in zip(s_pending, s_vecs):
+                            s_rows.append({
+                                "user_id": user_id,
+                                "target_kind": "source",
+                                "target_id": sid,
+                                "section_idx": 0,
+                                "content_hash": chash,
+                                "model_id": self.model_id,
+                                "dims": self.dims,
+                                "vector": pack_vector(vec),
+                                "updated_at": now,
+                            })
+                            s_bucket.upsert((sid, 0), chash, vec)
+                        await self._upsert_rows(wdb, s_rows)
+                        total_sources += len(s_rows)
+
+            if not u_pending and not s_pending:
+                break
+            await asyncio.sleep(0)
+        return {"units_embedded": total_units, "sources_embedded": total_sources}
+
     async def embed_query(self, query: str) -> np.ndarray | None:
         if not self.enabled or not (query or "").strip():
             return None
         try:
-            return await self.embedder.embed_query(query)
+            from app.services.episodic_cortex import _cached_query_vec, prewarm_vectors
+
+            await prewarm_vectors(queries=[query])
+            vec = _cached_query_vec(query)
+            return vec if vec is not None else await self.embedder.embed_query(query)
         except Exception:
             logger.exception("semantic_query_embed_failed")
             return None
+
+    async def embed_passages_cached(self, texts: list[str]) -> np.ndarray:
+        """Embed passages off-loop using the shared LRU vector cache."""
+        if not self.enabled or not texts:
+            return np.zeros((0, self.dims), dtype=np.float32)
+        from app.services.episodic_cortex import _cached_passage_vec, prewarm_vectors
+
+        await prewarm_vectors(passages=texts)
+        rows = []
+        for t in texts:
+            vec = _cached_passage_vec(t)
+            rows.append(vec if vec is not None else np.zeros(self.dims, dtype=np.float32))
+        return np.vstack(rows).astype(np.float32) if rows else np.zeros((0, self.dims), dtype=np.float32)
+
+    async def _ephemeral_sync_units(self, db, user_id: int, bucket: _MatrixBucket, *, max_new: int = 64) -> None:
+        """Embed any unindexed serving units into RAM only (strictly zero DB writes)."""
+        from sqlalchemy import func
+
+        count, max_id = (await db.execute(select(
+            func.count(MemoryServingUnit.id),
+            func.coalesce(func.max(MemoryServingUnit.id), 0),
+        ).where(MemoryServingUnit.user_id == user_id))).one()
+        marker = (int(count or 0), int(max_id or 0))
+        if bucket.ephemeral_marker == marker:
+            return
+        units = (await db.execute(select(MemoryServingUnit).where(
+            MemoryServingUnit.user_id == user_id
+        ).order_by(MemoryServingUnit.id.desc()).limit(128))).scalars().all()
+        pending: list[tuple[int, int, str, str]] = []
+        for u in units:
+            for sidx, sec in enumerate(u.sections or []):
+                if (u.id, sidx) in bucket.hashes:
+                    continue
+                passage = _unit_passage_text(u.title, u.aliases, sec.get("text", ""))
+                if not passage.strip():
+                    continue
+                chash = _digest(f"{self.model_id}:{passage}")
+                pending.append((u.id, sidx, chash, passage))
+                if len(pending) >= max_new:
+                    break
+            if len(pending) >= max_new:
+                break
+        if pending:
+            vecs = await self.embedder.embed_passages([p for _, _, _, p in pending])
+            for (uid, sidx, chash, _), vec in zip(pending, vecs):
+                bucket.upsert((uid, sidx), chash, vec)
+        if len(pending) < max_new:
+            bucket.ephemeral_marker = marker
+
+    async def _ephemeral_sync_sources(self, db, user_id: int, bucket: _MatrixBucket, *, max_new: int = 32) -> None:
+        """Embed newly captured owner sources into RAM only (strictly zero DB writes)."""
+        from sqlalchemy import func
+
+        count, max_id = (await db.execute(select(
+            func.count(MemoryChange.id),
+            func.coalesce(func.max(MemoryChange.id), 0),
+        ).where(
+            MemoryChange.user_id == user_id,
+            MemoryChange.source_role == "owner",
+            MemoryChange.revoked.is_(False),
+        ))).one()
+        marker = (int(count or 0), int(max_id or 0))
+        if bucket.ephemeral_marker == marker:
+            return
+        sources = (await db.execute(select(MemoryChange).where(
+            MemoryChange.user_id == user_id,
+            MemoryChange.source_role == "owner",
+            MemoryChange.revoked.is_(False),
+        ).order_by(MemoryChange.id.desc()).limit(64))).scalars().all()
+        pending: list[tuple[int, str, str]] = []
+        for src in sources:
+            if (src.id, 0) in bucket.hashes:
+                continue
+            if not (src.content or "").strip() or (src.provenance or {}).get("iacon_record"):
+                continue
+            passage = _source_passage_text(src)
+            chash = _digest(f"{self.model_id}:{passage}")
+            pending.append((src.id, chash, passage))
+            if len(pending) >= max_new:
+                break
+        if pending:
+            vecs = await self.embedder.embed_passages([p for _, _, p in pending])
+            for (sid, chash, _), vec in zip(pending, vecs):
+                bucket.upsert((sid, 0), chash, vec)
+        if len(pending) < max_new:
+            bucket.ephemeral_marker = marker
 
     async def search_units(
         self,
@@ -527,10 +860,7 @@ class SemanticIndex:
             return []
         async with self._lock:
             bucket = await self._ensure_loaded(db, user_id, "unit")
-            # Only perform bounded inline sync when the index is completely empty (e.g. fresh test DB or model swap).
-            # Ongoing unit updates are synced on publish() and bulk legacy backfill runs in background warm_search().
-            if bucket.matrix.shape[0] == 0:
-                await self.sync_units_for_user(db, user_id, max_new=32)
+            await self._ephemeral_sync_units(db, user_id, bucket, max_new=64)
             hits = bucket.search(query_vec, limit=limit, min_score=min_score)
         return [(tid, sidx, sc) for (tid, sidx), sc in hits]
 
@@ -547,8 +877,7 @@ class SemanticIndex:
             return []
         async with self._lock:
             bucket = await self._ensure_loaded(db, user_id, "source")
-            if bucket.matrix.shape[0] == 0:
-                await self.sync_recent_sources(db, user_id, scan_limit=64, max_new=16)
+            await self._ephemeral_sync_sources(db, user_id, bucket, max_new=32)
             hits = bucket.search(query_vec, limit=limit, min_score=min_score)
         return [(tid, sc) for (tid, _), sc in hits]
 

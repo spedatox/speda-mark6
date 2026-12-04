@@ -170,6 +170,31 @@ def _select_referent_sentence(prior: str, query: str) -> str:
     return substantive[0]
 
 
+async def async_turn_query(context, query=None) -> str:
+    """Non-blocking wrapper around turn_query that prewarms referent embeddings off-loop."""
+    history = conversation_content(context)
+    latest = next((i for i in range(len(history) - 1, -1, -1) if history[i][0] in {"user", "query"}), None)
+    value = query if query is not None else (history[latest][1] if latest is not None else "")
+    if latest is not None and referential(value):
+        cand_sentences: list[str] = []
+        for _, prior in reversed(history[max(0, latest - 6):latest]):
+            if not query_terms(prior):
+                continue
+            if referential(prior) and len(re.findall(r"\w+", fold(prior))) <= 3:
+                continue
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", prior[:1200].strip()) if s.strip()]
+            substantive = [s for s in sents if len(re.findall(r"\w+", fold(s))) > 3]
+            if len(substantive) > 1:
+                cand_sentences.extend(substantive)
+        if cand_sentences:
+            try:
+                from app.services.episodic_cortex import prewarm_vectors
+                await prewarm_vectors(queries=[value], passages=cand_sentences)
+            except Exception:
+                pass
+    return turn_query(context, query)
+
+
 def turn_query(context, query=None) -> str:
     if query is None and context.triggered_by == "n8n":
         payload = context.trigger_payload or {}

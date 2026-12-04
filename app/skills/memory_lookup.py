@@ -74,10 +74,18 @@ class MemoryLookupSkill(Skill):
             return await self._history(context,query,args)
         if args.get('operation','search')!='search':
             return '{"status":"unavailable","reason":"Personal retrieval uses search or an exact record_id"}'
-        return packet_json(await self.runtime.lookup(context, query, source_ids=ids))
+        as_of = None
+        if args.get("on_date") is not None:
+            from datetime import date
+            try:
+                as_of = date.fromisoformat(str(args["on_date"]))
+            except (TypeError, ValueError):
+                return '{"status":"unavailable","reason":"Use a valid YYYY-MM-DD on_date"}'
+        return packet_json(await self.runtime.lookup(context, query, source_ids=ids, as_of=as_of))
 
     async def _history(self, context, query, args):
         from app.services.history_lookup import search_archive
+        from app.services.memory_query import query_terms
         from app.schemas.memory_runtime import Deadline
         budget=context.memory_budget
         if budget.lookup_batches>=1: return '{"status":"budget_exhausted"}'
@@ -86,15 +94,26 @@ class MemoryLookupSkill(Skill):
         remaining = min(2.5, max(0, 5 - budget.elapsed_seconds))
         options = dict(after=args.get('after'), before=args.get('before'),
                        limit=args.get('limit', 6), cursor=args.get('before_message_id'))
+        is_episode = args.get('archive_strategy') == 'episode' and not options['cursor']
         can_try_recent = bool(query.strip() and context.run_id and not any(
             options[key] is not None for key in ('after', 'before', 'cursor')))
 
         async def read(seconds, *, recent=False):
             deadline = Deadline.after(seconds)
             async with asyncio.timeout(deadline.remaining()):
-                async with self.runtime.store.reader(deadline) as db:
+                store = self.runtime.store
+                q_vec = None
+                if (is_episode or recent) and query.strip() and getattr(store, 'semantic', None) and store.semantic.enabled:
+                    q_vec = await store.semantic.embed_query(query)
+                async with store.reader(deadline) as db:
+                    anchor_mids = ()
+                    if (is_episode or recent) and query.strip() and hasattr(store, 'matching_episode_anchors'):
+                        _, anchor_mids = await store.matching_episode_anchors(
+                            db, context.user_id, query_terms(query), query_vec=q_vec, limit=20
+                        )
                     return await search_archive(db, context, query, recent=recent,
-                                                episode=args.get('archive_strategy') == 'episode' and not options['cursor'],
+                                                episode=is_episode,
+                                                anchor_message_ids=anchor_mids,
                                                 **options)
 
         try:
