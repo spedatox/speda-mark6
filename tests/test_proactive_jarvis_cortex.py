@@ -777,7 +777,9 @@ async def test_temporal_life_states_expose_phase_and_date_bounds(jarvis_env):
         agent_id="speda",
         created_at=datetime.utcnow(),
         turns=[],
-        current_user_text="What does this week's plan look like?",
+        # An explicit ISO window keeps the test independent of the weekday it runs on
+        # ("this week" ends on Sunday, which excludes a trip starting two days later on a Saturday).
+        current_user_text=f"What does my plan look like from {today.isoformat()} to {(today + timedelta(days=3)).isoformat()}?",
     )
     packet = await runtime.prepare(ctx)
     states = json.loads(packet_json(packet))["current_states"]
