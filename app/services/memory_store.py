@@ -108,6 +108,8 @@ class MemoryStore:
         self.source_cache_bytes = 0
         self.postgres_search = PostgresMemorySearch()
         self.semantic = SemanticIndex(session_factory)
+        from app.services.archive_semantic import SemanticArchive
+        self.archive = SemanticArchive(session_factory, self.semantic)
         from app.services.associative_graph import AssociativeGraphIndex
         self.graph = AssociativeGraphIndex()
 
@@ -152,12 +154,21 @@ class MemoryStore:
                     # (required by deploy_production.py zero-mutation verification).
                     await self.semantic.warm()
                     from app.config import settings
+                    from app.models.user import User
+                    async with self.reader() as rdb:
+                        uids = list((await rdb.scalars(select(User.id).order_by(User.id))).all())
                     if settings.memory_capture_enabled:
-                        from app.models.user import User
-                        async with self.reader() as rdb:
-                            uids = list((await rdb.scalars(select(User.id).order_by(User.id))).all())
                         for uid in uids:
                             await self.semantic.backfill_user(uid, unit_batch=128, source_batch=128, max_rounds=40)
+                            for _ in range(8):
+                                if not await self.archive.backfill(uid):
+                                    break
+                                await asyncio.sleep(0)
+                            await self.archive.snapshot(uid)
+                    else:
+                        for uid in uids:
+                            async with self.reader() as rdb:
+                                await self.semantic.warm_local_index(rdb, uid)
                 except Exception:
                     pass
             self._warm_task = asyncio.create_task(_bg_warm())
@@ -276,16 +287,18 @@ class MemoryStore:
         async with self.reader(deadline) as db:
             if query_vec is not None and self.semantic.enabled:
                 try:
-                    sem_unit_hits = await self.semantic.search_units(db, context.user_id, query_vec, limit=32)
-                    sem_source_hits = await self.semantic.search_sources(db, context.user_id, query_vec, limit=24)
+                    sem_unit_hits = await self.semantic.search_units(db, context.user_id, query_vec, limit=32, deadline=deadline)
+                    sem_source_hits = await self.semantic.search_sources(db, context.user_id, query_vec, limit=24, deadline=deadline)
                     if not source_ids:
                         from app.services.episodic_cortex import classify_enrollment_intent, _cached_query_vec, prewarm_vectors
                         enroll_probe = "Academic major, degree program, transcript, or field of study"
-                        await prewarm_vectors(queries=[semantic_query, enroll_probe])
-                        if classify_enrollment_intent(semantic_query):
-                            prog_qvec = _cached_query_vec(enroll_probe)
+                        borrowed = semantic_query.partition("\n")[2].partition("\n")[0].strip()
+                        await prewarm_vectors(queries=[semantic_query, borrowed, enroll_probe],
+                                              timeout=deadline.remaining() / 3 if deadline else None)
+                        if classify_enrollment_intent(semantic_query, cache_only=True):
+                            prog_qvec = _cached_query_vec(enroll_probe, cache_only=True)
                             if prog_qvec is not None:
-                                extra_hits = await self.semantic.search_units(db, context.user_id, prog_qvec, limit=6)
+                                extra_hits = await self.semantic.search_units(db, context.user_id, prog_qvec, limit=6, deadline=deadline)
                                 sem_unit_hits = [*sem_unit_hits, *extra_hits]
                 except Exception:
                     sem_unit_hits, sem_source_hits = [], []
@@ -319,34 +332,22 @@ class MemoryStore:
                                             for pid, title, aliases, sections in people]
                 while len(self.catalog) > 16:
                     self.catalog.popitem(last=False)
-            from app.services.episodic_cortex import match_owner_relations
-            rel_query = (raw_query or "").strip() or " ".join(terms)
-            person_ids, name_terms, relation_ids = set(), set(), set()
-            named_candidates = []
-            for person_id, title, aliases, _rel_phrases in self.catalog[catalog_key]:
-                words = set(re.findall(r"\w+", fold(title + " " + " ".join(aliases))))
-                matches = words.intersection(terms)
-                if matches:
-                    named_candidates.append((person_id, matches))
-            if named_candidates:
-                # A shared surname must not flood a named person's dossier
-                # retrieval with every family member. Keep the most specific
-                # matches; a surname-only query remains explicitly ambiguous.
-                specificity = max(len(matches) for _, matches in named_candidates)
-                specific = [(pid, matches) for pid, matches in named_candidates if len(matches) == specificity]
-                person_ids.update(pid for pid, _ in specific)
-                frequencies = {term: sum(term in matches for _, matches in named_candidates)
-                               for _, matches in specific for term in matches}
-                rarest = min(frequencies.values())
-                name_terms.update(term for term, count in frequencies.items() if count == rarest)
-            if not name_terms and rel_query:
-                # A named person's relation is not automatically the owner's relation.
-                from app.services.episodic_cortex import prewarm_vectors
-                all_rel_phrases = [ph for _, _, _, phrases in self.catalog[catalog_key] for ph in phrases]
-                if all_rel_phrases:
-                    await prewarm_vectors(queries=[rel_query], passages=all_rel_phrases)
-                relation_ids = match_owner_relations(rel_query, self.catalog[catalog_key])
-            person_ids.update(relation_ids)
+            from app.services.episodic_cortex import match_owner_relations, prewarm_vectors
+            person_ids = set()
+            relation_ids = set()
+            # An explicit canonical name fences relationship traversal. A name
+            # match here never adds a ranked hit.
+            mentions = {part.split("'")[0].split("’")[0] for part in
+                        fold(semantic_query).translate(str.maketrans(".,!?()[]", "        ")).split()}
+            has_named_entity = any(mentions.intersection(fold(name).split())
+                                   for _, title, aliases, _ in self.catalog[catalog_key] for name in (title, *aliases))
+            if semantic_query and not has_named_entity:
+                relation_phrases = [phrase for _, _, _, phrases in self.catalog[catalog_key] for phrase in phrases]
+                if relation_phrases:
+                    await prewarm_vectors(queries=[semantic_query], passages=relation_phrases,
+                                          timeout=deadline.remaining() / 3 if deadline else None)
+                    relation_ids = match_owner_relations(semantic_query, self.catalog[catalog_key], cache_only=True)
+                    person_ids.update(relation_ids)
             units, hits = list(core), []
             state_candidates = []
             work_rows = []
@@ -355,7 +356,7 @@ class MemoryStore:
                 from app.services.memory_query import planning_window, turn_query
                 local_day = datetime.now(ZoneInfo(context.timezone)).date()
                 today = local_day.isoformat()
-                query = turn_query(context)
+                query = turn_query(context, cache_only=True)
                 start_day, end_day = planning_window(query, local_day)
                 # Explicit date-window or briefing flag — no hardcoded topic/domain keyword regexes.
                 explicit_window = (
@@ -394,7 +395,7 @@ class MemoryStore:
                         else f"{rec.title}: {rec.payload.get('summary', '')}".strip()
                         for _, rec in state_candidates
                     ]
-                    state_vecs = await self.semantic.embed_passages_cached(texts)
+                    state_vecs = await self.semantic.embed_passages_cached(texts, timeout=deadline.remaining() / 3 if deadline else None)
                     sims = (state_vecs @ query_vec).tolist() if state_vecs.shape[0] else [0.0] * len(state_candidates)
                     max_dated_sim = max(
                         (float(sim) for (_, rec), sim in zip(state_candidates, sims)
@@ -431,13 +432,6 @@ class MemoryStore:
                     MemoryServingUnit.user_id == context.user_id,
                     MemoryServingUnit.id.in_(sem_uids)
                 ))).scalars().all()
-            if terms:
-                focused_terms = sorted(name_terms) if name_terms else terms
-                units += await self._search(db, MemoryServingUnit, "units", context.user_id, focused_terms, limit)
-                hits += await self._search(db, MemoryChange, "sources", context.user_id, focused_terms, limit)
-                if name_terms:
-                    hits += await self._search(db, MemoryChange, "sources", context.user_id,
-                                               focused_terms, 12, recent=True)
             if sem_source_hits:
                 sem_sids = list(dict.fromkeys(sid for sid, _ in sem_source_hits))[:limit]
                 hits += (await db.execute(select(MemoryChange).where(
@@ -482,10 +476,7 @@ class MemoryStore:
                         "identity": identity,
                         "title": unit.title, "aliases": tuple(unit.aliases),
                         "revision": unit.revision, "sections": sections,
-                        "folded_title": fold(unit.title),
-                        "title_words": set(re.findall(r"\w+", fold(unit.title))),
-                        "section_search": [fold(s["text"]) for s in sections],
-                        "section_dates": [parsed_days(s["text"]) for s in sections]}
+                        "title_words": set(fold(unit.title).split())}
                 self.cache.move_to_end(key)
                 valid_units.append(self.cache[key])
             while len(self.cache) > self.cache_size:
@@ -581,8 +572,7 @@ class MemoryStore:
                 key = (context.user_id, s.id, s.content_hash)
                 if key not in self.source_cache:
                     spans = exact_sections(s)
-                    self.source_cache[key] = {"text": s.content, "folded_text": fold(s.content),
-                        "spans": spans, "span_search": [fold(span.text) for span in spans],
+                    self.source_cache[key] = {"text": s.content, "spans": spans,
                         "size": max(1, len(s.content.encode("utf-8"))*3)}
                     self.source_cache_bytes += self.source_cache[key]["size"]
                 cached = self.source_cache[key]
@@ -602,6 +592,13 @@ class MemoryStore:
                 for uid, sidx, sc in sem_unit_hits
                 if uid in key_by_unit_id
             }
+            sections_by_unit = {unit.id: unit.sections for unit in units}
+            semantic_section_scores = {
+                (key_by_unit_id[uid], section["source_id"], section["start"], section["end"]): score
+                for uid, index, score in sem_unit_hits
+                if uid in sections_by_unit and index < len(sections_by_unit[uid])
+                for section in (sections_by_unit[uid][index],)
+            }
             semantic_source_scores = {sid: sc for sid, sc in sem_source_hits}
 
             # --- Operation Iacon: Sparse Bi-Temporal PPR + Autobiographical Dreaming Narratives ---
@@ -612,7 +609,7 @@ class MemoryStore:
 
             if self.graph.enabled and semantic_query:
                 try:
-                    from app.services.associative_graph import TemporalScope, parse_structural_temporal_scope
+                    from app.services.associative_graph import TemporalScope
                     graph = await self.graph.load(db, context.user_id, epoch)
                     if graph.num_nodes > 0 and graph.num_edges > 0:
                         seed_weights: dict[str, float] = {}
@@ -620,19 +617,11 @@ class MemoryStore:
                             if ukey.startswith("iacon:"):
                                 rid = ukey[6:]
                                 seed_weights[rid] = max(seed_weights.get(rid, 0.0), float(sc))
-                        for rid in graph.match_aliases(semantic_query):
-                            seed_weights[rid] = max(seed_weights.get(rid, 0.0), 0.90)
-                        for u in units:
-                            if u.stable_key.startswith("iacon:") and u.kind != "core":
-                                rid = u.stable_key[6:]
-                                if rid not in seed_weights and any(t in u.routing_text for t in terms):
-                                    seed_weights[rid] = 0.50
                         if seed_weights:
-                            local_today = datetime.now(ZoneInfo(context.timezone)).date()
                             t_scope = (
                                 TemporalScope.at_date(as_of)
                                 if as_of is not None
-                                else parse_structural_temporal_scope(semantic_query, today=local_today, default_mode="biographical")
+                                else TemporalScope(mode="biographical")
                             )
                             ppr_hits = graph.personalized_pagerank(seed_weights, scope=t_scope, alpha=0.25, iterations=15, top_k=16)
                             ppr_record_scores = {rid: sc for rid, sc in ppr_hits}
@@ -687,10 +676,7 @@ class MemoryStore:
                                             "key": eu.stable_key, "kind": eu.kind, "identity": identity,
                                             "title": eu.title, "aliases": tuple(eu.aliases),
                                             "revision": eu.revision, "sections": e_secs,
-                                            "folded_title": fold(eu.title),
-                                            "title_words": set(re.findall(r"\w+", fold(eu.title))),
-                                            "section_search": [fold(s["text"]) for s in e_secs],
-                                            "section_dates": [parsed_days(s["text"]) for s in e_secs],
+                                            "title_words": set(fold(eu.title).split()),
                                         }
                                     self.cache.move_to_end(ckey)
                                     valid_units.append(self.cache[ckey])
@@ -764,72 +750,17 @@ class MemoryStore:
             return {"epoch": epoch, "boundary": boundary, "units": valid_units, "current_states": current_states,
                     "provisional_states": provisional_states,
                     "semantic_unit_scores": semantic_unit_scores,
+                    "semantic_section_scores": semantic_section_scores,
+                    "semantic_available": not semantic_query or query_vec is not None,
                     "semantic_source_scores": semantic_source_scores,
                     "ppr_record_scores": ppr_record_scores,
                     "associative_chains": associative_chains,
                     "autobiographical_narratives": autobiographical_narratives,
                     "unit_id_by_key": unit_id_by_key,
-                    "entity_terms": sorted(name_terms),
                     "relation_keys": {u.stable_key for u in units if u.id in relation_ids},
                     "contexts": {s.id: s.provenance.get("prior_context")
                                  for s in [*deps.values(), *source_rows.values()]},
                     "sources": sources, "candidate_limit_reached": len(hits) >= limit}
-
-    async def matching_sessions(self, db, owner, terms):
-        hits = await self._search(db, MemoryChange, "sources", owner, terms, 12)
-        return list(dict.fromkeys(hit.session_id for hit in hits if hit.message_id and hit.session_id))[:4]
-
-    async def matching_episode_anchors(
-        self,
-        db,
-        owner: int,
-        terms: list[str],
-        *,
-        query_vec=None,
-        limit: int = 16,
-    ) -> tuple[list[int], list[int]]:
-        """Discover candidate (session_ids, message_ids) across the full archive via FTS + semantic vectors."""
-        from app.services.semantic_index import rrf_fuse
-
-        lex_hits = await self._search(db, MemoryChange, "sources", owner, terms, limit) if terms else []
-        sem_hits: list[tuple[int, float]] = []
-        if self.semantic.enabled and query_vec is not None:
-            try:
-                sem_hits = await self.semantic.search_sources(db, owner, query_vec, limit=limit, min_score=0.25)
-            except Exception:
-                sem_hits = []
-        if not lex_hits and not sem_hits:
-            return [], []
-
-        lex_ranked = [(row.id, float(limit - idx)) for idx, row in enumerate(lex_hits)]
-        fused = rrf_fuse(sem_hits, lex_ranked, k=30.0, w_sem=1.0, w_lex=0.85)
-        ordered_sids = [sid for sid, _ in sorted(fused.items(), key=lambda kv: -kv[1])][: max(limit, 24)]
-        if not ordered_sids:
-            return [], []
-
-        retired_subq = select(IaconSourceRetirement.source_id).where(IaconSourceRetirement.user_id == owner)
-        rows = (await db.execute(select(
-            MemoryChange.id, MemoryChange.session_id, MemoryChange.message_id
-        ).where(
-            MemoryChange.user_id == owner,
-            MemoryChange.id.in_(ordered_sids),
-            MemoryChange.revoked.is_(False),
-            MemoryChange.message_id.is_not(None),
-            MemoryChange.id.notin_(retired_subq),
-        ))).all()
-        by_sid = {sid: (sess_id, msg_id) for sid, sess_id, msg_id in rows}
-        session_ids: list[int] = []
-        message_ids: list[int] = []
-        for sid in ordered_sids:
-            pair = by_sid.get(sid)
-            if pair is None:
-                continue
-            sess_id, msg_id = pair
-            if sess_id is not None and sess_id not in session_ids and len(session_ids) < 6:
-                session_ids.append(sess_id)
-            if msg_id is not None and msg_id not in message_ids and len(message_ids) < 24:
-                message_ids.append(msg_id)
-        return session_ids, message_ids
 
     async def _search(self, db, model, target, user_id, terms, limit, recent=False):
         query = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms[:20])
@@ -901,14 +832,4 @@ def exact_sections(source: MemoryChange, *, max_chars=1400) -> list[EvidenceSect
                 result.append(EvidenceSection(source_id=source.id, start=offset, end=stop,
                     text=source.content[offset:stop], attribution=attribution,
                     fragment=right - left > max_chars))
-    return result
-
-
-def parsed_days(text: str) -> list[date]:
-    result = []
-    for value in re.findall(r"\[(\d{4}-\d{2}-\d{2})\]", text):
-        try:
-            result.append(date.fromisoformat(value))
-        except ValueError:
-            pass
     return result

@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 from time import monotonic
 from uuid import uuid4
 from sqlalchemy import and_, case, or_, select, update
@@ -13,6 +14,9 @@ from app.models.memory_serving import MemoryChange
 from app.schemas.iacon import Command
 from app.services.iacon_budget import BudgetDenied
 from app.services.iacon_catalogue import Conflict
+
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_json_response(text: str):
@@ -310,12 +314,14 @@ class Orion:
         if (not self.enabled and not library_only) or self.lock.locked():
             return {"status": "disabled_or_busy", "processed": 0}
         if not library_only:
-            sem = getattr(getattr(self.catalogue, "store", None), "semantic", None)
+            store = getattr(self.catalogue, "store", None)
+            sem = getattr(store, "semantic", None)
             if sem is not None and sem.enabled:
                 try:
+                    await store.archive.backfill(context.user_id)
                     await sem.backfill_user(context.user_id, unit_batch=128, source_batch=128, max_rounds=6)
                 except Exception:
-                    pass
+                    logger.exception("iacon_semantic_backfill_failed", extra={"user_id": context.user_id})
         _, policy = await self.budget.policy(context.user_id)
         if policy.paused:
             return {"status": "paused", "processed": 0}
@@ -330,7 +336,7 @@ class Orion:
         async with self.lock:
             if not library_only:
                 await self.intake(context.user_id, priority_source)
-            scope = (IaconWork.kind == "library_index",) if library_only else ()
+            scope = (IaconWork.kind.in_(("library_index", "library_embed")),) if library_only else ()
             deadline = monotonic() + policy.run_seconds
             for _ in range(min(limit or policy.units_per_run, policy.units_per_run)):
                 if monotonic() >= deadline:
@@ -354,7 +360,7 @@ class Orion:
                     job = (await db.execute(select(IaconWork).where(IaconWork.user_id == context.user_id,
                         IaconWork.status == "pending", IaconWork.available_at <= now, *scope
                     ).order_by(case((urgent_review, 0), (current_intake, 1), (state_review, 2),
-                                    (IaconWork.kind.in_(["library_index", "refresh"]), 3), else_=4),
+                                    (IaconWork.kind.in_(["library_index", "library_embed", "refresh"]), 3), else_=4),
                                IaconWork.available_at, IaconWork.id).limit(1))).scalar_one_or_none()
                     if not job:
                         break
@@ -371,6 +377,9 @@ class Orion:
                     # Budget denial is resumable without calls; uncertain dispatch is held.
                     status = "held" if exc.code == "reconciling" else "pending"
                     result, error = {"code": exc.code}, str(exc)
+                except TimeoutError as exc:
+                    # Embedding batches are local, idempotent, and checkpointed.
+                    status, result, error = ("pending" if job.kind == "library_embed" else "held"), None, type(exc).__name__
                 except (ValueError, KeyError) as exc:
                     status, result, error = "quarantined", None, str(exc)[:256]
                 except Exception as exc:
@@ -447,6 +456,15 @@ class Orion:
                 return {"status": "superseded_extractor"}
             await self.library_indexer.index_revision(job.payload["document_id"], job.payload["revision_id"])
             return {"status": "indexed"}
+        if job.kind == "library_embed" and self.library_indexer:
+            indexer = self.library_indexer
+            if job.payload.get("source_id") != indexer.source_id or job.user_id != indexer.owner_user_id:
+                raise ValueError("Library work belongs to another source")
+            if (indexer.embedder is None or job.payload.get("embedding_fingerprint") != indexer.embedder.fingerprint
+                    or job.payload.get("extractor_fingerprint") != indexer.fingerprint):
+                return {"status": "superseded_embedding"}
+            await indexer.embed_revision(job.payload["document_id"], job.payload["revision_id"])
+            return {"status": "embedded"}
         if job.kind not in {"interpret", "review"}:
             raise ValueError("Unknown maintenance unit; no automatic retries")
         if job.kind == "interpret":

@@ -1,4 +1,5 @@
 import json
+import asyncio
 from datetime import datetime
 from sqlalchemy import select
 from app.models.session import Session
@@ -27,21 +28,19 @@ async def seed(memory, body, *, owner=1, agent='speda',role='user',stamp=None):
 
 async def test_archive_uses_real_text_owner_agent_scope_and_one_shared_batch(memory):
     _,identity,source=await seed(memory,[{'type':'text','text':'İLAYDA ile bütçeyi konuştuk.'}])
-    _,literal,_=await seed(memory,"Code x_y%z appears here.")
-    await seed(memory,"Code xayXz is a different value.")
-    await seed(memory,'İlayda confidential',owner=2)
-    await seed(memory,'İlayda private Sentinel chat',agent='sentinel')
-    await seed(memory,[{'type':'_provider_state','text':'İlayda metadata only'}])
+    _,other_owner,_=await seed(memory,'İlayda confidential',owner=2)
+    _,other_agent,_=await seed(memory,'İlayda private Sentinel chat',agent='sentinel')
+    _,provider_only,_=await seed(memory,[{'type':'_provider_state','text':'İlayda metadata only'}])
     lookup=MemoryLookupSkill(MemoryRuntime(memory.store))
     context=memory.context()
-    result=json.loads(await SearchHistorySkill(lookup).execute({'query':'ilayda'},context))
-    assert [r['message_id'] for r in result['results']]==[identity]
+    await memory.store.archive.backfill(1)
+    result=json.loads(await SearchHistorySkill(lookup).execute({'query':'What did İlayda and I discuss about the budget?'},context))
+    assert result['results'][0]['message_id']==identity
+    assert not ({row['message_id'] for row in result['results']} & {other_owner, other_agent, provider_only})
     assert result['results'][0]['source_id']==source
     assert context.memory_budget.lookup_batches==1 and lookup.offered(context)
     assert context.memory_budget.lookup_results
     assert json.loads(await lookup.execute({'query':'İlayda'},context))['status'] == 'budget_exhausted'
-    result=json.loads(await SearchHistorySkill(lookup).execute({'query':'x_y%z'},memory.context()))
-    assert [r['message_id'] for r in result['results']]==[literal]
 
 
 async def test_archive_date_range_is_owner_local_and_hidden_originals_remain_retained(memory):
@@ -53,7 +52,7 @@ async def test_archive_date_range_is_owner_local_and_hidden_originals_remain_ret
     async with memory.sessions() as db,db.begin():
         db.add(HiddenMessage(session_id=session,message_id=identity,request_id='display-edit'))
     result=json.loads(await lookup.execute({'query':'Original','corpus':'conversation_history'},memory.context()))
-    assert result['results']==[]
+    assert all(row['message_id'] != identity for row in result['results'])
     async with memory.sessions() as db: assert await db.get(Message,identity)
 
 
@@ -64,10 +63,10 @@ async def test_archive_can_search_messages_with_escaped_zero_bytes(memory):
     lookup = MemoryLookupSkill(MemoryRuntime(memory.store))
     from app.models.memory_serving import MemoryChange
 
-    result = json.loads(await SearchHistorySkill(lookup).execute({"query": "briefing"}, memory.context()))
-    assert [(row["message_id"], row["text"]) for row in result["results"]] == [(identity, text)]
-    result = json.loads(await SearchHistorySkill(lookup).execute({"query": "u0000"}, memory.context()))
-    assert [row["message_id"] for row in result["results"]] == [literal]
+    result = json.loads(await SearchHistorySkill(lookup).execute({"query": "What did the lecture briefing contain?"}, memory.context()))
+    assert (result['results'][0]['message_id'], result['results'][0]['text']) == (identity, text)
+    assert any(row["message_id"] == literal for row in json.loads(await SearchHistorySkill(lookup).execute(
+        {"query": "", "after": "2000-01-01"}, memory.context()))["results"])
     async with memory.sessions() as db:
         assert (await db.get(MemoryChange, source)).content == text
 
@@ -80,10 +79,63 @@ async def test_archive_packing_keeps_cursors_and_assistant_attribution_honest(me
         expected.append(identity)
     lookup=MemoryLookupSkill(MemoryRuntime(memory.store))
     context=memory.context()
-    first=json.loads(await lookup.execute({'query':'Ledger','corpus':'conversation_history','limit':8},context))
+    first=json.loads(await lookup.execute({'query':'','after':'2000-01-01','corpus':'conversation_history','limit':8},context))
     assert first['has_more'] and context.memory_budget.used<=context.memory_budget.lookup_limit
     assert all(r['attribution']=='assistant_statement_not_owner_assertion' and r['agent_id']=='sentinel' for r in first['results'])
-    second=json.loads(await lookup.execute({'query':'Ledger','corpus':'conversation_history',
+    second=json.loads(await lookup.execute({'query':'','after':'2000-01-01','corpus':'conversation_history',
         'before_message_id':first['next_before_message_id']},memory.context()))
     assert not ({r['message_id'] for r in first['results']} & {r['message_id'] for r in second['results']})
     assert second['results'][0]['message_id']==max(set(expected)-{r['message_id'] for r in first['results']})
+
+
+async def test_history_lookup_uses_the_shared_runtime_deadline_after_preparation(memory):
+    _, message_id, _ = await seed(memory, "The archive contains the timetable.")
+    context = memory.context()
+    context.memory_budget.elapsed_seconds = 5.1
+    skill = MemoryLookupSkill(MemoryRuntime(memory.store))
+    result = json.loads(await skill.execute({"query": "timetable", "corpus": "conversation_history"}, context))
+    assert [row["message_id"] for row in result["results"]] == [message_id]
+    assert context.memory_budget.lookup_batches == 1
+
+
+async def test_archive_recovers_an_older_multilingual_passage_and_withholds_hidden_matches(memory):
+    target_text = "Lineer cebir sınavı bittiğinde omuzlarımdan büyük bir yük kalktı."
+    session, visible, _ = await seed(memory, "Unrelated notes. " * 120 + "\n\n" + target_text, role="assistant")
+    for _ in range(28):
+        await seed(memory, "The hardware invoice was submitted to the supplier.")
+    _, hidden, _ = await seed(memory, target_text, owner=2)
+    async with memory.sessions() as db, db.begin():
+        db.add(HiddenMessage(session_id=session, message_id=visible, request_id="archive-visibility"))
+    while await memory.store.archive.backfill(1):
+        pass
+    context = memory.context()
+    skill = SearchHistorySkill(MemoryLookupSkill(MemoryRuntime(memory.store)))
+    args = {"query": "What emotion came after completing the difficult linear algebra test?"}
+    guarded = json.loads(await skill.execute(args, context))
+    assert all(row["message_id"] not in {visible, hidden} for row in guarded["results"])
+    async with memory.sessions() as db, db.begin():
+        row = await db.scalar(select(HiddenMessage).where(HiddenMessage.message_id == visible))
+        await db.delete(row)
+    result = json.loads(await skill.execute(args, memory.context()))
+    assert result["results"][0]["message_id"] == visible
+    assert target_text in result["results"][0]["text"]
+    assert result["results"][0]["offset_in_plain_text"] > 0
+    assert result["results"][0]["attribution"] == "assistant_statement_not_owner_assertion"
+
+
+async def test_semantic_archive_retains_indexed_evidence_when_recent_embedding_stalls(memory, monkeypatch):
+    _, indexed, _ = await seed(memory, "The release review recorded the sample handoff.")
+    await memory.store.archive.backfill(1)
+    query = "What do the release review notes say about passing along the sample?"
+    await memory.store.archive.index.embedder.embed_query(query)
+    await seed(memory, "A new release review is tomorrow.")
+
+    async def unavailable(_):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(memory.store.archive.index.embedder, "embed_passages", unavailable)
+    skill = MemoryLookupSkill(MemoryRuntime(memory.store, lookup_timeout=1.8))
+    result = json.loads(await skill.execute({"query": query, "corpus": "conversation_history"}, memory.context()))
+    assert result["status"] == "partial"
+    assert result["coverage"] == "index_pending"
+    assert result["results"][0]["message_id"] == indexed

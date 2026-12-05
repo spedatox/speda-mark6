@@ -3,7 +3,6 @@ import asyncio
 from datetime import date, datetime, timedelta
 import json
 import logging
-import re
 from time import monotonic
 from zoneinfo import ZoneInfo
 from pydantic import ValidationError
@@ -131,47 +130,20 @@ class MemoryRuntime:
 
     async def _recent(self, context, query, seconds, *, reference_ids=()):
         from app.services.history_lookup import search_archive
+
         deadline = Deadline.after(seconds)
         started = monotonic()
-        def finish(rows, coverage):
-            return rows, coverage, (monotonic() - started) * 1000
-
         try:
             async with asyncio.timeout(deadline.remaining()):
-                terms = query_terms(query)
-                query_vec = None
-                if not reference_ids and terms and getattr(self.store, "semantic", None) and self.store.semantic.enabled:
-                    query_vec = await self.store.semantic.embed_query(query)
                 async with self.store.reader(deadline) as db:
-                    anchor_sessions: list[int] = []
-                    anchor_mids: list[int] = []
-                    if not reference_ids and terms:
-                        if hasattr(self.store, "matching_episode_anchors"):
-                            anchor_sessions, anchor_mids = await self.store.matching_episode_anchors(
-                                db, context.user_id, terms, query_vec=query_vec, limit=12
-                            )
-                        else:
-                            anchor_sessions = await self.store.matching_sessions(db, context.user_id, terms)
-                    result = await search_archive(
-                        db, context, query, limit=4, recent=True, continuity=True,
-                        reference_ids=reference_ids, anchor_message_ids=anchor_mids,
-                    )
-                    rows = result.get("results", [])
-                    coverage = result.get("coverage") or ("matched" if rows else "no_match")
-                    if rows or coverage in {"greeting", "private_conversation_withheld"} or reference_ids or not terms:
-                        return finish(rows, coverage)
-                    if not anchor_sessions:
-                        return finish([], "no_match")
-                    indexed = await search_archive(
-                        db, context, query, limit=4, recent=True, continuity=True,
-                        session_ids=anchor_sessions,
-                    )
-                    rows = indexed.get("results", [])
-                    return finish(rows, "indexed_episode" if rows else "no_match")
+                    result = await search_archive(db, context, query, index=self.store.archive,
+                                                  limit=4, continuity=True, reference_ids=reference_ids, deadline=deadline)
+                    return (result.get("results", []), result.get("coverage", result["status"]),
+                            (monotonic() - started) * 1000)
         except Exception as exc:
             logger.info("recent_context_unavailable", extra={"request_id": context.request_id,
                 "error_type": type(exc).__name__})
-            return finish([], "deadline" if isinstance(exc, TimeoutError) else "unavailable")
+            return [], "unavailable", (monotonic() - started) * 1000
 
     async def restore_recent(self, context, ids):
         if context.triggered_by not in {"user", "n8n"} or not ids or "memory_lookup" not in (context.allowed_tools or ()):
@@ -188,11 +160,20 @@ class MemoryRuntime:
         context.memory_budget.lookup_batches += 1
         return await self._read(context, await async_turn_query(context, query), automatic=False, source_ids=source_ids, as_of=as_of)
 
+    def lookup_seconds(self, context) -> float:
+        seconds = min(self.lookup_timeout, max(0, 12 - context.memory_budget.elapsed_seconds))
+        if context.effective_policy is not None:
+            seconds = min(seconds, context.effective_policy.remaining())
+        return max(0, seconds)
+
     async def _read(self, context, query, *, automatic, source_ids=(), as_of=None, reserved_bytes=0):
         started = monotonic()
         packet = MemoryPacket(request_id=context.request_id, user_id=context.user_id)
-        seconds = (self.prepare_timeout if self._ready else max(self.prepare_timeout, 1.0)) if automatic else self.lookup_timeout
-        seconds = min(seconds, max(0, 12 - context.memory_budget.elapsed_seconds))
+        if automatic:
+            seconds = self.prepare_timeout if self._ready else max(self.prepare_timeout, 1.0)
+            seconds = min(seconds, max(0, 12 - context.memory_budget.elapsed_seconds))
+        else:
+            seconds = self.lookup_seconds(context)
         deadline = Deadline.after(seconds)
         stage = "store_read"
         try:
@@ -200,15 +181,17 @@ class MemoryRuntime:
                 terms = query_terms(query)
                 aid_term = fold(getattr(context, "agent_id", "") or "")
                 if aid_term and aid_term in terms and len(terms) > 1:
-                    primary_folded = fold(query.partition("\n")[0]).strip()
-                    if re.search(rf"(?:^(?:hey|hi|hello|selam|merhaba)?\s*{re.escape(aid_term)}\b|\b{re.escape(aid_term)}[\s?!.,]*$)", primary_folded):
+                    primary_words = fold(query.partition("\n")[0]).strip().split()
+                    if primary_words and primary_words[-1].strip("@,.:;!?()") == aid_term:
                         terms = [t for t in terms if t != aid_term]
                 result = await self.store.read(context, terms, source_ids=source_ids,
                                                include_recent=automatic, deadline=deadline, raw_query=query, as_of=as_of)
                 if not source_ids:
-                    from app.services.episodic_cortex import _MARKDOWN_KV_LINE, classify_enrollment_intent, prewarm_vectors
-                    await prewarm_vectors(queries=[query])
-                    if classify_enrollment_intent(query):
+                    from app.services.episodic_cortex import (classify_enrollment_intent, markdown_field_spans,
+                                                              prewarm_vectors, section_sentences)
+                    borrowed = query.partition("\n")[2].partition("\n")[0].strip()
+                    await prewarm_vectors(queries=[query, borrowed], timeout=deadline.remaining() / 3)
+                    if classify_enrollment_intent(query, cache_only=True):
                         sec_passages: list[str] = []
                         for unit in result.get("units", ()):
                             for sec in unit.get("sections", ()):
@@ -216,13 +199,11 @@ class MemoryRuntime:
                                     continue
                                 txt = sec.get("text", "")
                                 if unit.get("kind") == "core":
-                                    sec_passages.extend(
-                                        s.strip() for s in re.split(r"\n|(?<=[.!?])\s+", txt) if len(s.strip()) >= 8
-                                    )
+                                    sec_passages.extend(section_sentences(txt))
                                 if unit.get("kind") != "person":
-                                    sec_passages.extend(m.group(0).strip() for m in _MARKDOWN_KV_LINE.finditer(txt))
+                                    sec_passages.extend(line for _, _, line in markdown_field_spans(txt))
                         if sec_passages:
-                            await prewarm_vectors(passages=sec_passages)
+                            await prewarm_vectors(passages=sec_passages, timeout=deadline.remaining() / 3)
             self._ready = True
             packet.publication_epoch = result["epoch"]
             packet.source_boundary = result["boundary"]
@@ -445,16 +426,15 @@ class MemoryRuntime:
         from app.services.episodic_cortex import classify_enrollment_intent, score_canonical_field_support
         today = as_of or datetime.now(ZoneInfo(context.timezone)).date()
         terms = query_terms(query)
-        requested_fields = classify_enrollment_intent(query) if not requested_sources else []
+        requested_fields = classify_enrollment_intent(query, cache_only=True) if not requested_sources else []
         relation_matched = bool(result.get("relation_keys"))
-        folded_query = " " + fold(query) + " "
         budget = context.memory_budget
         ceiling = min(budget.automatic_limit - reserved_bytes if automatic else budget.lookup_limit,
                       budget.turn_limit - budget.used)
         available = max(0, ceiling - 512)
         field_candidates = []
         candidates = []
-        sem_unit_scores = result.get("semantic_unit_scores") or {}
+        sem_unit_scores = result.get("semantic_section_scores") or {}
         sem_source_scores = result.get("semantic_source_scores") or {}
         ppr_record_scores = result.get("ppr_record_scores") or {}
         unit_id_by_key = result.get("unit_id_by_key") or {}
@@ -467,8 +447,7 @@ class MemoryRuntime:
                 continue  # Served via Tier-1/Tier-2 autobiographical_memory hot context
             if deadline.remaining() <= 0:
                 raise TimeoutError
-            exact = [a for a in unit["aliases"] if
-                     re.search(r"(?<!\w)" + re.escape(fold(a)) + r"(?!\w)", folded_query)]
+            exact = [alias for alias in unit["aliases"] if set(fold(alias).split()).issubset(terms)]
             name_matches = set(terms).intersection(unit["title_words"])
             if unit["kind"] == "person" and name_matches and len(name_matches) == name_specificity:
                 exact.append(unit["title"])
@@ -476,22 +455,14 @@ class MemoryRuntime:
                     matched_aliases.setdefault(term, set()).add(unit["identity"])
             for alias in exact:
                 matched_aliases.setdefault(fold(alias), set()).add(unit["identity"])
-            score = (100 if unit["kind"] == "core" else 0) + (200 if exact else 0)
-            dossier = unit["kind"] == "person" and any(data_is_identity(s["text"]) for s in unit["sections"])
-            if dossier and exact:
-                score += 220
             family_match = unit["key"] in result.get("relation_keys", ())
             if (unit["kind"] == "person" and name_specificity >= 2
                     and len(name_matches) < name_specificity
-                    and not exact and not family_match
-                    and not any(any(et in body for et in result.get("entity_terms", ())) for body in unit["section_search"])):
+                    and not exact and not family_match):
                 continue
             if relation_matched and unit["kind"] == "person" and not family_match and not exact:
                 continue
-            if family_match:
-                score += 350
-            title_relevance = sum(term in unit["folded_title"] for term in terms)
-            for sidx, (section, body, section_dates) in enumerate(zip(unit["sections"], unit["section_search"], unit["section_dates"])):
+            for sidx, section in enumerate(unit["sections"]):
                 if deadline.remaining() <= 0:
                     raise TimeoutError
                 try:
@@ -501,12 +472,11 @@ class MemoryRuntime:
                     continue
                 if checked.valid_from and checked.valid_from > today:
                     future_spans.append((section["source_id"], section["start"], section["end"]))
-                relevance = sum(t in body for t in terms)
-                sem_score = float(sem_unit_scores.get((unit["key"], sidx), 0.0))
+                sem_score = float(sem_unit_scores.get((unit["key"], checked.source_id, checked.start, checked.end), 0.0))
                 if (requested_fields and checked.attribution == "canonical_record" and not checked.historical
                         and not (checked.valid_from and checked.valid_from > today)
                         and not (checked.valid_until and checked.valid_until <= today)):
-                    if match := score_canonical_field_support(unit["kind"], checked.text, ["institution", "program"]):
+                    if match := score_canonical_field_support(unit["kind"], checked.text, ["institution", "program"], cache_only=True):
                         field, rank, line_span = match
                         if line_span is not None:
                             rel_start, rel_end, val = line_span
@@ -528,18 +498,10 @@ class MemoryRuntime:
                     (bool(checked.historical) or bool(checked.valid_until and checked.valid_until <= today))
                     and not valid_at_as_of
                 )
-                iacon_bonus = (150 if not effective_hist else -120) if unit["key"].startswith("iacon:") else 0
-                dossier_heading_bonus = 40 if (unit["kind"] == "core" and re.match(r"\s*#{1,6}\s*DOSSIER:", section["text"], re.I)) else 0
-                identity_bonus = 50 if unit["kind"] == "person" and (exact or family_match) and data_is_identity(section["text"]) else 0
                 try:
                     entity = json.loads(section["text"])
                 except (ValueError, TypeError):
                     entity = None
-                if (isinstance(entity, dict) and entity.get("kind") == "entity"
-                        and isinstance(entity.get('payload'), dict) and not entity['payload'].get("description")):
-                    # Preserve the ID/version as evidence, but do not let an
-                    # empty identity index crowd out the person's native dossier.
-                    identity_bonus -= 250
                 if (exact and checked.attribution == 'canonical_record' and isinstance(entity, dict)
                         and unit['key'] == 'iacon:' + str(entity.get('record_id'))
                         and type(entity.get('version')) is int and len(packet.catalogue_records) < 3):
@@ -548,23 +510,20 @@ class MemoryRuntime:
                         'source':f"source:{checked.source_id}:{checked.start}:{checked.end}"}
                     if metadata not in packet.catalogue_records:
                         packet.catalogue_records.append(metadata)
-                if family_match and data_is_identity(section["text"]):
-                    identity_bonus += 150
-                dated = [day for day in section_dates if day <= today]
-                recency_bonus = max(0, 20 - (today - max(dated)).days / 2) if dated else 0
-                living = (automatic and not relation_matched and bool(terms) and unit["kind"] == "situation"
-                          and not unit["key"].startswith("iacon:") and not section.get("historical"))
+                if (isinstance(entity, dict) and entity.get("kind") == "entity"
+                        and isinstance(entity.get("payload"), dict) and not entity["payload"].get("description")):
+                    # An empty catalogue identity supplies navigation metadata.
+                    # Substantive source evidence is selected from its actual passages.
+                    continue
                 ppr_score = float(ppr_record_scores.get(unit["key"][6:], 0.0)) if unit["key"].startswith("iacon:") else 0.0
                 sem_hit = sem_score >= (0.34 if effective_hist else 0.26)
                 ppr_hit = ppr_score >= 0.02
-                if unit["kind"] != "core" and not living and not family_match and not exact and not relevance and not title_relevance and not sem_hit and not ppr_hit:
+                if unit["kind"] != "core" and not family_match and not sem_hit and not ppr_hit:
                     continue
-                if as_of is not None and checked.valid_until and checked.valid_until <= today and not relevance and not exact and sem_score < 0.45:
+                if as_of is not None and checked.valid_until and checked.valid_until <= today and not exact and sem_score < 0.45:
                     continue
-                as_of_bonus = 180 if (valid_at_as_of and (relevance > 0 or sem_score >= 0.28)) else 0
-                lex_score = score + iacon_bonus + dossier_heading_bonus + as_of_bonus + min(relevance, 10) + 10 * title_relevance + identity_bonus + recency_bonus
                 vec_ref = ("unit", unit_id_by_key.get(unit["key"]), sidx)
-                candidates.append((lex_score, sem_score, ppr_score, effective_hist, checked.attribution, vec_ref,
+                candidates.append((int(unit["kind"] == "core"), sem_score, ppr_score, effective_hist, checked.attribution, vec_ref,
                     unit["key"], unit["title"], section, unit["revision"]))
         for alias, keys in matched_aliases.items():
             if len(keys) > 1:
@@ -580,24 +539,12 @@ class MemoryRuntime:
                 continue
             if source.get("session_id") == context.session_id and source["text"] in known_texts:
                 continue
-            body = source["folded_text"]
-            prior_body = fold((source["provenance"].get("prior_context") or {}).get("text", ""))
-            context_match = any(t in prior_body for t in terms)
-            relevant = sum(t in body or t in prior_body for t in terms)
             sem_score = float(sem_source_scores.get(source["id"], 0.0))
             src_hist = bool(source["provenance"].get("historical"))
             sem_hit = sem_score >= (0.34 if src_hist else 0.26)
-            fresh_pending = source["role"] == "owner" and source.get("recent") and source["outcome"] not in {"accepted", "valid_empty", "source_only"}
-            if not relevant and terms and source["id"] not in requested_sources and not fresh_pending and not sem_hit:
+            if source["id"] not in requested_sources and not sem_hit:
                 continue
-            if not relevant and source["role"] != "owner" and source["id"] not in requested_sources and not sem_hit:
-                continue
-            # Recent raw material remains owner-attributed, never a fresh canonical fact.
-            score = (130 if (relevant or sem_hit) else 5) if fresh_pending else (60 if source["role"] == "owner" else 20)
-            score += 20 * min(2, sum(t in body for t in result.get("entity_terms", [])))
-            source_day = date.fromisoformat(source["created_at"][:10])
-            score += max(0, 20 - max(0, (today - source_day).days) / 2)
-            for span, span_search in zip(source["spans"], source["span_search"]):
+            for span in source["spans"]:
                 updates = {}
                 for field in ("valid_from","valid_until"):
                     value = source["provenance"].get(field)
@@ -614,34 +561,28 @@ class MemoryRuntime:
                 if any(sid == span.source_id and span.start < stop and span.end > start
                        for sid, start, stop in future_spans):
                     continue
-                if terms and not any(t in span_search for t in terms) and not context_match and source["id"] not in requested_sources and not fresh_pending and not sem_hit:
-                    continue
                 vec_ref = ("source", source["id"], 0)
-                candidates.append((score + relevant, sem_score, 0.0, bool(span.historical), span.attribution, vec_ref,
+                candidates.append((int(source["id"] in requested_sources), sem_score, 0.0, bool(span.historical), span.attribution, vec_ref,
                                    f"raw:{source['id']}",
                                    f"{source['role']} source ({source['created_at']}; event date may differ; claim level {source['provenance'].get('observation_level','source')})",
                                    span.model_dump(mode="json"), 0))
-        # Hybrid RRF (Dense Semantic + Lexical + Sparse Bi-Temporal PPR) + MMR Diversity Ordering
+        # Fuse dense semantic relevance and the graph reached from semantic seeds.
         has_semantic = any(c[1] > 0.0 or c[2] > 0.0 for c in candidates)
         if has_semantic and len(candidates) > 1:
             indexed = list(enumerate(candidates))
-            lex_ranked = [(i, c[0]) for i, c in sorted(indexed, key=lambda pair: (-pair[1][0], pair[1][6], pair[1][8]["start"]))]
             sem_ranked = [(i, c[1]) for i, c in sorted(indexed, key=lambda pair: (-pair[1][1], pair[1][6], pair[1][8]["start"])) if c[1] > 0.0]
             ppr_ranked = [(i, c[2]) for i, c in sorted(indexed, key=lambda pair: (-pair[1][2], pair[1][6], pair[1][8]["start"])) if c[2] > 0.0]
-            fused = rrf_fuse(sem_ranked, lex_ranked, k=40.0, w_sem=1.0, w_lex=0.85)
-            for rank, (i, _) in enumerate(ppr_ranked, start=1):
-                fused[i] = fused.get(i, 0.0) + 0.90 / (40.0 + rank)
+            fused = rrf_fuse(sem_ranked, ppr_ranked, k=40.0, w_sem=1.0, w_lex=0.90)
             sem_index = getattr(self.store, "semantic", None)
             mmr_inputs = []
             rel_keys = set(result.get("relation_keys") or ())
+            direct_identities = set()
             for i, c in indexed:
-                lex_sc, sem_sc, ppr_sc, is_hist, attr, vec_ref, key, _, sec_obj, _ = c
+                _, sem_sc, ppr_sc, is_hist, attr, vec_ref, key, _, sec_obj, _ = c
                 # Proper temporal & epistemic handling: no arbitrary freshness penalty on PPR-reached biographical nodes.
-                base = fused.get(i, 0.0)
+                base = 0.1 * sem_sc + fused.get(i, 0.0)
                 if key in rel_keys and data_is_identity(sec_obj.get("text", "")):
-                    base += 0.045  # Direct owner-anchored identity clause match
-                elif lex_sc >= 300:
-                    base += 0.015  # Exact identity / explicit relation anchor
+                    direct_identities.add(i)
                 if as_of is not None and (sec_obj.get("valid_from") or sec_obj.get("valid_until")) and not is_hist and sem_sc >= 0.28:
                     base += 0.025  # Explicit point-in-time interval bracketing as_of
                 if is_hist and ppr_sc == 0.0:
@@ -658,8 +599,12 @@ class MemoryRuntime:
             mmr_inputs.sort(key=lambda item: -item[1])
             top_order = mmr_order(mmr_inputs[:64], limit=64, lambda_mult=0.78)
             tail_order = [item[0] for item in mmr_inputs[64:]]
+            order = (*top_order, *tail_order)
+            # Relation retrieval already matched the owner-anchored identity.
+            # Keep that direct evidence ahead of passages discussing the relation.
+            order = sorted(order, key=lambda i: i not in direct_identities)
             ordered_candidates = [(candidates[i][0], candidates[i][6], candidates[i][7], candidates[i][8], candidates[i][9])
-                                  for i in (*top_order, *tail_order)]
+                                  for i in order]
         else:
             ordered_candidates = sorted(
                 ((c[0], c[6], c[7], c[8], c[9]) for c in candidates),
@@ -729,7 +674,8 @@ class MemoryRuntime:
             except (ValidationError, ValueError, TypeError):
                 packet.omissions.append(f"Invalid evidence in {key}: invalid source span or temporal interval withheld")
                 continue
-            if re.fullmatch(r"\s*(?:#{1,6}\s+[^\n]+|\*\*[^*]+\*\*:?)\s*", data.text) and not re.match(r"\s*#{1,6}\s*DOSSIER:", data.text, re.I):
+            label = data.text.strip()
+            if "\n" not in label and (label.startswith("#") or (label.startswith("**") and label.rstrip(":").endswith("**"))) and not label.lstrip("# ").casefold().startswith("dossier:"):
                 continue
             if data.valid_from and data.valid_from > today:
                 packet.omissions.append(f"{key}: not valid at requested date")
@@ -757,7 +703,11 @@ class MemoryRuntime:
                 selected_focus += cost
         if result["candidate_limit_reached"]:
             packet.omissions.append("Indexed candidate limit reached; coverage may be incomplete")
-        if packet.status != "deadline":
+        if result.get("semantic_available") is False and not requested_sources:
+            packet.omissions.append("Semantic memory is temporarily unavailable")
+            if not packet.blocks:
+                packet.status = "unavailable"
+        if packet.status not in {"deadline", "unavailable"}:
             packet.status = "ambiguous" if packet.ambiguities else "partial"
         # A bounded search can attest its evidence; it cannot attest exhaustive memory.
         packet.coverage = "bounded_candidates"
@@ -803,4 +753,5 @@ def packet_json(packet: MemoryPacket) -> str:
 
 
 def data_is_identity(text: str) -> bool:
-    return bool(re.search(r"(?m)^\s*(?:\*\*)?(?:Who|Identity)(?:\*\*)?\s*:", text, re.I))
+    return any(line.partition(":")[0].strip(" *").casefold() in {"who", "identity"}
+               for line in text.splitlines() if ":" in line)

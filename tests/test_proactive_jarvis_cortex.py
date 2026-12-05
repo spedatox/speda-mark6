@@ -393,9 +393,11 @@ async def test_speda_cross_agent_friday_reference_loads_peer_episode_with_privac
         members=["speda"],
     )
     ctx_private.coordination = SimpleNamespace(profiles=profiles)
-    packet_private = await runtime.prepare(ctx_private)
-    assert packet_private.recent_conversation
-    assert any(item["agent_id"] == "friday" for item in packet_private.recent_conversation)
+    skill = MemoryLookupSkill(runtime)
+    lookup = {"query": "What did we discuss about finding out she was dating someone else?",
+              "corpus": "conversation_history", "archive_agent": "friday"}
+    result_private = json.loads(await skill.execute(lookup, ctx_private))
+    assert any(item["agent_id"] == "friday" for item in result_private["results"])
 
     # 2. In a multi-agent room (speda + optimus), private conversation with Friday is withheld
     ctx_group = await _start_new_turn(
@@ -407,9 +409,9 @@ async def test_speda_cross_agent_friday_reference_loads_peer_episode_with_privac
         members=["speda", "optimus"],
     )
     ctx_group.coordination = SimpleNamespace(profiles=profiles)
-    packet_group = await runtime.prepare(ctx_group)
-    assert packet_group.recent_coverage == "private_conversation_withheld"
-    assert packet_group.recent_conversation == []
+    result_group = json.loads(await skill.execute(lookup, ctx_group))
+    assert result_group["coverage"] == "private_conversation_withheld"
+    assert result_group["results"] == []
 
 
 @pytest.mark.asyncio

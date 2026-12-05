@@ -8,7 +8,7 @@ import hashlib
 import logging
 import uuid
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import case, delete, func, select, text
 
 from app.models.library import (
     LibrarySource, LibraryDocument, LibraryRevision, LibraryIndexGeneration, LibraryPassage, LibraryEmbedding,
@@ -178,7 +178,30 @@ class LibraryIndexer:
                     events_count += 1
                 if not data["has_more"]:
                     break
+            if self.embedder is not None:
+                queued += await self._queue_missing_embeddings()
             return {"status": "accepted", "events": events_count, "queued": queued, "cursor": cursor}
+
+    async def _queue_missing_embeddings(self):
+        """Backfill ready editions even after the catalog's event cursor has advanced."""
+        current_first = case((LibraryDocument.active_revision_id == LibraryRevision.id, 0), else_=1)
+        missing_passage = select(LibraryPassage.id).outerjoin(LibraryEmbedding).where(
+            LibraryPassage.generation_id == LibraryIndexGeneration.id,
+            LibraryEmbedding.passage_id.is_(None) | (LibraryEmbedding.model_fingerprint != self.embedder.fingerprint),
+        ).exists()
+        async with self.sessions() as db:
+            editions = (await db.execute(select(LibraryDocument.id, LibraryRevision.id, LibraryIndexGeneration.id)
+                .join(LibraryRevision, LibraryRevision.document_id == LibraryDocument.id)
+                .join(LibraryIndexGeneration, LibraryIndexGeneration.revision_id == LibraryRevision.id)
+                .where(LibraryDocument.source_id == self.source_id, LibraryDocument.is_tombstone.is_(False),
+                       LibraryDocument.is_archived.is_(False),
+                       LibraryIndexGeneration.status.in_(("ready_keyword", "ready_ocr")), missing_passage)
+                .order_by(current_first, LibraryRevision.created_at.desc()).limit(64))).all()
+        queued = 0
+        for document_id, revision_id, generation_id in editions:
+            if generation_id == self.generation_id(revision_id):
+                queued += await self._queue_embeddings(document_id, revision_id)
+        return queued
 
     async def index_revision(self, document_id, revision_id):
         record = await self.client.get_document(document_id)

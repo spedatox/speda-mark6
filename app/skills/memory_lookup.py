@@ -1,3 +1,5 @@
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.skills.base import Skill
 from app.services.memory_runtime import packet_json
 import asyncio
@@ -12,7 +14,7 @@ class MemoryLookupSkill(Skill):
         "Retrieve source-linked evidence from Iacon, including Hisar Hall of Records documents. "
         "For an answer from a Hall of Records document, search with its topic or title and supply on_date "
         "for a specific day such as today. Use list for catalogue questions and read when you already have a document ID. "
-        "Use personal memory for a specific person, past event, or exact source detail missing from the supplied context. "
+        "Use personal memory for a specific person, past event, or source detail missing from the supplied context. "
         "One fresh lookup is allowed per coordination round; its evidence is shared with colleagues and return turns. "
         "A repeated lookup returns the retained evidence without performing another search. "
         "Returns attributed evidence, ambiguity and incomplete-coverage status within one shared turn budget."
@@ -23,7 +25,8 @@ class MemoryLookupSkill(Skill):
         "after": {"type":"string", "maxLength":10, "description":"Inclusive owner-local YYYY-MM-DD archive date."},
         "before": {"type":"string", "maxLength":10, "description":"Inclusive owner-local YYYY-MM-DD archive date."},
         "before_message_id": {"type":"integer", "minimum":1},
-        "archive_strategy": {"enum":["literal","episode"], "description":"Use episode for a thematic retrospective and literal for exact wording or pagination."},
+        "archive_agent": {"type":"string", "maxLength":64, "description":"Another persona named by the owner for a private conversation search. Available from the owner's private chat."},
+        "archive_strategy": {"enum":["literal","episode"], "description":"Legacy option. Topic searches use semantic retrieval. Supply dates to constrain the search."},
         "limit": {"type":"integer", "minimum":1, "maximum":8},
         "operation": {"type":"string", "enum":["search","list","read"], "description":"Hall of Records search returns evidence. List returns catalogue metadata only. Read requires one known document ID. Each operation uses the single lookup batch."},
         "on_date": {"type":"string", "pattern":r"^\d{4}-\d{2}-\d{2}$",
@@ -85,69 +88,41 @@ class MemoryLookupSkill(Skill):
 
     async def _history(self, context, query, args):
         from app.services.history_lookup import search_archive
-        from app.services.memory_query import query_terms
         from app.schemas.memory_runtime import Deadline
-        budget=context.memory_budget
-        if budget.lookup_batches>=1: return '{"status":"budget_exhausted"}'
-        budget.lookup_batches+=1
-        started=monotonic()
-        remaining = min(2.5, max(0, 5 - budget.elapsed_seconds))
-        options = dict(after=args.get('after'), before=args.get('before'),
-                       limit=args.get('limit', 6), cursor=args.get('before_message_id'))
-        is_episode = args.get('archive_strategy') == 'episode' and not options['cursor']
-        can_try_recent = bool(query.strip() and context.run_id and not any(
-            options[key] is not None for key in ('after', 'before', 'cursor')))
 
-        async def read(seconds, *, recent=False):
-            deadline = Deadline.after(seconds)
+        budget = context.memory_budget
+        budget.lookup_batches += 1
+        started = monotonic()
+        remaining = self.runtime.lookup_seconds(context)
+        if remaining <= 0:
+            return '{"status":"budget_exhausted","reason":"The shared memory time budget has been used."}'
+        deadline = Deadline.after(remaining)
+        try:
             async with asyncio.timeout(deadline.remaining()):
                 store = self.runtime.store
-                q_vec = None
-                if (is_episode or recent) and query.strip() and getattr(store, 'semantic', None) and store.semantic.enabled:
-                    q_vec = await store.semantic.embed_query(query)
                 async with store.reader(deadline) as db:
-                    anchor_mids = ()
-                    if (is_episode or recent) and query.strip() and hasattr(store, 'matching_episode_anchors'):
-                        _, anchor_mids = await store.matching_episode_anchors(
-                            db, context.user_id, query_terms(query), query_vec=q_vec, limit=20
-                        )
-                    return await search_archive(db, context, query, recent=recent,
-                                                episode=is_episode,
-                                                anchor_message_ids=anchor_mids,
-                                                **options)
-
-        try:
-            reserve = remaining / 5 if can_try_recent else 0
-            try:
-                result = await read(remaining - reserve)
-            except (TimeoutError, OSError) as exc:
-                result = {'status':'unavailable', 'reason': 'Archive retrieval exceeded its deadline'
-                          if isinstance(exc, TimeoutError) else 'Archive unavailable'}
-            if can_try_recent and (result.get('status') == 'unavailable' or not result.get('results')):
-                time_left = remaining - (monotonic() - started)
-                if time_left > 0:
-                    try:
-                        alternate = await read(time_left, recent=True)
-                    except (TimeoutError, OSError):
-                        alternate = {}
-                    if alternate.get('results'):
-                        result = {**alternate, 'reason': 'Full archive coverage unavailable. Recent evidence only.'}
-            ceiling=min(budget.lookup_limit,budget.turn_limit-budget.used)
-            while len(json.dumps(result,ensure_ascii=False).encode())>ceiling and result.get('results'):
-                omitted=result['results'].pop()
-                result.update(status='partial',has_more=True)
-                if result.get('coverage') not in {'recent_bounded', 'ranked_bounded'}:
-                    result['next_before_message_id'] = omitted['message_id'] + 1
-            encoded=json.dumps(result,ensure_ascii=False)
-            if len(encoded.encode())>ceiling: return '{"status":"budget_exhausted"}'
-            budget.used+=len(encoded.encode())
+                    result = await search_archive(db, context, query, index=store.archive,
+                        after=args.get('after'), before=args.get('before'), limit=args.get('limit', 6),
+                        cursor=args.get('before_message_id'), deadline=deadline, peer_agent=args.get('archive_agent'))
+            ceiling = min(budget.lookup_limit, budget.turn_limit - budget.used)
+            encoded = json.dumps(result, ensure_ascii=False)
+            while len(encoded.encode()) > ceiling and result.get('results'):
+                result['results'].pop()
+                if result.get('coverage') == 'authorized_archive' and result['results']:
+                    result['has_more'] = True
+                    result['next_before_message_id'] = result['results'][-1]['message_id']
+                result['status'] = 'partial'
+                encoded = json.dumps(result, ensure_ascii=False)
+            if len(encoded.encode()) > ceiling:
+                return '{"status":"budget_exhausted"}'
+            budget.used += len(encoded.encode())
             return encoded
         except ValueError:
             return '{"status":"unavailable","reason":"Use valid owner-local archive dates"}'
-        except TimeoutError:
-            return '{"status":"unavailable","reason":"Archive retrieval exceeded its deadline"}'
-        except Exception: return '{"status":"unavailable","reason":"Archive unavailable within the retrieval deadline"}'
-        finally: budget.elapsed_seconds+=monotonic()-started
+        except (TimeoutError, OSError, SQLAlchemyError):
+            return '{"status":"unavailable","reason":"Semantic archive retrieval is temporarily unavailable."}'
+        finally:
+            budget.elapsed_seconds += monotonic() - started
 
     async def _record(self, context, identity, offset):
         budget = context.memory_budget
@@ -158,7 +133,10 @@ class MemoryLookupSkill(Skill):
         budget.lookup_batches += 1
         started = monotonic()
         try:
-            async with asyncio.timeout(min(2.5, max(0, 5-budget.elapsed_seconds))):
+            remaining = self.runtime.lookup_seconds(context)
+            if remaining <= 0:
+                return '{"status":"budget_exhausted"}'
+            async with asyncio.timeout(remaining):
                 row = await self.catalogue.get(context.user_id, identity)
             if row["status"] != "accepted" or row["evidence_status"] != "active":
                 return '{"status":"withdrawn"}'
@@ -183,8 +161,12 @@ class MemoryLookupSkill(Skill):
                 return '{"status":"budget_exhausted"}'
             budget.used += len(encoded.encode())
             return encoded
-        except (KeyError, TimeoutError):
-            return '{"status":"unavailable"}'
+        except KeyError:
+            return '{"status":"unavailable","reason":"Record unavailable"}'
+        except TimeoutError:
+            return '{"status":"unavailable","reason":"Record lookup exceeded its deadline"}'
+        except (OSError, SQLAlchemyError):
+            return '{"status":"unavailable","reason":"Record unavailable"}'
         finally:
             budget.elapsed_seconds += monotonic()-started
 
@@ -199,7 +181,10 @@ class MemoryLookupSkill(Skill):
         budget.lookup_batches += 1
         started = monotonic()
         try:
-            async with asyncio.timeout(min(2.5, max(0, 5 - budget.elapsed_seconds))):
+            remaining = self.runtime.lookup_seconds(context)
+            if remaining <= 0:
+                return '{"status":"budget_exhausted"}'
+            async with asyncio.timeout(remaining):
                 operation = args.get('operation','search')
                 if operation=='list':
                     result = (await self.library.list_documents(context,offset=args.get('offset',0),limit=8)).model_dump(mode='json')
@@ -232,7 +217,9 @@ class MemoryLookupSkill(Skill):
                 return '{"status":"budget_exhausted"}'
             budget.used += len(encoded.encode())
             return encoded
+        except TimeoutError:
+            return '{"status":"unavailable","reason":"Hall of Records exceeded its retrieval deadline"}'
         except Exception:
-            return '{"status":"unavailable","reason":"Hall of Records unavailable within retrieval deadline"}'
+            return '{"status":"unavailable","reason":"Hall of Records unavailable"}'
         finally:
             budget.elapsed_seconds += monotonic() - started

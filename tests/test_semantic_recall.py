@@ -108,7 +108,7 @@ async def test_automatic_sync_on_publish_update_revoke_and_model_version_change(
 
 @pytest.mark.asyncio
 async def test_user_isolation_and_rollback_flag(memory):
-    """User 2 embeddings never leak to User 1; disabling semantic falls back cleanly to BM25."""
+    """User 2 embeddings never leak to User 1; semantic outages are explicit."""
     await memory.seed("Secret project Phoenix launch date is December 15.", owner=2, title="User2 Secret", kind="project", aliases=())
     await memory.seed("Owner likes strong Turkish coffee in the morning.", owner=1, title="Morning Coffee", kind="episode", aliases=())
 
@@ -116,10 +116,10 @@ async def test_user_isolation_and_rollback_flag(memory):
     p1 = await runtime.prepare(memory.context("When is project Phoenix launching?", user_id=1))
     assert "Phoenix" not in packet_json(p1)
 
-    # Rollback switch: semantic disabled -> BM25 still works cleanly
     memory.store.semantic.enabled = False
-    p_bm25 = await runtime.prepare(memory.context("Turkish coffee", user_id=1))
-    assert "Turkish coffee" in packet_json(p_bm25)
+    unavailable = await runtime.lookup(memory.context(user_id=1), "Turkish coffee")
+    assert unavailable.status == "unavailable"
+    assert not unavailable.evidence_handles
 
 
 def test_rrf_and_mmr_promote_diverse_relevant_evidence():

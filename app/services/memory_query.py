@@ -131,7 +131,7 @@ def strip_reply_quote_prefix(text: str) -> str:
     return body or text
 
 
-def _select_referent_sentence(prior: str, query: str) -> str:
+def _select_referent_sentence(prior: str, query: str, *, cache_only=False) -> str:
     """Select the most informative referent sentence from a multi-sentence prior turn."""
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", prior.strip()) if s.strip()]
     if len(sentences) <= 1:
@@ -146,13 +146,13 @@ def _select_referent_sentence(prior: str, query: str) -> str:
     try:
         import numpy as np
         from app.services.episodic_cortex import _cached_passage_vec, _cached_query_vec, _intent_prototypes
-        qv = _cached_query_vec(query)
-        protos = _intent_prototypes()
+        qv = _cached_query_vec(query, cache_only=cache_only)
+        protos = _intent_prototypes(cache_only=cache_only)
         if qv is not None:
             best_sent = substantive[0]
             best_score = -1e9
             for idx, sent in enumerate(substantive):
-                sv = _cached_passage_vec(sent)
+                sv = _cached_passage_vec(sent, cache_only=cache_only)
                 if sv is None:
                     continue
                 sim = float(np.dot(qv, sv))
@@ -171,31 +171,53 @@ def _select_referent_sentence(prior: str, query: str) -> str:
 
 
 async def async_turn_query(context, query=None) -> str:
-    """Non-blocking wrapper around turn_query that prewarms referent embeddings off-loop."""
+    """Resolve a conversational reference against prior attributed text with local vectors."""
+    direct = turn_query(context, query, expand_referents=False)
+    if query is None and context.triggered_by == "n8n":
+        return direct
     history = conversation_content(context)
     latest = next((i for i in range(len(history) - 1, -1, -1) if history[i][0] in {"user", "query"}), None)
-    value = query if query is not None else (history[latest][1] if latest is not None else "")
-    if latest is not None and referential(value):
-        cand_sentences: list[str] = []
-        for _, prior in reversed(history[max(0, latest - 6):latest]):
-            if not query_terms(prior):
-                continue
-            if referential(prior) and len(re.findall(r"\w+", fold(prior))) <= 3:
-                continue
-            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", prior[:1200].strip()) if s.strip()]
-            substantive = [s for s in sents if len(re.findall(r"\w+", fold(s))) > 3]
-            if len(substantive) > 1:
-                cand_sentences.extend(substantive)
-        if cand_sentences:
-            try:
-                from app.services.episodic_cortex import prewarm_vectors
-                await prewarm_vectors(queries=[value], passages=cand_sentences)
-            except Exception:
-                pass
-    return turn_query(context, query)
+    if latest is None:
+        return direct
+    current = query if query is not None else history[latest][1]
+    owner_request = history[latest][1].strip()
+    if query is not None and owner_request and owner_request != current.strip():
+        current = f"{current}\n{owner_request}"
+        direct = f"{direct.rstrip()}\n{owner_request}"[:6000]
+    if latest == 0:
+        return direct
+    if not current.strip():
+        return direct
+    from app.services.episodic_cortex import (_cached_passage_vec, _cached_query_vec, _intent_prototypes,
+                                              prewarm_vectors, section_sentences)
+    candidates = list(dict.fromkeys(sentence for _, earlier in history[max(0, latest - 6):latest]
+                                    for sentence in section_sentences(earlier[:1200])))
+    if not candidates:
+        return direct
+    substantive = [sentence for sentence in candidates if len(sentence.split()) >= 4]
+    candidates = substantive or candidates
+    await prewarm_vectors(queries=[current], passages=candidates, timeout=0.7)
+    query_vector = _cached_query_vec(current, cache_only=True)
+    if query_vector is None:
+        return direct
+    prototypes = _intent_prototypes(cache_only=True)
+    past = prototypes["sec_past"] if prototypes else None
+    query_past = max(0., float(query_vector @ past)) if past is not None else 0.
+    scored = []
+    for candidate in candidates:
+        vector = _cached_passage_vec(candidate, cache_only=True)
+        if vector is not None:
+            similarity = float(vector @ query_vector)
+            penalty = 0.35 * max(0., float(vector @ past) - query_past) if past is not None else 0.
+            scored.append((similarity - penalty, similarity, candidate))
+    if not scored:
+        return direct
+    scored.sort(key=lambda value: value[0], reverse=True)
+    related = [sentence for _, similarity, sentence in scored if similarity >= 0.28][:2]
+    return (direct.rstrip() + "\n" + "\n".join(related or [scored[0][2]]))[:6000]
 
 
-def turn_query(context, query=None) -> str:
+def turn_query(context, query=None, *, cache_only=False, expand_referents=True) -> str:
     if query is None and context.triggered_by == "n8n":
         payload = context.trigger_payload or {}
         data = payload.get("event_data")
@@ -210,7 +232,7 @@ def turn_query(context, query=None) -> str:
     history = conversation_content(context)
     latest = next((i for i in range(len(history)-1, -1, -1) if history[i][0] in {"user", "query"}), None)
     value = query if query is not None else (history[latest][1] if latest is not None else "")
-    if latest is not None and referential(value):
+    if expand_referents and latest is not None and referential(value):
         # Borrow nearby user and assistant context when the turn is an elliptical fragment
         # or contains explicit grammatical anaphora/deixis.
         borrowed = []
@@ -219,7 +241,7 @@ def turn_query(context, query=None) -> str:
                 continue
             if referential(prior) and len(re.findall(r"\w+", fold(prior))) <= 3:
                 continue
-            referent = _select_referent_sentence(prior[:1200], value)
+            referent = _select_referent_sentence(prior[:1200], value, cache_only=cache_only)
             borrowed.append(referent)
             if len(borrowed) >= 2:
                 break

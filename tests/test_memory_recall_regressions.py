@@ -22,7 +22,7 @@ async def test_bad_source_interval_cannot_discard_valid_memory(memory, start, en
         bad=await capture_source(db,user_id=1,source_key='bad:'+uuid4().hex,
             content='Nora sent a message on this historical day.',source_role='quoted',provenance=provenance)
         sid=bad.id
-    packet=await MemoryRuntime(memory.store).lookup(memory.context(), 'Nora')
+    packet=await MemoryRuntime(memory.store).lookup(memory.context(), 'Nora', source_ids=[sid])
     result=json.loads(packet_json(packet))
     assert packet.status not in {'unavailable','deadline'}
     assert any("owner's sister" in e['text'] for e in result['evidence'])
@@ -41,9 +41,7 @@ async def test_bad_prepared_section_is_isolated(memory):
         result=await read(*args,**kwargs)
         unit=result['units'][0]
         bad={**unit['sections'][0],'valid_from':'2026-05-18','valid_until':'2026-05-18'}
-        result['units']=[{**unit,'sections':[bad,*unit['sections']],
-            'section_search':[unit['section_search'][0],*unit['section_search']],
-            'section_dates':[[],*unit['section_dates']]}]
+        result['units']=[{**unit,'sections':[bad,*unit['sections']]}]
         return result
     memory.store.read=legacy_read
     packet=await MemoryRuntime(memory.store).lookup(memory.context(),'Nora')

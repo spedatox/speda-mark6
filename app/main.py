@@ -195,6 +195,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     from app.services.hisar_library_client import client_from_settings
     from app.services.library_indexer import LibraryIndexer
     from app.services.library import LibraryService
+    from app.services.library_embeddings import LocalLibraryEmbedder
     from app.services.library_controls import LibraryControls
     from app.skills.iacon import IaconProposeSkill, DeclareStateSkill
     catalogue = Catalogue(memory_store)
@@ -202,7 +203,8 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     preparer = Orion(catalogue, budget, model_policy, orchestrator.build_iacon_prompt,
                     enabled=settings.memory_capture_enabled)
     indexer = LibraryIndexer(client_from_settings(settings), AsyncSessionLocal,
-        max_pages=settings.library_max_pages, enqueue=preparer.enqueue)
+        max_pages=settings.library_max_pages, enqueue=preparer.enqueue,
+        embedder=LocalLibraryEmbedder(memory_store.semantic.embedder) if memory_store.semantic.enabled else None)
     library = LibraryService(indexer, n8n_secret=settings.n8n_secret)
     preparer.library_indexer = indexer
     lookup = MemoryLookupSkill(memory_runtime, library, catalogue)

@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from app.services.library_indexer import LibraryIndexer
 from app.services.library import LibraryService
+from app.services.library_embeddings import LocalLibraryEmbedder
 from app.skills.memory_lookup import MemoryLookupSkill
 from app.services.memory_runtime import MemoryRuntime
 
@@ -89,17 +90,23 @@ class Catalog:
 async def test_hisar_original_ids_editions_citations_and_live_denial(memory):
     client = Catalog()
     doc, first = client.add("School handbook", "Library opens at nine.")
-    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue)
+    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue,
+                             embedder=LocalLibraryEmbedder(memory.store.semantic.embedder))
     service = LibraryService(indexer)
     await indexer.reconcile(full=True)
     await indexer.index_revision(doc, first)
-    result = await service.search(memory.context(), "Library opens")
+    pending = await service.search(memory.context(), "At what hour can I enter the library?")
+    assert pending.status == "unavailable" and not pending.results
+    await indexer.embed_revision(doc, first)
+    result = await service.search(memory.context(), "At what hour can I enter the library?")
+    assert result.search_mode == "semantic"
     assert result.results[0].document_id == doc
     citation = result.results[0].citation_id
     assert (await service.citation_source(citation))["content"] == "Library opens at nine."
     _, second = client.add("School handbook", "Library opens at ten.", doc_id=doc)
     await indexer.reconcile()
     await indexer.index_revision(doc, second)
+    await indexer.embed_revision(doc, second)
     latest = await service.search(memory.context(), "Library opens")
     assert latest.results[0].revision_id == second
     assert (await service.citation_source(citation))["historical"]
@@ -113,9 +120,11 @@ async def test_hisar_original_ids_editions_citations_and_live_denial(memory):
 async def test_hisar_and_personal_lookup_share_one_batch(memory):
     client = Catalog()
     doc, revision = client.add("Course", "Calculus homework is due Friday.")
-    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue)
+    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue,
+                             embedder=LocalLibraryEmbedder(memory.store.semantic.embedder))
     await indexer.reconcile()
     await indexer.index_revision(doc, revision)
+    await indexer.embed_revision(doc, revision)
     skill = MemoryLookupSkill(MemoryRuntime(memory.store), LibraryService(indexer))
     context = memory.context()
     result = json.loads(await skill.execute({"query": "Calculus", "corpus": "hall_of_records"}, context))
@@ -153,7 +162,8 @@ async def test_deployed_hisar_routes_authenticate_and_retry_on_the_new_queue(mem
     doc, revision = hisar.add("Course", "Original calculus notes.")
     budget = MaintenanceBudget(memory.sessions, None)
     orion = Orion(Catalogue(memory.store), budget, None, None)
-    indexer = LibraryIndexer(hisar, memory.sessions, enqueue=orion.enqueue)
+    indexer = LibraryIndexer(hisar, memory.sessions, enqueue=orion.enqueue,
+                             embedder=LocalLibraryEmbedder(memory.store.semantic.embedder))
     orion.library_indexer = indexer
     app = create_app()
     app.state.library = LibraryService(indexer)
@@ -226,12 +236,14 @@ async def test_catalog_and_exact_document_reads_use_the_existing_shared_lookup_b
     await indexer.index_revision(doc, revision)
     skill = MemoryLookupSkill(MemoryRuntime(memory.store), LibraryService(indexer))
     context = memory.context()
+    context.memory_budget.elapsed_seconds = 5.1
     listing = json.loads(await skill.execute({"query":"", "corpus":"hall_of_records", "operation":"list"}, context))
     assert listing["documents"][0]["id"] == doc
     assert context.memory_budget.lookup_batches == 1
     assert skill.offered(context)
     assert context.memory_budget.lookup_results[0]['result'] == listing
     exact_context = memory.context()
+    exact_context.memory_budget.elapsed_seconds = 5.1
     read = json.loads(await skill.execute({"query":"", "corpus":"hall_of_records", "operation":"read",
         "document_ids":[doc], "revision_id":revision}, exact_context))
     assert read["results"][0]["revision_id"] == revision
@@ -262,14 +274,12 @@ async def test_menu_lookup_recovers_the_exact_date_within_the_byte_budget(memory
     )
     doc, revision = client.add("November Residence Meals", menu,
                                coverage_start="2026-11-01", coverage_end="2026-11-30")
-    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue)
+    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue,
+                             embedder=LocalLibraryEmbedder(memory.store.semantic.embedder))
     service = LibraryService(indexer)
     await indexer.reconcile()
     await indexer.index_revision(doc, revision)
-    # The dated row contains none of the keyword query terms.
-    baseline = await service.search(memory.context(), "dinner menu")
-    assert baseline.results and all(row not in result.content for result in baseline.results)
-
+    await indexer.embed_revision(doc, revision)
     client.records[doc]["document"]["type"] = "cafeteria_menu"
     skill = MemoryLookupSkill(MemoryRuntime(memory.store), service)
     args = {"corpus": "hall_of_records", "query": "dinner menu"}

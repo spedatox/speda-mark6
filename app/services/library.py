@@ -5,23 +5,22 @@ untrusted source content and never becomes instructions or personal memory.
 """
 import datetime as dt
 import asyncio
-import math
 import hashlib
 import hmac
-import re
 import uuid
 from zoneinfo import ZoneInfo
 
+import numpy as np
 from fastapi import HTTPException
-from sqlalchemy import bindparam, func, select, text
+from sqlalchemy import func, select
 
 from app.core.context import AgentContext
 from app.models.library import LibraryDocument, LibraryRevision, LibraryIndexGeneration, LibraryPassage, LibraryCitation, LibraryEmbedding
 from app.schemas.library import (
     LibraryListResult, LibraryListResponse, LibrarySearchResult, LibrarySearchResponse, LibraryReadResponse,
 )
-from app.services.lexical import build_match_query, fold
-from app.services.postgres_search import PostgresLibrarySearch, pin_search_snapshot
+from app.services.lexical import fold
+from app.services.postgres_search import pin_search_snapshot
 
 
 class LibraryService:
@@ -31,7 +30,6 @@ class LibraryService:
         self.sessions = indexer.sessions
         self.n8n_secret = n8n_secret
         self.drain_lock = asyncio.Lock()
-        self.postgres_search = PostgresLibrarySearch()
 
     def _owner(self, context):
         if context.user_id != self.indexer.owner_user_id:
@@ -115,19 +113,6 @@ class LibraryService:
             ]).on_conflict_do_nothing(index_elements=["id"]))
         await db.commit()
 
-    async def _keyword_rows(self, db, match, revisions, limit):
-        generations = [self.indexer.generation_id(rid) for rid in revisions]
-        if db.bind.dialect.name == "postgresql":
-            return await self.postgres_search.rank(db, match, revisions, generations, limit)
-        statement = text(
-            "SELECT passage_id, bm25(library_passages_fts,0,1,2,0,0,0) AS rank "
-            "FROM library_passages_fts WHERE library_passages_fts MATCH :match "
-            "AND revision_id IN :revisions AND generation_id IN :generations "
-            "ORDER BY rank, passage_id LIMIT :limit"
-        ).bindparams(bindparam("revisions", expanding=True), bindparam("generations", expanding=True))
-        return (await db.execute(statement, {"match": match, "revisions": list(revisions),
-                                            "generations": generations, "limit": limit})).all()
-
     async def _prioritize_date(self, db, passages, dated_revisions, day, limit):
         first_rank = {}
         for rank, passage in enumerate(passages):
@@ -136,44 +121,39 @@ class LibraryService:
         if not first_rank:
             return passages
 
-        # Match full dates rather than scoring the common month and year tokens.
-        day_number = f"0?{day.day}" if day.day < 10 else str(day.day)
-        month_number = f"0?{day.month}" if day.month < 10 else str(day.month)
-        local_date = rf"{day_number}[-./]{month_number}[-./]{day.year}"
-        iso_date = day.isoformat()
-        exact = re.compile(rf"(?<!\w)(?:{local_date}|{iso_date})(?!\w)")
-        matches = {p.id for p in passages if p.revision_id in first_rank and exact.search(p.content)}
-        missing = first_rank.keys() - {p.revision_id for p in passages if p.id in matches}
-        if missing:
-            # Recover exact dates outside the keyword candidate window, scoped to editions
-            # that already matched the topic and passed the live access and coverage checks.
-            phrases = [f'"{d} {m} {day.year}"'
-                       for d in sorted({str(day.day), f"{day.day:02d}"})
-                       for m in sorted({str(day.month), f"{day.month:02d}"})]
-            phrases.append(f'"{day.year} {day.month:02d} {day.day:02d}"')
-            date_query = " OR ".join(phrases)
-            rows = await self._keyword_rows(db, f"content : ({date_query})", missing, limit)
-            if rows:
-                found = await db.scalars(select(LibraryPassage).where(LibraryPassage.id.in_([row[0] for row in rows])))
-                by_id = {p.id: p for p in found if exact.search(p.content)}
-                passages.extend(by_id[row[0]] for row in rows if row[0] in by_id)
-                matches.update(by_id)
-
+        # Dates here are evidence coordinates in already relevant, authorized editions.
+        # Search bounded typed generations, never other editions of the same document.
+        matching_generations = {passage.generation_id for passage in passages if passage.revision_id in first_rank}
+        rows = await db.scalars(select(LibraryPassage).where(
+            LibraryPassage.generation_id.in_(matching_generations),
+        ).order_by(LibraryPassage.position).limit(self.indexer.semantic_max_passages))
+        matches = {}
+        for passage in rows:
+            tokens = passage.content.translate(str.maketrans({cell: " " for cell in "|,()[]\t"})).split()
+            for token in tokens:
+                parts = token.strip(".:").replace("/", "-").replace(".", "-").split("-")
+                if len(parts) != 3 or not all(part.isdecimal() for part in parts):
+                    continue
+                if len(parts[0]) == 4:
+                    year, month, date = map(int, parts)
+                else:
+                    date, month, year = map(int, parts)
+                if (year, month, date) == (day.year, day.month, day.day):
+                    matches[passage.id] = passage
+                    break
         if not matches:
             return passages
-
-        # Keep each edition's best topic rank and prefer its exact dates there.
-        ranked = sorted(enumerate(passages), key=lambda item: (
+        unique = list({passage.id: passage for passage in [*passages, *matches.values()]}.values())
+        return [passage for _, passage in sorted(enumerate(unique), key=lambda item: (
             (first_rank[item[1].revision_id], 0) if item[1].id in matches else (item[0], 1)
-        ))
-        return [passage for _, passage in ranked]
+        ))][:limit]
 
     async def search(self, context, query_text, doc_ids=None, *, category=None, doc_type=None,
                      on_date=None, revision_id=None, limit=8):
         day = dt.date.fromisoformat(on_date) if on_date else dt.datetime.now(ZoneInfo(context.timezone)).date()
         query_date = day.isoformat()
-        match = build_match_query(query_text)
-        if not match:
+        query_text = query_text.strip()
+        if not query_text:
             return LibrarySearchResponse(status="empty_query", query_date=query_date)
         records = await self._catalog(context, category=category, doc_type=doc_type,
                                       document_ids=doc_ids, include_archived=bool(revision_id))
@@ -209,34 +189,19 @@ class LibraryService:
                     warnings.append(f"{doc['title']}: {status}")
                     continue
                 eligible[rid] = (doc, rev)
-                if on_date or (not revision_id and doc["type"] == "cafeteria_menu"):
+                if on_date or (not revision_id and start and end):
                     dated_revisions.add(rid)
             if not eligible:
                 return LibrarySearchResponse(status="unavailable" if warnings else "no_matches",
                                              query_date=query_date, warnings=warnings)
-            candidate_limit = min(32, limit * 4)
-            rows = await self._keyword_rows(db, match, eligible, candidate_limit)
-            scores = {identity: -float(rank) for identity, rank in rows}
-            found = await db.scalars(select(LibraryPassage).where(LibraryPassage.id.in_(scores)))
-            by_id = {passage.id: passage for passage in found}
-            passages = [by_id[identity] for identity in scores if identity in by_id]
-            mode = "keyword_bm25"
-            if self.indexer.embedder is not None:
-                generations = [self.indexer.generation_id(rid) for rid in eligible]
-                ranked = await self._semantic(db, query_text, eligible, generations, warnings)
-                if ranked is not None:
-                    # Reciprocal ranks compare modalities without conflating BM25 and cosine scales.
-                    fused = {}
-                    candidates = {p.id: p for p in passages}
-                    for rank, passage in enumerate(passages, 1):
-                        fused[passage.id] = 1 / (60 + rank)
-                    for rank, (passage, similarity) in enumerate(ranked, 1):
-                        candidates[passage.id] = passage
-                        fused[passage.id] = fused.get(passage.id, 0) + 1 / (60 + rank)
-                    passages = sorted(candidates.values(), key=lambda p: (-fused[p.id], p.id))
-                    scores = fused
-                    mode = "hybrid_rrf"
-            passages = (await self._prioritize_date(db, passages, dated_revisions, day, candidate_limit))[:limit]
+            generations = [self.indexer.generation_id(rid) for rid in eligible]
+            ranking = await self._semantic(db, query_text, eligible, generations, warnings)
+            if ranking is None:
+                return LibrarySearchResponse(status="unavailable", query_date=query_date, warnings=warnings)
+            scores = {passage.id: score for passage, score in ranking}
+            passages = (await self._prioritize_date(
+                db, [passage for passage, _ in ranking], dated_revisions, day, limit,
+            ))[:limit]
             if any(p.needs_review for p in passages):
                 warnings.append("OCR transcription requires verification against the original; it can contain recognition errors")
             results = []
@@ -249,50 +214,47 @@ class LibraryService:
                 await db.rollback()
             await self._cite(db, results)
         return LibrarySearchResponse(status="success" if results else "no_matches",
-                                     query_date=query_date, search_mode=mode, results=results, warnings=warnings)
+                                     query_date=query_date, search_mode="semantic", results=results, warnings=warnings)
 
     async def _semantic(self, db, query, eligible, generations, warnings):
         embedder = self.indexer.embedder
         if embedder is None:
+            warnings.append("The local semantic index is unavailable")
             return None
-        cap = self.indexer.semantic_max_passages
-        rows = (await db.execute(select(LibraryPassage, LibraryEmbedding).join(LibraryEmbedding).where(
+        stmt = select(LibraryPassage, LibraryEmbedding).join(LibraryEmbedding).where(
             LibraryPassage.revision_id.in_(eligible), LibraryPassage.generation_id.in_(generations),
             LibraryEmbedding.model_fingerprint == embedder.fingerprint,
-        ).order_by(LibraryPassage.id).limit(cap + 1))).all()
-        if not rows:
-            warnings.append("Semantic indexing is pending; keyword retrieval remains available")
-            return None
-        if len(rows) > cap:
-            warnings.append("Narrow the document scope for semantic search; keyword retrieval remains available")
-            return None
+        ).order_by(LibraryPassage.id)
+        from app.services.library_embeddings import normalized
+        response = await embedder.embed([query])
+        if len(response) != 1:
+            raise ValueError("Semantic query embedding omitted an input")
+        query_vector = np.asarray(normalized(response[0]), dtype=np.float32)
+        floor = self.indexer.semantic_min_similarity
+
+        def rank_batch(rows):
+            matrix = np.asarray([embedding.vector for _, embedding in rows], dtype=np.float32)
+            scores = matrix @ query_vector
+            return [(rows[row][0], float(scores[row])) for row in np.flatnonzero(scores >= floor)]
+
+        ranked = []
+        indexed_count = 0
+        stream = await db.stream(stmt.execution_options(yield_per=256))
         try:
-            from app.services.library_embeddings import normalized
-            response = await embedder.embed([query])
-            if len(response) != 1:
-                raise ValueError("Semantic query embedding omitted an input")
-            query_vector = normalized(response[0])
-
-            def rank_vectors():
-                ranked = []
-                for passage, embedding in rows:
-                    vector = normalized(embedding.vector)
-                    if len(vector) != len(query_vector):
-                        raise ValueError("Embedding dimensions changed")
-                    score = math.fsum(a * b for a, b in zip(vector, query_vector))
-                    if score >= self.indexer.semantic_min_similarity:
-                        ranked.append((passage, score))
-                return sorted(ranked, key=lambda row: (-row[1], row[0].id))[:32]
-
-            ranked = await asyncio.to_thread(rank_vectors)
-            count = await db.scalar(select(func.count()).select_from(LibraryPassage).where(
-                LibraryPassage.revision_id.in_(eligible), LibraryPassage.generation_id.in_(generations)))
-            if len(rows) < count:
-                warnings.append("Some authorized passages await semantic indexing; keyword results remain included")
-            return ranked
-        except Exception:
-            warnings.append("Semantic retrieval is unavailable; keyword retrieval remains available")
+            async for rows in stream.partitions(256):
+                indexed_count += len(rows)
+                ranked.extend(await asyncio.to_thread(rank_batch, rows))
+                ranked = sorted(ranked, key=lambda row: (-row[1], row[0].id))[:32]
+        finally:
+            await stream.close()
+        count = await db.scalar(select(func.count()).select_from(LibraryPassage).where(
+            LibraryPassage.generation_id.in_(generations)))
+        if count and not indexed_count:
+            warnings.append("Semantic indexing is pending")
             return None
+        if indexed_count < count:
+            warnings.append("Some authorized passages await semantic indexing")
+        return ranked
 
     async def read_passage(self, context, document_id, page=None, *, revision_id=None, offset=0, limit=8):
         records = await self._catalog(context, document_ids=[document_id], include_archived=bool(revision_id))

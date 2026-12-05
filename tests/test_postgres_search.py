@@ -4,9 +4,12 @@ from sqlalchemy import delete
 
 from app.models.memory_serving import MemoryChange
 from app.services.library import LibraryService
+from app.services.library_embeddings import LocalLibraryEmbedder
 from app.services.library_indexer import LibraryIndexer
 from app.services.memory_store import capture_source
+from app.services.history_lookup import search_archive
 from tests.test_coordination_postgres import memory
+from tests.test_history_lookup import seed
 from tests.test_iacon_hisar import (
     Catalog, test_hisar_original_ids_editions_citations_and_live_denial,
     test_menu_lookup_recovers_the_exact_date_within_the_byte_budget,
@@ -53,17 +56,34 @@ async def test_postgres_ranking_observes_versions_committed_out_of_order(memory)
 async def test_postgres_hall_reindexes_titles_and_concurrent_citations(memory):
     client = Catalog()
     doc, edition = client.add("Araştırmalar", "Study notes from the library.")
-    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue)
+    indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue,
+                             embedder=LocalLibraryEmbedder(memory.store.semantic.embedder))
     service = LibraryService(indexer)
     await indexer.reconcile(full=True)
     await indexer.index_revision(doc, edition)
-    first = await service.search(memory.context(), "araştırma")
-    assert first.search_mode == "keyword_bm25" and first.results[0].revision_id == edition
+    await indexer.embed_revision(doc, edition)
+    topic = "Kütüphanedeki ders materyalleri"
+    first = await service.search(memory.context(), topic)
+    assert first.search_mode == "semantic" and first.results[0].revision_id == edition
 
     metadata = client.records[doc]["document"]
     metadata["title"] = "Deneysel çalışma"
     metadata["metadata_version"] += 1
     await indexer._mirror(client.records[doc])
-    assert not (await service.search(memory.context(), "araştırma")).results
-    answers = await asyncio.gather(*(service.search(memory.context(), "deneysel") for _ in range(8)))
+    answers = await asyncio.gather(*(service.search(memory.context(), topic) for _ in range(8)))
     assert all(answer.results[0].citation_id == first.results[0].citation_id for answer in answers)
+
+
+async def test_postgres_semantic_archive_excludes_withdrawn_and_other_owners(memory):
+    _, identity, source = await seed(memory, "The exam on linear algebra has ended. I am relieved.")
+    await seed(memory, "The exam on linear algebra has ended. I am relieved.", owner=2)
+    await memory.store.archive.backfill(1)
+    context = memory.context()
+    query = "How did I feel after my linear algebra test?"
+    async with memory.store.reader() as db:
+        result = await search_archive(db, context, query, index=memory.store.archive)
+    assert [item["message_id"] for item in result["results"]] == [identity]
+    await memory.store.revoke(context, source)
+    async with memory.store.reader() as db:
+        result = await search_archive(db, context, query, index=memory.store.archive)
+    assert result["results"] == []

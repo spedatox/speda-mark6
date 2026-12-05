@@ -1,15 +1,8 @@
-"""Neural multilingual episodic cortex: dense ONNX embeddings + char n-grams + temporal continuity.
-
-Replaces hardcoded keyword concept buckets with genuine local multilingual dense
-vectors (`intfloat/multilingual-e5-small`) combined with lexical overlap, character
-n-gram typo resilience, and smooth temporal decay.
-"""
+"""Local multilingual semantic interpretation and evidence-field ranking."""
 from __future__ import annotations
 
 import asyncio
 from collections import Counter, OrderedDict
-from datetime import datetime, time, timedelta, timezone
-import math
 import os
 import re
 import threading
@@ -36,17 +29,6 @@ _RELIEF_OR_OPENING_CUE = re.compile(
     r"^\s*(?:phew+|whew+|uff+|of+|oh\s+man|oh\s+boy|thank\s+god|finally|well\.{2,}|[a-z_]+\.{3,}|"
     r"done|finished|over|survived|free\s+as\s+a\s+bird)[.!?\s]*$",
     re.I,
-)
-
-_TEMPORAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("last_night", re.compile(r"\b(last\s+night|yesterday\s+evening|yesterday\s+night|dun\s+gece|dun\s+aksam)\b")),
-    ("yesterday", re.compile(r"\b(yesterday|dun)\b")),
-    ("this_morning", re.compile(r"\b(this\s+morning|earlier\s+today|bu\s+sabah|bugun\s+sabah)\b")),
-    ("recent_talk", re.compile(
-        r"\b(our\s+(?:last\s+)?(?:conversation|chat|talk|discussion)|"
-        r"rememb\w*\s+(?:our|what\s+we)|remeb\w*\s+(?:our|what\s+we)|"
-        r"konustugumuz|sohbetimiz|gecen\s+konusma\w*)\b"
-    )),
 )
 
 _VEC_CACHE_LOCK = threading.Lock()
@@ -86,11 +68,11 @@ _INTENT_TEXTS: dict[str, str] = {
 }
 
 
-def _intent_prototypes() -> dict[str, np.ndarray] | None:
+def _intent_prototypes(*, cache_only=False) -> dict[str, np.ndarray] | None:
     global _INTENT_PROTOTYPES
     if _INTENT_PROTOTYPES is not None:
         return _INTENT_PROTOTYPES
-    if not _semantic_enabled():
+    if cache_only or not _semantic_enabled():
         return None
     try:
         from app.services.semantic_index import NeuralEmbedder
@@ -102,7 +84,7 @@ def _intent_prototypes() -> dict[str, np.ndarray] | None:
         return None
 
 
-def classify_enrollment_intent(query: str) -> list[str]:
+def classify_enrollment_intent(query: str, *, cache_only=False) -> list[str]:
     """Contrastive multilingual neural classification for current owner enrollment queries.
 
     Returns a non-empty subset of ['institution', 'program'] when the query asks about
@@ -111,8 +93,8 @@ def classify_enrollment_intent(query: str) -> list[str]:
     """
     if not (query or "").strip():
         return []
-    protos = _intent_prototypes()
-    qv = _cached_query_vec(query)
+    protos = _intent_prototypes(cache_only=cache_only)
+    qv = _cached_query_vec(query, cache_only=cache_only)
     if protos is None or qv is None:
         return []
     s_cur = float(np.dot(qv, protos["enroll_current"]))
@@ -127,7 +109,7 @@ def classify_enrollment_intent(query: str) -> list[str]:
         # Check borrowed referent line from a referential follow-up (e.g. 'What would the name be?').
         borrowed = query.partition("\n")[2].partition("\n")[0].strip()
         if borrowed:
-            bv = _cached_query_vec(borrowed)
+            bv = _cached_query_vec(borrowed, cache_only=cache_only)
             if bv is not None:
                 r_cur = float(np.dot(bv, protos["enroll_referent"]))
                 r_past = float(np.dot(bv, protos["enroll_referent_past"]))
@@ -166,6 +148,7 @@ def match_owner_relations(
     *,
     floor: float = CALIBRATED_RELATION_FLOOR,
     band: float = CALIBRATED_RELATION_BAND,
+    cache_only: bool = False,
 ) -> set[int]:
     """Match a multilingual query against structurally extracted direct owner-relation phrases.
 
@@ -174,7 +157,7 @@ def match_owner_relations(
     """
     if not (query or "").strip() or not catalog:
         return set()
-    qv = _cached_query_vec(query)
+    qv = _cached_query_vec(query, cache_only=cache_only)
     if qv is None:
         return set()
     scored: list[tuple[int, float]] = []
@@ -183,7 +166,7 @@ def match_owner_relations(
             continue
         best = 0.0
         for phrase in rel_phrases:
-            pv = _cached_passage_vec(phrase)
+            pv = _cached_passage_vec(phrase, cache_only=cache_only)
             if pv is not None:
                 sim = float(np.dot(qv, pv))
                 if sim > best:
@@ -197,15 +180,27 @@ def match_owner_relations(
     return {pid for pid, sim in scored if sim >= cutoff}
 
 
-_MARKDOWN_KV_LINE = re.compile(r"(?m)^[ \t]*\*{0,2}[^*\r\n:]{2,40}\*{0,2}:\*{0,2}[ \t]+[^\r\n]+")
-# Structural multi-word proper-noun detector (e.g. 'Örnek Technical University', 'Cedar University').
-_NAMED_ENTITY_PHRASE = re.compile(r"\b[A-ZÇĞİÖŞÜ][a-zçğıöşüA-ZÇĞİÖŞÜ]+(?:\s+[A-ZÇĞİÖŞÜ][a-zçğıöşüA-ZÇĞİÖŞÜ]+)+\b")
+def section_sentences(text):
+    lines = text.replace(". ", ".\n").replace("! ", "!\n").replace("? ", "?\n").splitlines()
+    return [line.strip() for line in lines if len(line.strip()) >= 8]
+
+
+def markdown_field_spans(text):
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        value = line.strip()
+        key, separator, payload = value.partition(":")
+        if separator and 2 <= len(key.strip("* ")) <= 40 and payload.strip("* "):
+            start = offset + len(line) - len(line.lstrip())
+            yield start, start + len(value), value
+        offset += len(line)
 
 
 def score_canonical_field_support(
     unit_kind: str,
     text: str,
     requested_fields: list[str],
+    *, cache_only=False,
 ) -> tuple[str, float, tuple[int, int, str] | None] | None:
     """Semantically match a canonical section to requested enrollment fields without domain regexes.
 
@@ -214,39 +209,37 @@ def score_canonical_field_support(
     """
     if not requested_fields or not (text or "").strip():
         return None
-    protos = _intent_prototypes()
+    protos = _intent_prototypes(cache_only=cache_only)
     if protos is None:
         return None
     if unit_kind == "core" and "institution" in requested_fields:
         # Evaluate sentences to separate current enrollment/placement from former/graduated lines.
-        sentences = [s.strip() for s in re.split(r"\n|(?<=[.!?])\s+", text) if len(s.strip()) >= 8]
+        sentences = section_sentences(text)
         best_inst = 0.0
         for sent in sentences:
-            sv = _cached_passage_vec(sent)
+            sv = _cached_passage_vec(sent, cache_only=cache_only)
             if sv is None:
                 continue
             s_inst = float(np.dot(sv, protos["sec_institution"]))
             s_past = float(np.dot(sv, protos["sec_past"]))
             if s_inst >= 0.42 and s_inst > s_past + 0.04:
                 # Prefer sentences that name a concrete multi-word proper-noun entity over generic statements.
-                entity_bonus = 0.20 if _NAMED_ENTITY_PHRASE.search(sent) else 0.0
+                words = sent.split()
+                entity_bonus = 0.20 if any(left.istitle() and right.istitle() for left, right in zip(words, words[1:])) else 0.0
                 best_inst = max(best_inst, s_inst - 0.25 * s_past + entity_bonus)
         if best_inst > 0.0:
             return ("institution", best_inst, None)
     if unit_kind != "person" and "program" in requested_fields:
         best_line: tuple[float, int, int, str] | None = None
-        for m in _MARKDOWN_KV_LINE.finditer(text):
-            raw = m.group(0)
-            val = raw.strip()
-            lv = _cached_passage_vec(val)
+        for start, end, val in markdown_field_spans(text):
+            lv = _cached_passage_vec(val, cache_only=cache_only)
             if lv is None:
                 continue
             s_prog = float(np.dot(lv, protos["sec_program"]))
             s_id = float(np.dot(lv, protos["sec_student_id"]))
             if s_prog >= 0.24 and s_prog > s_id + 0.05:
                 if best_line is None or s_prog > best_line[0]:
-                    lead_ws = len(raw) - len(raw.lstrip())
-                    best_line = (s_prog, m.start() + lead_ws, m.start() + lead_ws + len(val), val)
+                    best_line = (s_prog, start, end, val)
         if best_line is not None:
             return ("program", best_line[0], (best_line[1], best_line[2], best_line[3]))
     return None
@@ -256,7 +249,7 @@ def _semantic_enabled() -> bool:
     return os.getenv("SPEDA_SEMANTIC_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
 
 
-def _cached_query_vec(text: str) -> np.ndarray | None:
+def _cached_query_vec(text: str, *, cache_only=False) -> np.ndarray | None:
     if not _semantic_enabled() or not (text or "").strip():
         return None
     key = text[:1500]
@@ -265,6 +258,8 @@ def _cached_query_vec(text: str) -> np.ndarray | None:
         if cached is not None:
             _QUERY_VEC_CACHE.move_to_end(key)
             return cached
+    if cache_only:
+        return None
     try:
         from app.services.semantic_index import NeuralEmbedder
         vec = NeuralEmbedder.shared().embed_query_sync(key)
@@ -277,7 +272,7 @@ def _cached_query_vec(text: str) -> np.ndarray | None:
     return vec
 
 
-def _cached_passage_vec(text: str) -> np.ndarray | None:
+def _cached_passage_vec(text: str, *, cache_only=False) -> np.ndarray | None:
     if not _semantic_enabled() or not (text or "").strip():
         return None
     key = text[:1500]
@@ -286,6 +281,8 @@ def _cached_passage_vec(text: str) -> np.ndarray | None:
         if cached is not None:
             _PASSAGE_VEC_CACHE.move_to_end(key)
             return cached
+    if cache_only:
+        return None
     try:
         from app.services.semantic_index import NeuralEmbedder
         vec = NeuralEmbedder.shared().embed_passages_sync([key])[0]
@@ -339,7 +336,7 @@ def _prewarm_batch_sync(missing_queries: list[str], missing_passages: list[str])
             _PASSAGE_VEC_CACHE.popitem(last=False)
 
 
-async def prewarm_vectors(*, queries: Iterable[str] = (), passages: Iterable[str] = ()) -> None:
+async def prewarm_vectors(*, queries: Iterable[str] = (), passages: Iterable[str] = (), timeout=None) -> None:
     """Batch-embed any cache-miss queries/passages off the asyncio event loop."""
     if not _semantic_enabled():
         return
@@ -351,7 +348,11 @@ async def prewarm_vectors(*, queries: Iterable[str] = (), passages: Iterable[str
         missing_p = list(dict.fromkeys(k for k in p_keys if k not in _PASSAGE_VEC_CACHE))
     if not missing_q and not missing_p and not need_protos:
         return
-    await asyncio.to_thread(_prewarm_batch_sync, missing_q, missing_p)
+    try:
+        async with asyncio.timeout(timeout):
+            await asyncio.to_thread(_prewarm_batch_sync, missing_q, missing_p)
+    except TimeoutError:
+        return
 
 
 def _prototype_matrix() -> tuple[list[str], np.ndarray] | None:
@@ -368,45 +369,6 @@ def _prototype_matrix() -> tuple[list[str], np.ndarray] | None:
         return _PROTOTYPE_MATRIX
     except Exception:
         return None
-
-
-def _normalize_token(token: str) -> str:
-    """Collapse repeated trailing characters ('phewwww' -> 'phew', 'noooo' -> 'no')."""
-    if len(token) > 3:
-        token = re.sub(r"([a-z])\1{2,}$", r"\1", token)
-    return token
-
-
-def char_ngrams(text: str, n_values: tuple[int, ...] = (3, 4)) -> Counter[str]:
-    """Build character n-gram frequency vector resilient to typos and suffixes."""
-    cleaned = re.sub(r"[^a-z0-9]+", " ", fold(text)).strip()
-    if not cleaned:
-        return Counter()
-    counts: Counter[str] = Counter()
-    for word in cleaned.split():
-        norm = _normalize_token(word)
-        if len(norm) < 2:
-            continue
-        padded = f"^{norm}$"
-        for n in n_values:
-            if len(padded) >= n:
-                for i in range(len(padded) - n + 1):
-                    counts[padded[i:i + n]] += 1
-    return counts
-
-
-def cosine_counter(a: Counter[str], b: Counter[str]) -> float:
-    if not a or not b:
-        return 0.0
-    common = set(a.keys()) & set(b.keys())
-    if not common:
-        return 0.0
-    dot = sum(a[k] * b[k] for k in common)
-    norm_a = math.sqrt(sum(v * v for v in a.values()))
-    norm_b = math.sqrt(sum(v * v for v in b.values()))
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot / (norm_a * norm_b)
 
 
 def concept_vector(text: str) -> Counter[str]:
@@ -427,127 +389,6 @@ def concept_vector(text: str) -> Counter[str]:
         if sc >= threshold:
             vec[name] = max(1, int(round(sc * 100)))
     return vec
-
-
-def hybrid_episode_score(
-    query: str,
-    query_terms_list: list[str],
-    episode_text: str,
-    *,
-    query_ngrams: Counter[str] | None = None,
-    query_concepts: Counter[str] | None = None,
-    idf: dict[str, float] | None = None,
-    age_hours: float = 0.0,
-    query_vec: np.ndarray | None = None,
-    passage_vec: np.ndarray | None = None,
-) -> float:
-    """Compute genuine neural semantic + lexical + char-ngram + temporal episode score."""
-    folded_ep = fold(episode_text)
-    if not folded_ep.strip():
-        return 0.0
-    ep_words = set(re.findall(r"\w+", folded_ep))
-    ep_norm_words = ep_words | {_normalize_token(w) for w in ep_words}
-
-    # 1. Lexical term match
-    lexical_score = 0.0
-    for term in query_terms_list:
-        norm_t = _normalize_token(term)
-        weight = (idf or {}).get(term, min(len(term), 12) * 1.5)
-        if term in ep_words or norm_t in ep_norm_words:
-            lexical_score += weight * 3.0
-        elif term in folded_ep or (len(norm_t) >= 4 and norm_t in folded_ep):
-            lexical_score += weight * 1.8
-
-    # 2. Character n-gram cosine similarity (resilient to typos like "remebet" / "satursay")
-    q_ng = query_ngrams if query_ngrams is not None else char_ngrams(query)
-    ep_ng = char_ngrams(folded_ep[:2400])
-    ngram_sim = cosine_counter(q_ng, ep_ng)
-
-    # 3. Genuine multilingual neural dense cosine similarity
-    neural_sim = 0.0
-    q_vec = query_vec if query_vec is not None else _cached_query_vec(query)
-    ep_vec = passage_vec if passage_vec is not None else (_cached_passage_vec(episode_text[:1500]) if q_vec is not None else None)
-    if q_vec is not None and ep_vec is not None:
-        neural_sim = float(np.dot(q_vec, ep_vec))
-
-    # 4. Smooth temporal decay bonus for recent 72h episodes
-    recency_bonus = max(0.0, 12.0 * math.exp(-max(0.0, age_hours) / 36.0)) if (
-        lexical_score > 0 or ngram_sim >= 0.14 or neural_sim >= 0.35
-    ) else 0.0
-
-    total = (
-        lexical_score
-        + (28.0 * ngram_sim if ngram_sim >= 0.10 else 0.0)
-        + (40.0 * neural_sim if neural_sim >= 0.32 else 0.0)
-        + recency_bonus
-    )
-    return round(total, 4)
-
-
-def detect_temporal_window(query: str, local_now: datetime) -> tuple[str | None, datetime | None, datetime | None]:
-    """Resolve relative temporal expressions in owner-local time to UTC naive bounds."""
-    folded = fold(query)
-    tz = local_now.tzinfo or timezone.utc
-    for kind, pattern in _TEMPORAL_PATTERNS:
-        if pattern.search(folded):
-            if kind == "last_night":
-                prev_day = local_now.date() - timedelta(days=1)
-                start_local = datetime.combine(prev_day, time(17, 0), tzinfo=tz)
-                end_local = datetime.combine(local_now.date(), time(6, 0), tzinfo=tz)
-                return (
-                    kind,
-                    start_local.astimezone(timezone.utc).replace(tzinfo=None),
-                    end_local.astimezone(timezone.utc).replace(tzinfo=None),
-                )
-            if kind == "yesterday":
-                prev_day = local_now.date() - timedelta(days=1)
-                start_local = datetime.combine(prev_day, time(0, 0), tzinfo=tz)
-                end_local = datetime.combine(local_now.date(), time(4, 0), tzinfo=tz)
-                return (
-                    kind,
-                    start_local.astimezone(timezone.utc).replace(tzinfo=None),
-                    end_local.astimezone(timezone.utc).replace(tzinfo=None),
-                )
-            if kind == "this_morning":
-                start_local = datetime.combine(local_now.date(), time(4, 0), tzinfo=tz)
-                end_local = datetime.combine(local_now.date(), time(14, 0), tzinfo=tz)
-                return (
-                    kind,
-                    start_local.astimezone(timezone.utc).replace(tzinfo=None),
-                    end_local.astimezone(timezone.utc).replace(tzinfo=None),
-                )
-            if kind == "recent_talk":
-                start_local = local_now - timedelta(hours=72)
-                return (
-                    kind,
-                    start_local.astimezone(timezone.utc).replace(tzinfo=None),
-                    local_now.astimezone(timezone.utc).replace(tzinfo=None),
-                )
-    return None, None, None
-
-
-def detect_named_peer(text: str, profiles, current_agent_id: str):
-    """Detect natural English or Turkish references to a conversation with another Mark VI persona."""
-    if not profiles or not text:
-        return None
-    folded = fold(text.strip())
-    patterns = (
-        r"\b(?:(?:i|we)\s+(?:talked|spoke|chatted|discussed|vented|checked|worked)(?:\s+[\w'-]+){0,6}?\s+(?:with|to)\s+|"
-        r"(?:my|our|last\s+night'?s|yesterday'?s)\s+(?:chat|conversation|talk|discussion|session|thread)\s+with\s+|"
-        r"what\s+([a-z_]+)\s+(?:said|told\s+me|found|reported|suggested|recommended)|"
-        r"remember\s+(?:talking|speaking|chatting)\s+(?:with|to)\s+)([a-z_]+)?\b",
-        r"\b([a-z_]+)\s+(?:ile|['’]?(?:yla|yle|la|le))\s+(?:[\w'-]+\s+){0,5}?(?:konust\w*|sohbet\w*|gorust\w*|planlad\w*|bakt\w*)\b",
-        r"\b([a-z_]+)['’]?(?:in|un|nin|nun)\s+(?:dedigi|soyledigi|raporu|sohbeti|konusmasi)\b",
-    )
-    for pat in patterns:
-        for match in re.finditer(pat, folded):
-            candidates = [g for g in match.groups() if g]
-            for name in candidates:
-                if name in profiles.profiles or name in getattr(profiles, "aliases", {}):
-                    persona = profiles.require(name)
-                    if persona.agent_id != current_agent_id:
-                        return persona
-    return None
 
 
 def is_unanchored_or_implicit_opening(query: str, user_turn_count: int) -> bool:

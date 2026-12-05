@@ -8,6 +8,7 @@ SQLite and PostgreSQL) and searches contiguous float32 NumPy matrices in <2ms.
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from datetime import datetime, timezone
 import hashlib
 import logging
@@ -281,6 +282,7 @@ class SemanticIndex:
         self.enabled = enabled
         self._buckets: dict[tuple[int, str], _MatrixBucket] = {}
         self._lock = asyncio.Lock()
+        self._query_vectors = OrderedDict()
 
     def _bucket(self, user_id: int, target_kind: str) -> _MatrixBucket:
         key = (user_id, target_kind)
@@ -309,6 +311,14 @@ class SemanticIndex:
         except Exception:
             logger.exception("semantic_embedder_warm_failed")
 
+    async def warm_local_index(self, db, owner):
+        """Prime the disposable matrices without publishing any vectors."""
+        async with self._lock:
+            units = await self._ensure_loaded(db, owner, "unit")
+            sources = await self._ensure_loaded(db, owner, "source")
+            await self._ephemeral_sync_units(db, owner, units)
+            await self._ephemeral_sync_sources(db, owner, sources)
+
     async def _ensure_loaded(self, db, user_id: int, target_kind: str) -> _MatrixBucket:
         bucket = self._bucket(user_id, target_kind)
         if bucket.loaded:
@@ -319,13 +329,19 @@ class SemanticIndex:
             MemoryEmbedding.model_id == self.model_id,
             MemoryEmbedding.dims == self.dims,
         ))).scalars().all()
-        parsed = []
-        for row in rows:
-            try:
-                parsed.append(((row.target_id, row.section_idx), row.content_hash, unpack_vector(row.vector, self.dims)))
-            except ValueError:
-                continue
-        bucket.rebuild(parsed, self.dims)
+        def assemble():
+            parsed = []
+            for row in rows:
+                try:
+                    parsed.append(((row.target_id, row.section_idx), row.content_hash, unpack_vector(row.vector, self.dims)))
+                except ValueError:
+                    continue
+            ready = _MatrixBucket(self.dims)
+            ready.rebuild(parsed, self.dims)
+            return ready
+
+        bucket = await asyncio.to_thread(assemble)
+        self._buckets[(user_id, target_kind)] = bucket
         return bucket
 
     @staticmethod
@@ -751,30 +767,34 @@ class SemanticIndex:
     async def embed_query(self, query: str) -> np.ndarray | None:
         if not self.enabled or not (query or "").strip():
             return None
+        key = query[:1500]
         try:
-            from app.services.episodic_cortex import _cached_query_vec, prewarm_vectors
-
-            await prewarm_vectors(queries=[query])
-            vec = _cached_query_vec(query)
-            return vec if vec is not None else await self.embedder.embed_query(query)
+            vector = self._query_vectors.get(key)
+            if vector is None:
+                vector = await self.embedder.embed_query(key)
+                self._query_vectors[key] = vector
+            self._query_vectors.move_to_end(key)
+            while len(self._query_vectors) > 256:
+                self._query_vectors.popitem(last=False)
+            return vector
         except Exception:
             logger.exception("semantic_query_embed_failed")
             return None
 
-    async def embed_passages_cached(self, texts: list[str]) -> np.ndarray:
+    async def embed_passages_cached(self, texts: list[str], *, timeout=None) -> np.ndarray:
         """Embed passages off-loop using the shared LRU vector cache."""
         if not self.enabled or not texts:
             return np.zeros((0, self.dims), dtype=np.float32)
         from app.services.episodic_cortex import _cached_passage_vec, prewarm_vectors
 
-        await prewarm_vectors(passages=texts)
+        await prewarm_vectors(passages=texts, timeout=timeout)
         rows = []
         for t in texts:
-            vec = _cached_passage_vec(t)
+            vec = _cached_passage_vec(t, cache_only=True)
             rows.append(vec if vec is not None else np.zeros(self.dims, dtype=np.float32))
         return np.vstack(rows).astype(np.float32) if rows else np.zeros((0, self.dims), dtype=np.float32)
 
-    async def _ephemeral_sync_units(self, db, user_id: int, bucket: _MatrixBucket, *, max_new: int = 64) -> None:
+    async def _ephemeral_sync_units(self, db, user_id: int, bucket: _MatrixBucket, *, max_new: int = 64, deadline=None) -> None:
         """Embed any unindexed serving units into RAM only (strictly zero DB writes)."""
         from sqlalchemy import func
 
@@ -803,13 +823,17 @@ class SemanticIndex:
             if len(pending) >= max_new:
                 break
         if pending:
-            vecs = await self.embedder.embed_passages([p for _, _, _, p in pending])
+            try:
+                async with asyncio.timeout(deadline.remaining() / 3 if deadline else None):
+                    vecs = await self.embedder.embed_passages([p for _, _, _, p in pending])
+            except TimeoutError:
+                return
             for (uid, sidx, chash, _), vec in zip(pending, vecs):
                 bucket.upsert((uid, sidx), chash, vec)
         if len(pending) < max_new:
             bucket.ephemeral_marker = marker
 
-    async def _ephemeral_sync_sources(self, db, user_id: int, bucket: _MatrixBucket, *, max_new: int = 32) -> None:
+    async def _ephemeral_sync_sources(self, db, user_id: int, bucket: _MatrixBucket, *, max_new: int = 32, deadline=None) -> None:
         """Embed newly captured owner sources into RAM only (strictly zero DB writes)."""
         from sqlalchemy import func
 
@@ -841,7 +865,11 @@ class SemanticIndex:
             if len(pending) >= max_new:
                 break
         if pending:
-            vecs = await self.embedder.embed_passages([p for _, _, p in pending])
+            try:
+                async with asyncio.timeout(deadline.remaining() / 3 if deadline else None):
+                    vecs = await self.embedder.embed_passages([p for _, _, p in pending])
+            except TimeoutError:
+                return
             for (sid, chash, _), vec in zip(pending, vecs):
                 bucket.upsert((sid, 0), chash, vec)
         if len(pending) < max_new:
@@ -855,12 +883,13 @@ class SemanticIndex:
         *,
         limit: int = 32,
         min_score: float = 0.25,
+        deadline=None,
     ) -> list[tuple[int, int, float]]:
         if not self.enabled or query_vec is None:
             return []
         async with self._lock:
             bucket = await self._ensure_loaded(db, user_id, "unit")
-            await self._ephemeral_sync_units(db, user_id, bucket, max_new=64)
+            await self._ephemeral_sync_units(db, user_id, bucket, max_new=64, deadline=deadline)
             hits = bucket.search(query_vec, limit=limit, min_score=min_score)
         return [(tid, sidx, sc) for (tid, sidx), sc in hits]
 
@@ -872,12 +901,13 @@ class SemanticIndex:
         *,
         limit: int = 32,
         min_score: float = 0.25,
+        deadline=None,
     ) -> list[tuple[int, float]]:
         if not self.enabled or query_vec is None:
             return []
         async with self._lock:
             bucket = await self._ensure_loaded(db, user_id, "source")
-            await self._ephemeral_sync_sources(db, user_id, bucket, max_new=32)
+            await self._ephemeral_sync_sources(db, user_id, bucket, max_new=32, deadline=deadline)
             hits = bucket.search(query_vec, limit=limit, min_score=min_score)
         return [(tid, sc) for (tid, _), sc in hits]
 

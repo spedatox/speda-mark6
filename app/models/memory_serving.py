@@ -83,7 +83,7 @@ class MemoryServingState(Base):
 
 
 class MemoryEmbedding(Base):
-    """Additive persistent vector index for serving units and sources (SQLite + PostgreSQL)."""
+    """Persistent vector index for serving units, sources, and message passages."""
     __tablename__ = "memory_embeddings"
     __table_args__ = (
         UniqueConstraint("user_id", "target_kind", "target_id", "section_idx", name="uq_memory_embedding_target"),
@@ -92,7 +92,7 @@ class MemoryEmbedding(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    target_kind: Mapped[str] = mapped_column(String(16))  # "unit" | "source"
+    target_kind: Mapped[str] = mapped_column(String(16))  # "unit" | "source" | "archive"
     target_id: Mapped[int] = mapped_column()
     section_idx: Mapped[int] = mapped_column(default=0)
     content_hash: Mapped[str] = mapped_column(String(64))

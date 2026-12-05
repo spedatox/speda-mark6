@@ -32,6 +32,14 @@
 
 ---
 
+### Semantic retrieval and the conversation-history timeout
+
+The incident showed an explicit archive lookup expiring while the chat retained its inline evidence. Archive, catalogue, personal and Hall of Records lookups now share the configured Iacon deadline and the active turn allowance. Persisted archive passage vectors cover both speakers and long messages. The local model ranks the original excerpts after checking current visibility. When recent passages are still indexing, the result can return already-ranked evidence with partial coverage.
+
+Topic lookups use local multilingual vectors. Personal graph traversal starts from semantically retrieved records. Explicit dates, passage offsets and record IDs continue to select original evidence. Another persona's private chats require an explicit archive-tool selection and an owner message naming the persona in a one-to-one room. Group rooms and consultations retain their privacy boundaries.
+
+Orion maintains archive vectors and queues local Hall of Records embeddings. Existing generations are backfilled from retained passages and originals without changing receipts, authoritative records or revision history. Hall of Records signals partial coverage while indexing catches up. The deployment rehearsal keeps the source database and its disposable projections read-only when capture is disabled.
+
 ## 2. Quantitative Benchmark Deltas (`OPT-03a` Baseline vs. `OPT-03b` Post-Repair)
 
 | Metric | `OPT-03a` Baseline (`555f96f`) | `OPT-03b` Post-Repair | Delta |

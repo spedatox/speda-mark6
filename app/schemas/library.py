@@ -36,7 +36,7 @@ class LibrarySearchResult(BaseModel):
 class LibrarySearchResponse(BaseModel):
     status: str
     query_date: str
-    search_mode: str = "keyword"
+    search_mode: str = "semantic"
     results: list[LibrarySearchResult] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 

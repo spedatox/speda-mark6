@@ -96,7 +96,8 @@ async def test_temporal_episode_skips_morning_briefing_and_newer_chat(memory):
     await seed(memory, "Last night was cold.", agent="friday", stamp=datetime(2026, 11, 20, 8))
     ctx = memory.context(agent_id="friday", prompt_datetime="2026-11-20T12:00:00Z")
     async with memory.sessions() as db:
-        packet = await search_archive(db, ctx, "remember last night?", recent=True, continuity=True)
+        packet = await search_archive(db, ctx, "What was agreed about reviewing the draft?",
+                                      index=memory.store.archive, after="2026-11-19", before="2026-11-19", continuity=True)
     assert [item["message_id"] for item in packet["results"]] == [target]
 
 
@@ -371,7 +372,7 @@ async def test_withdrawal_stops_at_owner_turn_boundary(memory, message, withdraw
     ("We talked about it on Friday.", False, False),
     ("I talked about it with Friday.", True, False),
 ])
-async def test_named_private_conversation_is_scoped_and_available_on_first_call(memory, message, group, expected):
+async def test_named_private_conversation_requires_explicit_semantic_lookup(memory, message, group, expected):
     bits = await setup(memory, [reply("The pottery workshop moved to Sunday."), reply("Understood.")])
     runtime = MemoryRuntime(memory.store)
     bits.engine._memory_runtime = runtime
@@ -382,12 +383,20 @@ async def test_named_private_conversation_is_scoped_and_available_on_first_call(
         room = await bits.coordinator.create(1, CreateRoom(members=["ultron"] if group else []))
         result = await send(bits, room, message)
         assert result["status"] == "succeeded"
-        prompt = bits.client.calls[-1]["system"]
-        assert ("I am arranging a pottery workshop." in prompt.partition("<recent_conversation_evidence>")[2]) == expected
+        assert "I am arranging a pottery workshop." not in bits.client.calls[-1]["system"]
+        context = memory.context()
+        context.coordination, context.run_id, context.room_id = bits.coordinator, result["id"], room["id"]
+        args = {"query": "When is the ceramics workshop happening?", "corpus": "conversation_history"}
+        if expected or group:
+            args["archive_agent"] = "friday"
+        lookup = json.loads(await MemoryLookupSkill(runtime).execute(args, context))
+        evidence = lookup.get("results", [])
+        assert any("pottery workshop" in item["text"] for item in evidence) is expected
         if expected:
-            evidence = json.loads(prompt.split("<recent_conversation_evidence>")[1].split("</recent_conversation_evidence>")[0])
             assert {item["agent_id"] for item in evidence} <= {"friday", "nightcrawler"}
             assert {item["attribution"] for item in evidence} == {"owner_statement", "assistant_statement_not_owner_assertion"}
+        if group:
+            assert lookup["coverage"] == "private_conversation_withheld"
         async with memory.sessions() as db:
             assert (await db.get(CoordinationRun, result["id"])).memory["recent_conversation"] == []
     finally:
