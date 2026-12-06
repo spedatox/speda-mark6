@@ -8,7 +8,6 @@ import asyncio
 from dataclasses import dataclass
 import json
 import logging
-import re
 from uuid import uuid4
 
 from sqlalchemy import select, update
@@ -30,9 +29,9 @@ def parse_capture(raw: str, stop_reason: str) -> CaptureResult:
     if stop_reason != "end_turn":
         return CaptureResult("truncated", [])
     body = raw.strip()
-    if body.startswith("```"):
-        body = re.sub(r"^```(?:json)?\s*", "", body)
-        body = re.sub(r"\s*```$", "", body)
+    lines = body.splitlines()
+    if len(lines) >= 3 and lines[0].strip() in {"```", "```json"} and lines[-1].strip() == "```":
+        body = "\n".join(lines[1:-1])
     try:
         value = json.loads(body)
     except (ValueError, TypeError):

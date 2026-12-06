@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 import hashlib
 import os
-import re
 import unicodedata
 from zoneinfo import ZoneInfo
 
@@ -27,9 +26,9 @@ def fold(value: str) -> str:
     value = value.casefold().replace("ı", "i")
     if value.isascii():
         return value
-    # Latin diacritics are search variants. Keep other scripts and punctuation;
-    # avoid a Python callback for every character in large original sources.
-    return re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFKD", value))
+    # Keep the index's historical folding range and preserve other scripts.
+    return "".join(ch for ch in unicodedata.normalize("NFKD", value)
+                   if not "\u0300" <= ch <= "\u036f")
 
 
 def source_text(content) -> str:
@@ -276,12 +275,14 @@ class MemoryStore:
                 await bump_epoch(db, context.user_id)
 
     async def read(self, context, terms: list[str], *, limit=32, source_ids=(),
-                   include_recent=True, deadline=None, raw_query: str = "", as_of: date | None = None) -> dict:
+                   include_recent=True, deadline=None, raw_query: str = "", as_of: date | None = None,
+                   research_clue: str = "") -> dict:
         """Bounded indexed reads on an independent read-only AsyncSession."""
         query_vec = None
         sem_unit_hits: list[tuple[int, int, float]] = []
         sem_source_hits: list[tuple[int, float]] = []
         semantic_query = (raw_query or " ".join(terms)).strip()
+        semantic_complete = not semantic_query
         if self.semantic.enabled and semantic_query:
             query_vec = await self.semantic.embed_query(semantic_query)
         async with self.reader(deadline) as db:
@@ -289,6 +290,14 @@ class MemoryStore:
                 try:
                     sem_unit_hits = await self.semantic.search_units(db, context.user_id, query_vec, limit=32, deadline=deadline)
                     sem_source_hits = await self.semantic.search_sources(db, context.user_id, query_vec, limit=24, deadline=deadline)
+                    semantic_complete = True
+                    if research_clue:
+                        clue_vector = await self.semantic.embed_query(research_clue)
+                        if clue_vector is not None:
+                            sem_unit_hits.extend(await self.semantic.search_units(
+                                db, context.user_id, clue_vector, limit=limit, deadline=deadline))
+                            sem_source_hits.extend(await self.semantic.search_sources(
+                                db, context.user_id, clue_vector, limit=limit, deadline=deadline))
                     if not source_ids:
                         from app.services.episodic_cortex import classify_enrollment_intent, _cached_query_vec, prewarm_vectors
                         enroll_probe = "Academic major, degree program, transcript, or field of study"
@@ -301,7 +310,7 @@ class MemoryStore:
                                 extra_hits = await self.semantic.search_units(db, context.user_id, prog_qvec, limit=6, deadline=deadline)
                                 sem_unit_hits = [*sem_unit_hits, *extra_hits]
                 except Exception:
-                    sem_unit_hits, sem_source_hits = [], []
+                    semantic_complete = False
             # Pin the epoch and evidence in one short read transaction.
             epoch, boundary = (await db.execute(select(
                 select(MemoryServingState.epoch).where(MemoryServingState.user_id == context.user_id).scalar_subquery(),
@@ -319,9 +328,16 @@ class MemoryStore:
                 # Legacy users.name can be the assistant's display name. The
                 # owner dossier is the explicit identity authority for relative
                 # relation routing; never rewrite the preserved legacy user row.
-                dossier_names = {match[1].strip() for unit in core for match in re.finditer(
-                    r"(?m)^\s*#{1,6}\s*DOSSIER:\s*([^\n—–]+)",
-                    "\n".join(s.get("text", "") for s in unit.sections))}
+                dossier_names = set()
+                for unit in core:
+                    for section in unit.sections:
+                        for line in section.get("text", "").splitlines():
+                            heading = line.lstrip()
+                            body = heading.lstrip("#")
+                            if 1 <= len(heading) - len(body) <= 6 and body.lstrip().startswith("DOSSIER:"):
+                                name = body.partition(":")[2].partition("—")[0].partition("–")[0].strip()
+                                if name:
+                                    dossier_names.add(name)
                 if len(dossier_names) == 1:
                     owner_name = next(iter(dossier_names))
                 people = (await db.execute(select(
@@ -418,9 +434,17 @@ class MemoryStore:
                 work_rows = (await db.execute(select(IaconWork).where(
                     IaconWork.user_id == context.user_id,
                     IaconWork.kind.in_(["review", "observed_state"]),
-                    IaconWork.status.in_(["pending", "observed"]),
+                    IaconWork.status.in_(["pending", "running", "observed", "held"]),
                 ).order_by(IaconWork.updated_at.desc(), IaconWork.id).limit(12))).scalars().all()
             recent_ids = set()
+            lexical_ranks = {}
+            if not semantic_complete and terms and not source_ids:
+                lexical_units = await self._search(db, MemoryServingUnit, "units", context.user_id, terms, limit)
+                lexical_sources = await self._search(db, MemoryChange, "sources", context.user_id, terms, limit)
+                units.extend(lexical_units)
+                hits.extend(lexical_sources)
+                lexical_ranks.update((u.stable_key, rank) for rank, u in enumerate(lexical_units))
+                lexical_ranks.update((f"raw:{s.id}", rank) for rank, s in enumerate(lexical_sources))
             if person_ids:
                 units += (await db.execute(select(MemoryServingUnit).where(
                     MemoryServingUnit.user_id == context.user_id,
@@ -452,12 +476,15 @@ class MemoryStore:
                 hits += recent
             units = list({u.id: u for u in units}.values())
             dep_ids = {d["source_id"] for u in units for d in u.dependencies}
+            review_sources = {e["source_id"] for work in work_rows if work.kind == "review"
+                              for e in work.payload.get("command", {}).get("evidence", [])
+                              if isinstance(e, dict) and type(e.get("source_id")) is int}
             deps = {s.id: s for s in (await db.execute(select(MemoryChange).where(
-                MemoryChange.user_id == context.user_id, MemoryChange.id.in_(dep_ids),
+                MemoryChange.user_id == context.user_id, MemoryChange.id.in_(dep_ids | review_sources),
                 MemoryChange.revoked.is_(False)))).scalars()}
             retired_ids = set((await db.execute(select(IaconSourceRetirement.source_id).where(
                 IaconSourceRetirement.user_id == context.user_id,
-                IaconSourceRetirement.source_id.in_(dep_ids | {s.id for s in hits})))).scalars())
+                IaconSourceRetirement.source_id.in_(dep_ids | review_sources | {s.id for s in hits})))).scalars())
             valid_units = []
             for unit in units:
                 if any(d["source_id"] not in deps or deps[d["source_id"]].content_hash != d["hash"]
@@ -495,9 +522,11 @@ class MemoryStore:
                         canonical_state_ids.add(state.id)
                         canonical_state_titles.add(fold(state.title))
                         current_states.append({"record_id": state.id, "version": state.version, "title": state.title,
-                            "payload": state.payload, "section": section, "revision": unit.revision})
+                            "payload": state.payload, "section": section, "revision": unit.revision,
+                            "original_spans": [[e["source_id"], e["start"], e["end"]] for e in state.evidence]})
                         break
             provisional_states = []
+            pending_revisions = {}
             seen_provisional_titles = set()
             for work in work_rows:
                 raw_payload = work.payload if isinstance(work.payload, dict) else {}
@@ -505,9 +534,19 @@ class MemoryStore:
                     cmd = raw_payload.get("command")
                     if not isinstance(cmd, dict) or cmd.get("kind") != "state":
                         continue
+                    evidence = cmd.get("evidence", [])
+                    if not evidence or any(
+                        not (s := deps.get(e["source_id"])) or s.id in retired_ids or s.source_role != "owner"
+                        or not s.provenance.get("eligible_for_context", True)
+                        or not (0 <= e["start"] < e["end"] <= len(s.content))
+                        or s.content[e["start"]:e["end"]] != e["quote"] for e in evidence
+                    ):
+                        continue
                     state_payload = cmd.get("payload")
                     title = str(cmd.get("title") or "").strip()
                     record_id = cmd.get("record_id")
+                    if record_id:
+                        pending_revisions.setdefault(record_id, set()).add(cmd["expected_version"])
                     authority = "pending_review"
                     basis = "owner_statement"
                     evidence_note = None
@@ -704,11 +743,38 @@ class MemoryStore:
 
             if dreaming_enabled:
                 try:
-                    from app.models.iacon import IaconNarrative
+                    from app.models.iacon import IaconEdge, IaconNarrative
                     nar_rows = (await db.execute(select(IaconNarrative).where(
                         IaconNarrative.user_id == context.user_id,
                         IaconNarrative.status == "accepted",
                     ).order_by(IaconNarrative.priority_weight.desc(), IaconNarrative.updated_at.desc()).limit(24))).scalars().all()
+                    if nar_rows:
+                        narrative_units = {u.stable_key: u for u in await db.scalars(
+                            select(MemoryServingUnit).where(MemoryServingUnit.user_id == context.user_id,
+                            MemoryServingUnit.stable_key.in_(["narrative:" + n.slug for n in nar_rows])))}
+                        support_ids = {d["source_id"] for u in narrative_units.values() for d in u.dependencies}
+                        active_support = {s.id: s for s in await db.scalars(select(MemoryChange).where(
+                            MemoryChange.user_id == context.user_id, MemoryChange.id.in_(support_ids),
+                            MemoryChange.revoked.is_(False), MemoryChange.id.not_in(
+                                select(IaconSourceRetirement.source_id).where(
+                                    IaconSourceRetirement.user_id == context.user_id))))}
+                        record_versions = dict((await db.execute(select(IaconRecord.id, IaconRecord.version).where(
+                            IaconRecord.user_id == context.user_id, IaconRecord.status == "accepted",
+                            IaconRecord.id.in_({rid for n in nar_rows for rid in n.source_record_ids})))).all())
+                        edge_versions = dict((await db.execute(select(IaconEdge.id, IaconEdge.version).where(
+                            IaconEdge.user_id == context.user_id, IaconEdge.status.in_(("accepted", "superseded")),
+                            IaconEdge.id.in_({eid for n in nar_rows for eid in n.source_edge_ids})))).all())
+                        def eligible_narrative(n):
+                            unit = narrative_units.get("narrative:" + n.slug)
+                            if not unit or not unit.sections or any(
+                                (s := active_support.get(d["source_id"])) is None or s.content_hash != d["hash"]
+                                or not s.provenance.get("eligible_for_context", True) for d in unit.dependencies):
+                                return False
+                            lineage = active_support[unit.sections[0]["source_id"]].provenance
+                            return (lineage.get("record_versions") == {k: record_versions.get(k) for k in n.source_record_ids}
+                                    and lineage.get("edge_versions") == {k: edge_versions.get(k) for k in n.source_edge_ids}
+                                    and not pending_revisions.keys() & set(n.source_record_ids))
+                        nar_rows = [n for n in nar_rows if eligible_narrative(n)]
                     ppr_node_set = set(ppr_record_scores.keys())
                     nar_uid_by_key: dict[str, int] = {}
                     if sem_unit_hits and nar_rows:
@@ -747,11 +813,23 @@ class MemoryStore:
                 except Exception:
                     autobiographical_narratives = []
 
+            if pending_revisions and as_of is None:
+                current_states = [s for s in current_states
+                                  if s["version"] not in pending_revisions.get(s["record_id"], ())]
+                def pending_source(sid):
+                    source = deps.get(sid)
+                    if source is None:
+                        return False
+                    provenance = source.provenance
+                    return provenance.get("version") in pending_revisions.get(provenance.get("iacon_record"), ())
+                valid_units = [u for u in valid_units if not any(pending_source(s["source_id"]) for s in u["sections"])]
             return {"epoch": epoch, "boundary": boundary, "units": valid_units, "current_states": current_states,
+                    "pending_state_review": bool(pending_revisions) and as_of is None,
                     "provisional_states": provisional_states,
                     "semantic_unit_scores": semantic_unit_scores,
                     "semantic_section_scores": semantic_section_scores,
-                    "semantic_available": not semantic_query or query_vec is not None,
+                    "semantic_available": semantic_complete,
+                    "lexical_ranks": lexical_ranks,
                     "semantic_source_scores": semantic_source_scores,
                     "ppr_record_scores": ppr_record_scores,
                     "associative_chains": associative_chains,
@@ -814,7 +892,13 @@ def exact_sections(source: MemoryChange, *, max_chars=1400) -> list[EvidenceSect
     attribution = {"owner": "owner_statement", "canonical": "canonical_record",
                    "quoted": "quoted_material"}[source.source_role]
     result = []
-    boundaries = [0, *(match.end() for match in re.finditer(r"\r?\n[ \t]*\r?\n", source.content)), len(source.content)]
+    boundaries = [0]
+    offset = 0
+    for line in source.content.splitlines(keepends=True):
+        offset += len(line)
+        if line.endswith("\n") and not line.strip():
+            boundaries.append(offset)
+    boundaries.append(len(source.content))
     for left, right in zip(boundaries, boundaries[1:]):
         chunk = source.content[left:right]
         trimmed = chunk.strip()
@@ -824,7 +908,14 @@ def exact_sections(source: MemoryChange, *, max_chars=1400) -> list[EvidenceSect
         end = start + len(trimmed)
         # Preserve native bullet/event boundaries and their continuation lines.
         anchors = [start]
-        anchors += [start + m.start() for m in re.finditer(r"(?m)^(?:[-*] |\d+[.)] |#{1,6} )", trimmed) if m.start()]
+        offset = 0
+        for line in trimmed.splitlines(keepends=True):
+            marker = line.partition(" ")[0]
+            numbered = marker.endswith((".", ")")) and marker[:-1].isdecimal()
+            heading = 1 <= len(marker) <= 6 and set(marker) == {"#"}
+            if offset and " " in line and (marker in {"-", "*"} or numbered or heading):
+                anchors.append(start + offset)
+            offset += len(line)
         anchors.append(end)
         for left, right in zip(anchors, anchors[1:]):
             for offset in range(left, right, max_chars):

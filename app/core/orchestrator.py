@@ -200,20 +200,20 @@ class AgentOrchestrator:
                 + json.dumps(Command.model_json_schema()) + ". Evidence quotes must exactly match the supplied source; "
                 "start/end are absolute Unicode character offsets. Links use existing catalogue IDs. Set command_id "
                 "to a placeholder; the server assigns it. Keep useful events, people, preferences, concrete owner-reported "
-                "results or milestones (e.g. exam scores, grades, outcomes — using prior_context_only to identify the subject "
-                "of short replies while quoting only the owner source), and open states. "
-                "Record a still-ongoing serious operational incident as an active state with high salience. "
-                "When owner evidence establishes an exam period, vacation or trip that affects availability across days, "
-                "propose a planned or active state with the supported starts_on and ends_on dates. Keep unknown bounds null. "
-                "A possible trip stays tentative; an outbound booking alone establishes neither the return nor actual travel. "
-                "Update the same state on a supported change of dates, cancellation or return. "
+                "results, decisions, unresolved questions, and next actions. Prior context and candidate records can "
+                "identify a subject; each substantive assertion needs original evidence. Preserve the distinction "
+                "between a plan, an observation and a confirmed outcome. Keep unknown date bounds null. "
+                "A scoped exception can coexist with an established preference. Update an existing state only "
+                "when the identity and scope match. Preserve uncertainty when more than one candidate fits. "
                 "An episode can document what happened; the state tracks what is still open. "
                 "Revisit that state when the owner confirms a change, recovery, or closure. "
                 "An open state needs a sensible next review date and a specific question. Prefer updating a matching "
                 "record to creating a duplicate. Competing claims about the same property share a conflict_group; "
                 "retain uncertainty until owner evidence resolves it. A Telegram reply must update only its bound state/version.")
         return common + ("Independently review this proposed write against its exact original evidence and current record. "
-            "Reject unsupported facts, fabricated dates, lost qualifiers, wrong identity, unsupported completion, "
+            "Check speaker, negation, scope and each asserted change against its source. A summary or repeated "
+            "assistant suggestion cannot independently establish an owner decision. Reject unsupported facts, "
+            "fabricated dates, lost qualifiers, wrong identity, unsupported completion, "
             "or changes unrelated to a bound Telegram state. Return ONLY {\"accept\": true|false, \"reason\": \"brief reason\"}.")
 
     def build_system_prompt(self, context: AgentContext) -> str:
@@ -320,6 +320,8 @@ class AgentOrchestrator:
             return
         await self.admit(context)
 
+        if self._memory_runtime is not None and context.memory_budget.lookup_results:
+            await self._memory_runtime.validate_retained(context)
         if self._memory_runtime is not None and context.memory_packet is None:
             context.memory_packet = await self._memory_runtime.prepare(context)
         # Build system prompt and inject into context

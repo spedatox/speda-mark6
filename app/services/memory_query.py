@@ -1,20 +1,32 @@
 """Local query routing over attributed conversation content, never prompt authority."""
 from datetime import date, timedelta
 import json
-import re
 
 from app.services.memory_store import fold, source_text
 
 
 def query_terms(value: str) -> list[str]:
+    """Preserve the legacy identity filter while tokenizing Unicode source text."""
     stop = set("the a an and or to of in on is it its this that my me we our you your her him "
                "they them their theri he she what who how about just know meant right current relationship "
                "perfect almighty all mighty great sir please remember recall context hey hello hi selam merhaba "
                "owner owners personal specific fact facts tell names name not merely from find grounded "
                "remembered conversations transient timezone said have has are was were for "
                "bir bu su ve ile ben benim sen onun o ne nasil mi mu icin adi adlari isim isimleri".split())
-    return list(dict.fromkeys(t for t in re.findall(r"\w+", fold(value))
-                             if len(t) >= 2 and t not in stop))[:20]
+    return list(dict.fromkeys(word for word in _words(value) if len(word) >= 2 and word not in stop))[:20]
+
+
+def _words(text):
+    return "".join(ch if ch.isalnum() or ch == "_" else " " for ch in fold(text)).split()
+
+
+def _owner_envelope(text):
+    header, separator, body = text.partition("\n")
+    prefix = "[Owner message, room event "
+    if not separator or not header.startswith(prefix) or not header.endswith("]"):
+        return None
+    event = header[len(prefix):-1]
+    return body if event.isdecimal() else None
 
 
 def conversation_content(context):
@@ -24,10 +36,11 @@ def conversation_content(context):
         text = source_text(message.get("content", ""))
         role = message.get("role")
         if context.room_id:
-            owner = re.match(r"^\[Owner message, room event \d+\]\n", text)
-            if owner:
-                text = re.split(r'\n(?:Quoted (?:attachment sources|Telegram reply) \(|\{"reply_reference":)',
-                                text[owner.end():], maxsplit=1)[0]
+            owner = _owner_envelope(text)
+            if owner is not None:
+                text = owner
+                for marker in ('\nQuoted attachment sources (', '\nQuoted Telegram reply (', '\n{"reply_reference":'):
+                    text = text.partition(marker)[0]
             else:
                 try:
                     envelope = json.loads(text)
@@ -55,16 +68,20 @@ def withdrawal_reply(context):
         if context.room_id:
             if raw.startswith('{"recorded_room_decisions":'):
                 continue
-            match = re.fullmatch(r"\[Owner message, room event \d+\]\n(.+)", raw)
-            if not match:
+            raw = _owner_envelope(raw)
+            if not raw or "\n" in raw:
                 return None
-            raw = match[1]
         if msg.get("role") != "user":
             return None
-        phrase = fold(raw.strip())
-        if re.fullmatch(r"(?:(?:oh )?for god['’]?s sake[.! ,]+)?(?:please )?(?:forget i asked|never mind|nevermind|drop it)[.! ]*", phrase):
+        phrase = fold(raw.strip()).replace("’", "'")
+        for prefix in ("oh for god's sake", "for god's sake", "oh for gods sake", "for gods sake"):
+            if phrase.startswith(prefix) and phrase[len(prefix):len(prefix) + 1] in {".", "!", " ", ","}:
+                phrase = phrase[len(prefix):].lstrip(".! ,")
+                break
+        phrase = phrase.rstrip(".! ")
+        if phrase.removeprefix("please ") in {"forget i asked", "never mind", "nevermind", "drop it"}:
             return "Understood."
-        if re.fullmatch(r"(?:bos ver|bosver|vazgectim)[.! ]*", phrase):
+        if phrase in {"bos ver", "bosver", "vazgectim"}:
             return "Tamam."
         return None
 
@@ -73,24 +90,29 @@ def planning_window(query, today):
     """Inclusive owner-local dates for common personal planning questions."""
     text = fold(query.partition("\n")[0])
     monday = today - timedelta(days=today.weekday())
-    explicit_dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text)
-    if 1 <= len(explicit_dates) <= 2:
+    dates = []
+    for token in "".join(ch if ch.isalnum() or ch == "-" else " " for ch in text).split():
         try:
-            first, last = date.fromisoformat(explicit_dates[0]), date.fromisoformat(explicit_dates[-1])
-            if today <= first <= last:
-                return first, last
+            day = date.fromisoformat(token)
         except ValueError:
-            pass
-    if re.search(r"\b(next weekend|(?:gelecek|onumuzdeki) hafta sonu)\b", text):
-        return monday + timedelta(days=12), monday + timedelta(days=13)
-    if re.search(r"\b(next week|gelecek hafta|onumuzdeki hafta)\b", text):
-        return monday + timedelta(days=7), monday + timedelta(days=13)
-    if re.search(r"\b(this week|bu hafta)\b", text) and not re.search(r"weekend|hafta sonu", text):
-        return today, monday + timedelta(days=6)
-    if re.search(r"\b(this weekend|bu hafta sonu)\b", text):
-        return max(today, monday + timedelta(days=5)), monday + timedelta(days=6)
-    if re.search(r"\b(tomorrow|yarin)\b", text):
-        return today + timedelta(days=1), today + timedelta(days=1)
+            continue
+        if token == day.isoformat():
+            dates.append(day)
+    if 1 <= len(dates) <= 2 and today <= dates[0] <= dates[-1]:
+        return dates[0], dates[-1]
+    words = " " + " ".join(_words(text)) + " "
+    windows = (
+        (("next weekend", "gelecek hafta sonu", "onumuzdeki hafta sonu"), 12, 13),
+        (("this weekend", "bu hafta sonu"), 5, 6),
+        (("next week", "gelecek hafta", "onumuzdeki hafta"), 7, 13),
+        (("this week", "bu hafta"), 0, 6),
+    )
+    for phrases, first, last in windows:
+        if any(f" {phrase} " in words for phrase in phrases):
+            return max(today, monday + timedelta(days=first)), monday + timedelta(days=last)
+    if " tomorrow " in words or " yarin " in words:
+        tomorrow = today + timedelta(days=1)
+        return tomorrow, tomorrow
     return today, today
 
 
@@ -104,18 +126,16 @@ def referential(value):
        a self-contained first-person anchor ('I'/'my'/'me'), e.g. 'What would the name be?'.
     """
     folded = fold(strip_reply_quote_prefix(value))
-    words = re.findall(r"\w+", folded)
+    words = _words(folded)
+    tokens = set(words)
     if len(words) <= 3:
         return True
-    if len(folded) < 160 and re.search(
-        r"\b(her|him|their|theri|they|them|that|this|these|those|there|meant|she|he|it|its|"
-        r"onun|onlarin|bunu|sunu|orasi|oraya)\b",
-        folded,
+    if len(folded) < 160 and tokens.intersection(
+        "her him their theri they them that this these those there meant she he it its "
+        "onun onlarin bunu sunu orasi oraya".split()
     ):
         return True
-    if len(words) <= 6 and re.search(r"\bthe\b", folded) and not re.search(r"\b(i|my|me|mine)\b", folded):
-        return True
-    return False
+    return len(words) <= 6 and "the" in tokens and not tokens.intersection({"i", "my", "me", "mine"})
 
 
 def strip_reply_quote_prefix(text: str) -> str:
@@ -133,11 +153,11 @@ def strip_reply_quote_prefix(text: str) -> str:
 
 def _select_referent_sentence(prior: str, query: str, *, cache_only=False) -> str:
     """Select the most informative referent sentence from a multi-sentence prior turn."""
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", prior.strip()) if s.strip()]
+    sentences = _sentences(prior)
     if len(sentences) <= 1:
         return prior
     # Drop trivial <=3-word discourse fillers (e.g. 'My mistake.', 'Sure.', 'Tamam.')
-    substantive = [s for s in sentences if len(re.findall(r"\w+", fold(s))) > 3]
+    substantive = [s for s in sentences if len(_words(s)) > 3]
     if not substantive:
         return sentences[0]
     if len(substantive) == 1:
@@ -214,7 +234,7 @@ async def async_turn_query(context, query=None) -> str:
         return direct
     scored.sort(key=lambda value: value[0], reverse=True)
     related = [sentence for _, similarity, sentence in scored if similarity >= 0.28][:2]
-    return (direct.rstrip() + "\n" + "\n".join(related or [scored[0][2]]))[:6000]
+    return (direct.rstrip() + "\n" + "\n".join(related))[:6000] if related else direct
 
 
 def turn_query(context, query=None, *, cache_only=False, expand_referents=True) -> str:
@@ -239,7 +259,7 @@ def turn_query(context, query=None, *, cache_only=False, expand_referents=True) 
         for _, prior in reversed(history[max(0, latest-6):latest]):
             if not query_terms(prior):
                 continue
-            if referential(prior) and len(re.findall(r"\w+", fold(prior))) <= 3:
+            if referential(prior) and len(_words(prior)) <= 3:
                 continue
             referent = _select_referent_sentence(prior[:1200], value, cache_only=cache_only)
             borrowed.append(referent)
@@ -251,66 +271,64 @@ def turn_query(context, query=None, *, cache_only=False, expand_referents=True) 
     return value[:6000]
 
 
+def _sentences(text):
+    start = 0
+    sentences = []
+    for index, char in enumerate(text):
+        if char == "\n" or (char.isspace() and index and text[index - 1] in ".!?"):
+            if sentence := text[start:index].strip():
+                sentences.append(sentence)
+            start = index + 1
+    if sentence := text[start:].strip():
+        sentences.append(sentence)
+    return sentences
+
+
 def identity_text(text):
-    match = re.search(r"(?m)^\s*(?:\*\*)?(?:Who|Identity|Kim)(?:\*\*)?\s*:\s*(.*)", text, re.I | re.S)
-    if match:
-        return re.split(r"\n|(?<=[.!?])\s", match[1], maxsplit=1)[0]
-    # Plain identity statements are also used by native serving records.
-    return re.split(r"\n|(?<=[.!?])\s", text.strip(), maxsplit=1)[0][:500]
-
-
-_MODIFIER_PREFIX = re.compile(
-    r"^(?:(?:younger|older|elder|little|big|only|youngest|eldest|late|half|step|current|former|ex|"
-    r"kucuk|buyuk|en\s+kucuk|en\s+buyuk)\s+)+",
-    re.I,
-)
-# Structural 2-hop possessive guard (zero domain vocabulary):
-# rejects English "X's Y's Z" and Turkish nested genitives "...inin / ...unun / ...sının / ...sunun ..."
-_EN_SECOND_HOP = re.compile(r"^\w+(?:\s+\w+)?['’]s\b")
-_TR_SECOND_HOP = re.compile(r"^(?:\w+\s+){0,2}\w+(?:inin|unun|sinin|sunun|imin|umun)\b")
+    for line in text.splitlines():
+        label, delimiter, body = line.partition(":")
+        if delimiter and label.strip(" *").casefold() in {"who", "identity", "kim"}:
+            return next(iter(_sentences(body)), "")
+    return next(iter(_sentences(text)), "")[:500]
 
 
 def extract_owner_relation_phrases(sections, owner_name) -> list[str]:
-    """Structurally extract direct owner-anchored relationship phrases from identity clauses.
-
-    Preserves deterministic syntax boundaries (skips event bullets, requires owner anchor,
-    rejects 'of the owner's ...' and 2-hop possessive chains like 'owner's sister's friend')
-    and keeps original Unicode diacritics for accurate multilingual neural embeddings.
-    """
-    names = fold(owner_name).split()
-    anchors = [r"\b(?:the )?owner['’]s\b", r"\byour\b"]
-    if names and names[0] != "owner":
-        # Both full and familiar given-name forms occur in bilingual records.
-        anchors.append(r"\b" + re.escape(names[0]) + r"(?:\s+\w+){0,3}['’](?:s|in|un|nin|nun)\b")
-    phrases: list[str] = []
-    seen: set[str] = set()
+    """Read direct possessives in legacy identity fields, preserving the original spelling."""
+    owner = _words(owner_name)
+    endings = {"s", "in", "un", "nin", "nun"}
+    modifiers = set("younger older elder little big only youngest eldest late half step current former ex kucuk buyuk".split())
+    phrases = {}
     for section in sections:
-        text = section.get("text", "")
-        if re.match(r"\s*(?:[-*] |\[\d{4}-)", text):
+        text = section.get("text", "").lstrip()
+        if text.startswith(("- ", "* ")) or (text.startswith("[") and text[1:5].isdecimal() and text[5:6] == "-"):
             continue
-        raw_id = identity_text(text)
-        folded_id = fold(raw_id)
-        for anchor in anchors:
-            match = re.search(anchor, folded_id)
-            if not match:
+        identity = identity_text(text)
+        for delimiter in ".;,\n":
+            identity = identity.partition(delimiter)[0]
+        raw = identity.split()
+        words = [fold(word.strip("()")).replace("’", "'") for word in raw]
+        for index, word in enumerate(words):
+            name, sep, ending = word.rpartition("'")
+            beginning = max(0, index + 1 - len(owner))
+            anchored_name = (sep and ending in endings and owner and
+                             any(words[i:index] + [name] == owner[:index - i + 1]
+                                 for i in range(beginning, index + 1)))
+            if word not in {"your", "owner's"} and not anchored_name:
                 continue
-            if re.search(r"\bof\s+(?:the\s+)?$", folded_id[:match.start()]):
+            if any(words[i] == "of" for i in range(max(0, beginning - 2), index)
+                   if all(w == "the" or w in owner for w in words[i + 1:index])):
                 continue
-            # Slice from raw_id at the same character offset (fold preserves length for Latin/Turkish).
-            tail_raw = raw_id[match.end():].lstrip() if len(raw_id) == len(folded_id) else folded_id[match.end():].lstrip()
-            tail_folded = folded_id[match.end():].lstrip()
-            mod_match = _MODIFIER_PREFIX.match(tail_folded)
-            if mod_match:
-                tail_raw = tail_raw[mod_match.end():].lstrip()
-                tail_folded = tail_folded[mod_match.end():].lstrip()
-            if not tail_folded:
+            start = index + 1
+            if words[start:start + 2] in (["en", "kucuk"], ["en", "buyuk"]):
+                start += 2
+            while start < len(words) and words[start] in modifiers:
+                start += 1
+            tail = words[start:start + 3]
+            if any(w.endswith("'s") for w in tail[:2]) or any(
+                w.endswith(("inin", "unun", "sinin", "sunun", "imin", "umun")) for w in tail
+            ):
                 continue
-            if _EN_SECOND_HOP.match(tail_folded) or _TR_SECOND_HOP.match(tail_folded):
-                continue
-            # Preserve the clean head relation clause (before sentence/semicolon/comma breaks).
-            clause = re.split(r"[.;,\n]", tail_raw, maxsplit=1)[0].strip()
-            clause_key = fold(clause)
-            if len(clause_key) >= 2 and clause_key not in seen:
-                seen.add(clause_key)
-                phrases.append(clause)
-    return phrases
+            clause = " ".join(raw[start:]).strip()
+            if len(clause) >= 2:
+                phrases.setdefault(fold(clause), clause)
+    return list(phrases.values())

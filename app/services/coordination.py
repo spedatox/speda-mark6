@@ -810,7 +810,9 @@ class Coordinator:
                              doc_pdf_layout=theme.get('pdf_layout', 'executive'))
         from app.models.coordination import StepEpisodeReferences
         if run.memory is not None:
-            context.memory_packet = MemoryPacket(**run.memory)
+            runtime = self.orchestrator._memory_runtime
+            context.memory_packet = (await runtime.restore_packet(context, run.memory)
+                                     if runtime else MemoryPacket(**run.memory))
             if context.triggered_by in {"user", "n8n"} and self.orchestrator._memory_runtime:
                 async with self.sessions() as db:
                     refs = await db.get(StepEpisodeReferences, step.id)

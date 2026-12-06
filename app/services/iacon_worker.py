@@ -14,10 +14,16 @@ from app.models.memory_serving import MemoryChange
 from app.schemas.iacon import Command
 from app.services.iacon_budget import BudgetDenied
 from app.services.iacon_catalogue import Conflict
+from app.services.memory_store import bump_epoch, digest, fold
 
 
 logger = logging.getLogger(__name__)
 
+
+def _state_key(title: str) -> str:
+    folded = fold(title)
+    words = "".join(ch if ch.isalnum() else " " for ch in folded).split()
+    return "_".join(words)[:80] or digest(title)
 
 def _parse_json_response(text: str):
     """Parse JSON from an Orion response, stripping optional markdown code fences."""
@@ -54,17 +60,17 @@ def _align_evidence_spans(candidate: dict, source_id: int, source_text: str, sli
                 and slice_start <= start < end <= slice_end
                 and source_text[start:end] == quote):
             continue
-        # Find exact verbatim occurrences of quote inside the slice; pick closest to hinted start.
+        # Correct a misplaced offset only when the span has one possible origin.
         positions = []
         pos = slice_text.find(quote)
         while pos != -1:
             positions.append(slice_start + pos)
             pos = slice_text.find(quote, pos + 1)
-        if positions:
-            hint = start if isinstance(start, int) else slice_start
-            best = min(positions, key=lambda p: abs(p - hint))
-            item["start"] = best
-            item["end"] = best + len(quote)
+        if len(positions) == 1:
+            item["start"] = positions[0]
+            item["end"] = positions[0] + len(quote)
+        elif positions:
+            raise ValueError("Ambiguous evidence span requires exact source offsets")
 
 
 class Orion:
@@ -92,6 +98,8 @@ class Orion:
             work_key=key, kind=kind, payload=payload, status="pending", attempts=0,
             available_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc)
         ).on_conflict_do_nothing(index_elements=["user_id", "work_key"]))
+        if result.rowcount and kind == "review" and payload.get("command", {}).get("kind") == "state":
+            await bump_epoch(db, user_id)
         if not result.rowcount:
             prior = (await db.execute(select(IaconWork).where(IaconWork.user_id == user_id,
                 IaconWork.work_key == key))).scalar_one()
@@ -141,7 +149,6 @@ class Orion:
         durable observed_state working-memory items awaiting owner confirmation.
         """
         from datetime import date
-        import re
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
         from app.models.iacon import IaconRecord
         from app.schemas.iacon import State
@@ -191,7 +198,7 @@ class Orion:
         state_payload = state_obj.model_dump(mode="json")
         phase, _ = classify_state_phase(state_payload, today)
         folded_title = fold(title)
-        slug = re.sub(r"[^a-z0-9]+", "_", folded_title).strip("_")[:80] or uuid4().hex[:12]
+        slug = _state_key(title)
         observed_key = f"observed_state:{slug}"
 
         source_id = args.get("source_id") or getattr(context, "memory_source_id", None)
@@ -260,6 +267,7 @@ class Orion:
                 IaconWork.work_key == observed_key,
             ))).scalar_one_or_none()
             target_status = "done" if terminal else "observed"
+            await bump_epoch(db, context.user_id)
             if existing_work:
                 existing_work.payload = observed_payload
                 existing_work.status = target_status
@@ -474,32 +482,21 @@ class Orion:
                     raise ValueError("Source withdrawn")
                 if await db.get(IaconSourceRetirement, (context.user_id, source.id)):
                     raise ValueError("Source superseded")
-            recent = await self.catalogue.list(context.user_id, limit=30)
-            states = await self.catalogue.list(context.user_id, kind="state", limit=100)
-            candidates = {record["id"]: record for record in [*recent, *states]}
-            # Bounded catalogue hints; full evidence is fetched for the independent review.
-            hints = [{k: r[k] for k in ("id", "version", "kind", "title", "payload")}
-                     for r in candidates.values() if r["status"] == "accepted" and r["kind"] != "document"]
+            passage = source.content[job.payload["start"]:job.payload["end"]]
             binding = source.provenance.get("state_binding")
             if binding:
                 bound = await self.catalogue.get(context.user_id, binding["id"])
                 if bound["version"] != binding["version"]:
                     raise Conflict("Late Telegram reply requires review against the newer state")
+                if bound["evidence_status"] != "active" or not bound["evidence_scope"]["eligible_for_context"]:
+                    raise Conflict("Bound state evidence has been withdrawn")
                 hints = [bound]
             else:
-                from app.services.memory_runtime import query_terms
-                terms = query_terms(source.content[job.payload["start"]:job.payload["end"]])
-                from app.services.memory_store import fold
-                def relevance(hint):
-                    text = fold(json.dumps(hint, ensure_ascii=False))
-                    matches = sum(term in text for term in terms)
-                    open_state = hint["kind"] == "state" and hint["payload"].get("status") in {"planned", "active", "waiting"}
-                    return (bool(matches) and open_state, matches)
-                hints.sort(key=relevance, reverse=True)
+                hints = await self.catalogue.interpretation_context(context.user_id, passage, limit=8)
             data = {"source_id": source.id, "offset": job.payload["start"],
-                "source": source.content[job.payload["start"]:job.payload["end"]],
+                "source": passage,
                 "prior_context_only": source.provenance.get("prior_context"),
-                "state_binding": binding, "existing_records": hints[:8],
+                "state_binding": binding, "existing_records": hints,
                 "recorded_at": source.created_at.isoformat(), "timezone": context.timezone}
         else:
             command = Command.model_validate(job.payload["command"])
@@ -546,9 +543,7 @@ class Orion:
                 return {"status": "rejected", "reason": str(value["reason"])[:500]}
             applied = await self.catalogue.apply(context.user_id, command, actor="orion_review")
             if command.kind == "state":
-                import re
-                from app.services.memory_store import fold
-                slug = re.sub(r"[^a-z0-9]+", "_", fold(command.title)).strip("_")[:80]
+                slug = _state_key(command.title)
                 if slug:
                     async with write_session(self.sessions) as db:
                         await db.execute(update(IaconWork).where(

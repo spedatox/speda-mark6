@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 from collections import Counter, OrderedDict
 import os
-import re
 import threading
 from typing import Iterable
 
@@ -24,12 +23,6 @@ _DOMAIN_PROTOTYPES: dict[str, str] = {
     "system_memory_infra": "software engineering, memory retrieval, database, server, logs, debugging, deployment, container, timeout",
     "security_network": "cybersecurity, firewall, ssh, network attack, intrusion, watchdog, vulnerability, security audit",
 }
-
-_RELIEF_OR_OPENING_CUE = re.compile(
-    r"^\s*(?:phew+|whew+|uff+|of+|oh\s+man|oh\s+boy|thank\s+god|finally|well\.{2,}|[a-z_]+\.{3,}|"
-    r"done|finished|over|survived|free\s+as\s+a\s+bird)[.!?\s]*$",
-    re.I,
-)
 
 _VEC_CACHE_LOCK = threading.Lock()
 _QUERY_VEC_CACHE: OrderedDict[str, np.ndarray] = OrderedDict()
@@ -396,9 +389,19 @@ def is_unanchored_or_implicit_opening(query: str, user_turn_count: int) -> bool:
     folded = fold(query.strip())
     if not folded:
         return True
-    if _RELIEF_OR_OPENING_CUE.match(folded):
+    phrase = " ".join(folded.rstrip(".!? \t\n").split())
+    if phrase in {"oh man", "oh boy", "thank god", "finally", "done", "finished",
+                  "over", "survived", "free as a bird"}:
         return True
-    words = re.findall(r"\w+", folded)
+    if phrase.rstrip("w") in {"phe", "whe"} and phrase.endswith("w"):
+        return True
+    if phrase.rstrip("f") in {"u", "o"} and phrase.endswith("f"):
+        if phrase != "uf":
+            return True
+    tail = folded[len(phrase):]
+    if phrase and " " not in phrase and (tail.startswith("...") or (phrase == "well" and tail.startswith(".."))):
+        return True
+    words = "".join(ch if ch.isalnum() or ch == "_" else " " for ch in folded).split()
     if user_turn_count <= 2 and len(words) <= 6:
         return True
     return False

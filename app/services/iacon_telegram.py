@@ -1,16 +1,20 @@
 """State-bound Telegram outbox. Unknown delivery is reconciled, never blindly resent."""
 from datetime import datetime, timedelta, timezone
-import re
 from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy import and_, case, select, update
 from app.models.delivery import TelegramLink, TelegramOwner
 from app.models.iacon import IaconFollowup, IaconRecord, IaconTelegramUpdate, IaconWork, IaconLink
 from app.models.memory_serving import MemoryChange
-from app.schemas.iacon import Command
+from app.schemas.iacon import Command, is_record_id
 from app.services.memory_store import capture_source
 
-QUESTION_TAG = re.compile(r"\[Iacon:([a-f0-9]{32})\]")
+def _question_id(text):
+    for suffix in text.split("[Iacon:")[1:]:
+        value, close, _ = suffix.partition("]")
+        if close and is_record_id(value):
+            return value
+    return None
 
 
 class TelegramFollowups:
@@ -40,7 +44,7 @@ class TelegramFollowups:
         message = event.get("message")
         reply = message.get("reply_to_message") if isinstance(message, dict) else None
         return (isinstance(reply, dict) and reply.get("from", {}).get("is_bot") is True
-                and bool(QUESTION_TAG.search(str(reply.get("text", "")))))
+                and bool(_question_id(str(reply.get("text", "")))))
 
     async def resolve(self, user_id, identity, body):
         async with self.sessions() as db, db.begin():
@@ -183,13 +187,13 @@ class TelegramFollowups:
         identity, action = None, None
         text = message.get("text", "")
         if callback:
-            match = re.fullmatch(r"ia:([a-f0-9]{32}):(done|wait|cancel|snooze|mute)", callback.get("data", ""))
-            if match:
-                identity, action = match.groups()
+            parts = str(callback.get("data", "")).split(":")
+            if (len(parts) == 3 and parts[0] == "ia" and is_record_id(parts[1])
+                    and parts[2] in {"done", "wait", "cancel", "snooze", "mute"}):
+                _, identity, action = parts
         else:
             reply = message.get("reply_to_message", {})
-            match = QUESTION_TAG.search(reply.get("text", ""))
-            identity = match.group(1) if match else None
+            identity = _question_id(str(reply.get("text", "")))
         if not identity or len(text) > 8000:
             raise ValueError("Reply must reference a specific Iacon question")
         async with self.sessions() as db, db.begin():

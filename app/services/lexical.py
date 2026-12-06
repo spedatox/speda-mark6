@@ -49,7 +49,6 @@ exactly the old vector-only behaviour. Nothing raises.
 
 import logging
 import json
-import re
 
 from sqlalchemy import literal_column, select, table, text
 from sqlalchemy.sql import Select
@@ -96,7 +95,6 @@ MESSAGES = Index("messages_fts", ["text"], [1.0])
 # syntax is made of (quotes, parens, colons, ^, *, -) cannot survive this
 # filter, and fold()'s lowercasing disarms the word-shaped operators, since
 # AND / OR / NOT / NEAR are operators only in upper case.
-_TOKEN = re.compile(r"[^\W_]{2,}", re.UNICODE)
 
 # Function words carry no retrieval signal but do match nearly everything once
 # prefixed. Dropping them is what stops `ve*` and `the*` from flattening the
@@ -176,7 +174,8 @@ def build_match_query(query: str) -> str:
     of them, so OR-plus-ranking gets the behaviour ANDing was reaching for
     without the cliff.
     """
-    terms = [t for t in _TOKEN.findall(fold(query)) if t not in _STOP][:24]
+    words = "".join(ch if ch.isalnum() else " " for ch in fold(query)).split()
+    terms = [word for word in words if len(word) >= 2 and word not in _STOP][:24]
     if not terms:
         return ""
     return " OR ".join(

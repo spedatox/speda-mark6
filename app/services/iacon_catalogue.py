@@ -10,7 +10,7 @@ from app.models.iacon import (
     IaconEdge, IaconEntityAlias, IaconFollowup, IaconLink, IaconNarrative,
     IaconRecord, IaconRevision, IaconSourceRetirement, IaconWork,
 )
-from app.models.memory_serving import MemoryChange, MemoryServingUnit
+from app.models.memory_serving import MemoryChange, MemoryServingState, MemoryServingUnit
 from app.schemas.iacon import Command
 from app.schemas.memory_runtime import EvidenceSection
 from app.services.memory_store import capture_source, digest, bump_epoch, fold
@@ -92,6 +92,13 @@ class Catalogue:
             if (not source or evidence.end > len(source.content) or evidence.start >= evidence.end
                     or source.content[evidence.start:evidence.end] != evidence.quote):
                 raise ValueError("Evidence must be an exact, active owner-scoped source span")
+        if actor == "orion_review":
+            retired = await db.scalar(select(IaconSourceRetirement.source_id).where(
+                IaconSourceRetirement.user_id == user_id,
+                IaconSourceRetirement.source_id.in_(sources)).limit(1))
+            if retired is not None or any(not s.provenance.get("eligible_for_context", True)
+                                          for s in sources.values()):
+                raise ValueError("Reviewed evidence is no longer eligible for publication")
         # Quoted material is evidence of a quotation, never the owner's own statement.
         if command.kind in {"claim", "preference"} and command.payload["mode"] == "owner_report":
             if any(s.source_role != "owner" for s in sources.values()):
@@ -253,11 +260,13 @@ class Catalogue:
             await self._project(db, user_id, row, sources)
 
     async def get(self, user_id, record_id, *, history=False):
-        async with self.sessions() as db:
+        async with self.store.reader() as db:
+            epoch = await db.scalar(select(MemoryServingState.epoch).where(MemoryServingState.user_id == user_id))
             row = await db.get(IaconRecord, record_id)
             if not row or row.user_id != user_id:
                 raise KeyError("Record not found")
             result = snapshot(row)
+            result["publication_epoch"] = epoch or 0
             result["links"] = [{"target_id": x.target_id, "relation": x.relation} for x in (
                 await db.execute(select(IaconLink).where(IaconLink.source_id == row.id))).scalars()]
             if history:
@@ -276,6 +285,49 @@ class Catalogue:
                 query = query.where(IaconRecord.kind == kind)
             return [snapshot(r) for r in (await db.execute(query.order_by(IaconRecord.updated_at.desc(),
                 IaconRecord.id).offset(offset).limit(min(limit, 100)))).scalars()]
+
+    async def interpretation_context(self, user_id, passage, *, limit):
+        """Resolve historical candidates to their current, source-supported revisions."""
+        from app.services.memory_query import query_terms
+        from app.services.semantic_index import rrf_fuse
+
+        terms = query_terms(passage)
+        index = self.store.semantic
+        vector = await index.embed_query(passage) if index.enabled and passage.strip() else None
+        async with self.store.reader() as db:
+            lexical = await self.store._search(db, MemoryServingUnit, "units", user_id, terms,
+                                               limit * 4) if terms else []
+            semantic = await index.search_units(db, user_id, vector, limit=limit * 4) if vector is not None else []
+            ranked = rrf_fuse([(uid, 0.) for uid in dict.fromkeys(uid for uid, _, _ in semantic)],
+                              [(u.id, 0.) for u in lexical])
+            units = (await db.scalars(select(MemoryServingUnit).where(
+                MemoryServingUnit.user_id == user_id, MemoryServingUnit.id.in_(ranked)))).all()
+            identities = {u.id: u.stable_key.removeprefix("iacon:") for u in units
+                          if u.stable_key.startswith("iacon:")}
+            ordered = [identities[uid] for uid in sorted(ranked, key=ranked.get, reverse=True)
+                       if uid in identities]
+            active = select(IaconRecord).where(IaconRecord.user_id == user_id,
+                IaconRecord.status == "accepted", IaconRecord.kind != "document")
+            matches = {r.id: r for r in await db.scalars(active.where(IaconRecord.id.in_(ordered)))}
+            recent = await db.scalars(active.order_by(IaconRecord.updated_at.desc(), IaconRecord.id).limit(limit))
+            candidates = {r.id: r for r in [*(matches[k] for k in ordered if k in matches), *recent]}
+            ids = {e["source_id"] for r in candidates.values() for e in r.evidence}
+            sources = {s.id: s for s in await db.scalars(select(MemoryChange).where(
+                MemoryChange.user_id == user_id, MemoryChange.id.in_(ids), MemoryChange.revoked.is_(False)))}
+            retired = set(await db.scalars(select(IaconSourceRetirement.source_id).where(
+                IaconSourceRetirement.user_id == user_id, IaconSourceRetirement.source_id.in_(ids))))
+            hints = []
+            for row in candidates.values():
+                support = {e["source_id"] for e in row.evidence}
+                if not support or support - sources.keys() or support & retired:
+                    continue
+                scope = evidence_scope(row, {sid: sources[sid] for sid in support})
+                if scope["eligible_for_context"]:
+                    hints.append({"id": row.id, "version": row.version, "kind": row.kind,
+                                  "title": row.title, "payload": row.payload, "evidence_scope": scope})
+                if len(hints) == limit:
+                    break
+            return hints
 
     @staticmethod
     def _parse_dt(value):
@@ -448,6 +500,9 @@ class Catalogue:
         source_record_ids: list[str] | None = None,
         source_edge_ids: list[str] | None = None,
         source_digest: str = "",
+        expected_records: dict | None = None,
+        expected_edges: dict | None = None,
+        profile_dependencies: tuple = (),
         time_span_start=None,
         time_span_end=None,
         priority_weight: float = 1.0,
@@ -467,6 +522,8 @@ class Catalogue:
                     explicit_facts=explicit_facts, inferred_links=inferred_links,
                     source_record_ids=source_record_ids, source_edge_ids=source_edge_ids,
                     source_digest=source_digest, time_span_start=time_span_start,
+                    expected_records=expected_records, expected_edges=expected_edges,
+                    profile_dependencies=profile_dependencies,
                     time_span_end=time_span_end, priority_weight=priority_weight,
                     owner_locked=owner_locked, actor=actor, db=own,
                 )
@@ -479,6 +536,25 @@ class Catalogue:
 
         rec_ids = sorted(set(str(r) for r in (source_record_ids or [])))
         edge_ids = sorted(set(str(e) for e in (source_edge_ids or [])))
+        records = list(await db.scalars(select(IaconRecord).where(IaconRecord.user_id == user_id,
+            IaconRecord.status == "accepted", IaconRecord.id.in_(rec_ids))))
+        edges = list(await db.scalars(select(IaconEdge).where(IaconEdge.user_id == user_id,
+            IaconEdge.status.in_(("accepted", "superseded")), IaconEdge.id.in_(edge_ids))))
+        record_versions = {r.id: r.version for r in records}
+        edge_versions = {e.id: e.version for e in edges}
+        if (set(record_versions) != set(rec_ids) or set(edge_versions) != set(edge_ids)
+                or (expected_records is not None and record_versions != expected_records)
+                or (expected_edges is not None and edge_versions != expected_edges)):
+            raise Conflict("Narrative sources changed during synthesis")
+        support_ids = {item["source_id"] for r in [*records, *edges] for item in r.evidence}
+        support_ids.update(profile_dependencies)
+        support = list(await db.scalars(select(MemoryChange).where(MemoryChange.user_id == user_id,
+            MemoryChange.id.in_(support_ids), MemoryChange.revoked.is_(False))))
+        retired = await db.scalar(select(IaconSourceRetirement.source_id).where(
+            IaconSourceRetirement.user_id == user_id, IaconSourceRetirement.source_id.in_(support_ids)).limit(1))
+        if (len(support) != len(support_ids) or retired is not None
+                or any(not s.provenance.get("eligible_for_context", True) for s in support)):
+            raise Conflict("Narrative source withdrawn or excluded")
         computed_digest = source_digest or digest(json.dumps({"records": rec_ids, "edges": edge_ids, "body": summary_markdown}, sort_keys=True))
         ts_start = self._parse_dt(time_span_start)
         ts_end = self._parse_dt(time_span_end)
@@ -517,11 +593,12 @@ class Catalogue:
             db.add(row)
         await db.flush()
         # Project narrative into MemoryServingUnit + MemoryEmbedding so semantic search finds chapters too.
-        await self._project_narrative(db, user_id, row)
+        await self._project_narrative(db, user_id, row, support, record_versions, edge_versions)
         await bump_epoch(db, user_id)
         return {"id": row.id, "slug": row.slug, "tier": row.tier, "status": row.status, "version": row.version}
 
-    async def _project_narrative(self, db, user_id: int, row: IaconNarrative) -> None:
+    async def _project_narrative(self, db, user_id: int, row: IaconNarrative,
+                                 support, record_versions, edge_versions) -> None:
         key = "narrative:" + row.slug
         old_unit_ids = list((await db.execute(select(MemoryServingUnit.id).where(
             MemoryServingUnit.user_id == user_id, MemoryServingUnit.stable_key == key,
@@ -540,7 +617,8 @@ class Catalogue:
             source_key=f"{key}:v{row.version}:{digest(body)[:12]}",
             content=body, source_role="canonical",
             provenance={"iacon_narrative": row.id, "tier": row.tier, "slug": row.slug,
-                        "source_record_ids": row.source_record_ids, "eligible_for_context": True},
+                        "source_record_ids": row.source_record_ids, "eligible_for_context": True,
+                        "record_versions": record_versions, "edge_versions": edge_versions},
         )
         src.revoked = False
         src.routing_text = fold(body)
@@ -554,6 +632,10 @@ class Catalogue:
             SimpleNamespace(user_id=user_id), stable_key=key,
             kind="narrative", title=row.title, sections=[section], db=db,
         )
+        unit = await db.scalar(select(MemoryServingUnit).where(MemoryServingUnit.user_id == user_id,
+                                                               MemoryServingUnit.stable_key == key))
+        unit.dependencies = [*unit.dependencies, *({"source_id": s.id, "hash": s.content_hash}
+                                                   for s in support if s.id != src.id)]
 
     async def _cascade_delete_record(self, db, user_id: int, record_id: str, *, retire_sources: bool = True) -> dict:
         """Propagate record deletion/retraction across all layers, embeddings, narratives, caches, and queues."""

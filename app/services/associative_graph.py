@@ -8,13 +8,13 @@ Uses O(V + E) NumPy sparse edge arrays (zero dense N x N matrices) with:
 - Lightweight sparse label-propagation community detection for Orion Dreaming chapters.
 """
 from __future__ import annotations
+from calendar import monthrange
 
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 import logging
 import os
-import re
 from typing import Literal
 
 import numpy as np
@@ -25,8 +25,6 @@ from app.services.memory_store import fold
 
 logger = logging.getLogger(__name__)
 
-_ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-_ISO_YEAR_MONTH_RE = re.compile(r"\b(20\d{2})-(0[1-9]|1[0-2])\b")
 
 INF_TS = float("inf")
 NEG_INF_TS = float("-inf")
@@ -75,11 +73,21 @@ class TemporalScope:
 
 
 def parse_structural_temporal_scope(query: str, *, today: date, default_mode: Literal["current", "biographical"] = "biographical") -> TemporalScope:
-    """Parse explicit ISO-8601 date bounds from a query (purely structural, no semantic regex)."""
+    """Parse explicit ISO-8601 date bounds from a query."""
     dates: list[date] = []
-    for raw in _ISO_DATE_RE.findall(query or ""):
+    tokens = "".join(ch if ch.isalnum() or ch in "_-" else " " for ch in (query or "")).split()
+    months = []
+    for raw in tokens:
+        raw = raw.strip("-")
         try:
-            dates.append(date.fromisoformat(raw))
+            if len(raw) == 7:
+                first = date.fromisoformat(raw + "-01")
+                if first.isoformat()[:7] == raw:
+                    months.append(first)
+            else:
+                day = date.fromisoformat(raw)
+                if day.isoformat() == raw:
+                    dates.append(day)
         except ValueError:
             pass
     if len(dates) >= 2:
@@ -87,11 +95,9 @@ def parse_structural_temporal_scope(query: str, *, today: date, default_mode: Li
         return TemporalScope.between(lo, hi)
     if len(dates) == 1:
         return TemporalScope.at_date(dates[0])
-    ym = _ISO_YEAR_MONTH_RE.findall(query or "")
-    if ym:
-        y, m = int(ym[0][0]), int(ym[0][1])
-        start = date(y, m, 1)
-        end = date(y + (1 if m == 12 else 0), 1 if m == 12 else m + 1, 1)
+    if months:
+        start = months[0]
+        end = start.replace(day=monthrange(start.year, start.month)[1])
         return TemporalScope.between(start, end)
     return TemporalScope.current(today) if default_mode == "current" else TemporalScope.biographical(today)
 

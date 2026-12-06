@@ -2,7 +2,33 @@
 from datetime import date
 import math
 from typing import Literal, Annotated
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from uuid import UUID
+
+
+def is_record_id(value: str) -> bool:
+    if not isinstance(value, str) or len(value) != 32:
+        return False
+    try:
+        return UUID(hex=value).hex == value
+    except ValueError:
+        return False
+
+
+def _record_id(value: str) -> str:
+    if not is_record_id(value):
+        raise ValueError("Expected a lowercase hexadecimal record ID")
+    return value
+
+
+def _request_id(value: str) -> str:
+    if not value.isascii() or any(not (ch.isalnum() or ch in "_-") for ch in value):
+        raise ValueError("Invalid request ID")
+    return value
+
+
+RecordId = Annotated[str, Field(min_length=32, max_length=32), AfterValidator(_record_id)]
+RequestId = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_request_id)]
 
 
 class Strict(BaseModel):
@@ -70,8 +96,8 @@ class Document(Strict):
 
 
 class StateWrite(Strict):
-    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
-    record_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    request_id: RequestId
+    record_id: RecordId | None = None
     expected_version: int = Field(default=0, ge=0)
     title: str = Field(min_length=1, max_length=256)
     state: State
@@ -87,13 +113,13 @@ class StateWrite(Strict):
 
 
 class Link(Strict):
-    target_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    target_id: RecordId
     relation: Literal["about", "participant", "place", "project", "supports", "corrects", "supersedes", "reference"]
 
 
 class Command(Strict):
     command_id: str = Field(min_length=1, max_length=128)
-    record_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    record_id: RecordId | None = None
     expected_version: int = Field(default=0, ge=0)
     kind: Literal["entity", "claim", "preference", "episode", "state", "document"]
     title: str = Field(min_length=1, max_length=256)

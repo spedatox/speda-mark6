@@ -5,6 +5,8 @@ from app.services.memory_runtime import packet_json
 import asyncio
 import json
 from time import monotonic
+from datetime import date
+from app.schemas.iacon import is_record_id
 
 
 class MemoryLookupSkill(Skill):
@@ -21,6 +23,8 @@ class MemoryLookupSkill(Skill):
     )
     input_schema = {"type": "object", "properties": {
         "query": {"type": "string", "maxLength": 2000},
+        "tentative_clue": {"type": "string", "maxLength": 1000,
+            "description": "Optional unconfirmed association for personal research. Broadens semantic candidates only."},
         "corpus": {"type": "string", "enum": ["personal", "hall_of_records", "conversation_history"]},
         "after": {"type":"string", "maxLength":10, "description":"Inclusive owner-local YYYY-MM-DD archive date."},
         "before": {"type":"string", "maxLength":10, "description":"Inclusive owner-local YYYY-MM-DD archive date."},
@@ -29,12 +33,12 @@ class MemoryLookupSkill(Skill):
         "archive_strategy": {"enum":["literal","episode"], "description":"Legacy option. Topic searches use semantic retrieval. Supply dates to constrain the search."},
         "limit": {"type":"integer", "minimum":1, "maximum":8},
         "operation": {"type":"string", "enum":["search","list","read"], "description":"Hall of Records search returns evidence. List returns catalogue metadata only. Read requires one known document ID. Each operation uses the single lookup batch."},
-        "on_date": {"type":"string", "pattern":r"^\d{4}-\d{2}-\d{2}$",
-                    "description":"Owner-local YYYY-MM-DD for a Hall of Records search of date-specific material."},
+        "on_date": {"type":"string", "format":"date",
+                    "description":"Owner-local YYYY-MM-DD for personal as-of or date-specific document search."},
         "document_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
         "revision_id": {"type":"string", "maxLength":128},
         "page": {"type":"integer", "minimum":1},
-        "record_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+        "record_id": {"type": "string", "minLength": 32, "maxLength": 32},
         "offset": {"type": "integer", "minimum": 0},
         "source_ids": {"type": "array", "items": {"type": "integer"}, "maxItems": 8}},
         "required": ["query"], "additionalProperties": False}
@@ -50,6 +54,7 @@ class MemoryLookupSkill(Skill):
     async def execute(self, args, context):
         retained = context.memory_budget.lookup_results
         if context.memory_budget.lookup_batches >= 1:
+            await self.runtime.validate_retained(context)
             return json.dumps({"status": "budget_exhausted",
                 "evidence": [],
                 "reason": "The shared lookup has already run. Use its exact evidence below; the tool is configured.",
@@ -60,7 +65,7 @@ class MemoryLookupSkill(Skill):
         except (ValueError, TypeError):
             return result
         if evidence.get("evidence") or evidence.get("results") or evidence.get("record_id") or evidence.get("documents") or evidence.get('catalogue_records'):
-            retained.append({"query": args.get("query", ""), "corpus": args.get("corpus", "personal"),
+            retained.append({"query": args.get("query", ""), "corpus": args.get("corpus", "personal"), "owner": context.user_id,
                 "result": evidence})
         return result
 
@@ -69,7 +74,18 @@ class MemoryLookupSkill(Skill):
         ids = args.get("source_ids", [])
         if not isinstance(query, str) or len(query) > 2000 or not isinstance(ids, list) or len(ids) > 8 or any(type(i) is not int for i in ids):
             return '{"status":"unavailable","reason":"Invalid bounded memory query"}'
-        if args.get("record_id"):
+        as_of = None
+        if "on_date" in args:
+            try:
+                as_of = date.fromisoformat(args["on_date"])
+                if as_of.isoformat() != args["on_date"]:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return '{"status":"unavailable","reason":"Use a valid YYYY-MM-DD on_date"}'
+        if "record_id" in args:
+            identity = args["record_id"]
+            if not is_record_id(identity):
+                return '{"status":"unavailable","reason":"Invalid catalogue record ID"}'
             return await self._record(context, args["record_id"], args.get("offset", 0))
         if args.get("corpus") == "hall_of_records":
             return await self._library(context, query, args.get("document_ids"),args)
@@ -77,14 +93,12 @@ class MemoryLookupSkill(Skill):
             return await self._history(context,query,args)
         if args.get('operation','search')!='search':
             return '{"status":"unavailable","reason":"Personal retrieval uses search or an exact record_id"}'
-        as_of = None
-        if args.get("on_date") is not None:
-            from datetime import date
-            try:
-                as_of = date.fromisoformat(str(args["on_date"]))
-            except (TypeError, ValueError):
-                return '{"status":"unavailable","reason":"Use a valid YYYY-MM-DD on_date"}'
-        return packet_json(await self.runtime.lookup(context, query, source_ids=ids, as_of=as_of))
+        clue = args.get("tentative_clue", "")
+        if not isinstance(clue, str) or len(clue) > 1000:
+            return '{"status":"unavailable","reason":"Invalid tentative clue"}'
+        packet = await self.runtime.lookup(context, query, source_ids=ids, as_of=as_of,
+                                           **({"research_clue": clue} if clue else {}))
+        return packet_json(packet)
 
     async def _history(self, context, query, args):
         from app.services.history_lookup import search_archive
@@ -138,12 +152,14 @@ class MemoryLookupSkill(Skill):
                 return '{"status":"budget_exhausted"}'
             async with asyncio.timeout(remaining):
                 row = await self.catalogue.get(context.user_id, identity)
-            if row["status"] != "accepted" or row["evidence_status"] != "active":
+            if (row["status"] != "accepted" or row["evidence_status"] != "active"
+                    or row["evidence_scope"].get("superseded_evidence")):
                 return '{"status":"withdrawn"}'
             ceiling = min(budget.lookup_limit, budget.turn_limit-budget.used)
             body = row["payload"].get("content") if row["kind"] == "document" else json.dumps(row["payload"], ensure_ascii=False)
             body = body or ""
             result = {"record_id": row["id"], "version": row["version"], "title": row["title"],
+                "request_id": context.request_id, "publication_epoch": row["publication_epoch"],
                 "kind": row["kind"], "source_ids": list({e["source_id"] for e in row["evidence"]}),
                 "evidence_scope": row["evidence_scope"], "warnings": [],
                 "offset": offset, "text": body[offset:offset+2000], "next_offset": None,

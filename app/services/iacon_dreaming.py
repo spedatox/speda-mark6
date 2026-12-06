@@ -9,7 +9,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import logging
-import re
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -35,6 +34,7 @@ Keep summary_markdown under 260 words, dense with names, dates, and relationship
 
 def compute_source_digest(records: list[IaconRecord], edges: list[IaconEdge]) -> str:
     payload = {
+        "compiler_version": 2,
         "records": sorted((r.id, r.version, r.status) for r in records),
         "edges": sorted((e.id, e.version, e.status) for e in edges),
     }
@@ -77,7 +77,8 @@ def build_session_windows(
 
 
 def _slugify(value: str, fallback: str = "chapter") -> str:
-    cleaned = re.sub(r"[^a-z0-9]+", "_", fold(value)).strip("_")
+    cleaned = "_".join("".join(ch if ch.isascii() and ch.isalnum() else " "
+                               for ch in fold(value)).split())
     return (cleaned[:80] or fallback)
 
 
@@ -299,6 +300,8 @@ class OrionDreamer:
                 explicit_facts=synth["explicit_facts"],
                 inferred_links=synth["inferred_links"],
                 source_record_ids=[r.id for r in sub_recs],
+                expected_records={r.id: r.version for r in sub_recs},
+                expected_edges={e.id: e.version for e in sub_edges},
                 source_edge_ids=[e.id for e in sub_edges],
                 source_digest=src_digest,
                 time_span_start=t_start,
@@ -394,6 +397,10 @@ class OrionDreamer:
                     explicit_facts=explicit_facts,
                     inferred_links=inferred_links,
                     source_record_ids=[r.id for r in core_recs],
+                    expected_records={r.id: r.version for r in core_recs},
+                    expected_edges={e.id: e.version for e in core_edges},
+                    profile_dependencies=tuple({d["source_id"] for u in core_units
+                                                if not u.stable_key.startswith("iacon:") for d in u.dependencies}),
                     source_edge_ids=[e.id for e in core_edges],
                     source_digest=src_digest,
                     priority_weight=2.0,
@@ -477,6 +484,8 @@ class OrionDreamer:
             explicit_facts=synth["explicit_facts"],
             inferred_links=synth["inferred_links"],
             source_record_ids=[r.id for r in records],
+            expected_records={r.id: r.version for r in records},
+            expected_edges={e.id: e.version for e in edges},
             source_edge_ids=[e.id for e in edges],
             source_digest=src_digest,
             priority_weight=nar.priority_weight,

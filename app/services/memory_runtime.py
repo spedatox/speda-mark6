@@ -6,6 +6,7 @@ import logging
 from time import monotonic
 from zoneinfo import ZoneInfo
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.schemas.memory_runtime import Deadline, EvidenceSection, MemoryPacket, token_upper_bound
 from app.services.memory_store import fold
@@ -152,13 +153,14 @@ class MemoryRuntime:
         rows, _, _ = await self._recent(context, await async_turn_query(context), seconds, reference_ids=ids)
         return rows
 
-    async def lookup(self, context, query: str, *, source_ids=(), as_of=None) -> MemoryPacket:
+    async def lookup(self, context, query: str, *, source_ids=(), as_of=None, research_clue="") -> MemoryPacket:
         if context.memory_budget.lookup_batches >= 1:
             packet = MemoryPacket(request_id=context.request_id, user_id=context.user_id)
             packet.omissions = ["Routine memory lookup budget exhausted; use the evidence already supplied."]
             return packet
         context.memory_budget.lookup_batches += 1
-        return await self._read(context, await async_turn_query(context, query), automatic=False, source_ids=source_ids, as_of=as_of)
+        return await self._read(context, await async_turn_query(context, query), automatic=False,
+                                source_ids=source_ids, as_of=as_of, research_clue=research_clue)
 
     def lookup_seconds(self, context) -> float:
         seconds = min(self.lookup_timeout, max(0, 12 - context.memory_budget.elapsed_seconds))
@@ -166,7 +168,41 @@ class MemoryRuntime:
             seconds = min(seconds, context.effective_policy.remaining())
         return max(0, seconds)
 
-    async def _read(self, context, query, *, automatic, source_ids=(), as_of=None, reserved_bytes=0):
+    async def validate_retained(self, context):
+        """Invalidate personal packet results before sharing or resuming a lookup."""
+        retained = context.memory_budget.lookup_results
+        personal = [entry for entry in retained if entry.get("corpus") == "personal"]
+        if not personal:
+            return
+        deadline = Deadline.after(self.lookup_seconds(context))
+        try:
+            async with asyncio.timeout(deadline.remaining()):
+                epoch = await self.store.epoch(context, deadline=deadline)
+        except (TimeoutError, OSError, SQLAlchemyError):
+            epoch = None
+        retained[:] = [entry for entry in retained if entry.get("corpus") != "personal" or (
+            epoch is not None and entry.get("owner") == context.user_id and
+            entry.get("result", {}).get("publication_epoch") == epoch)]
+
+    async def restore_packet(self, context, saved):
+        packet = MemoryPacket(**saved)
+        deadline = Deadline.after(self.lookup_seconds(context))
+        try:
+            async with asyncio.timeout(deadline.remaining()):
+                current = await self.store.epoch(context, deadline=deadline)
+        except (TimeoutError, OSError, SQLAlchemyError):
+            current = None
+        if current != packet.publication_epoch or packet.user_id != context.user_id:
+            self._discard(context, packet)
+            packet.recent_conversation.clear()
+            packet.recent_reference_count = 0
+            packet.ambiguities.clear()
+            packet.omissions = ["Saved memory changed or could not be verified during resume"]
+            packet.status, packet.freshness = "unavailable", "unverified"
+        return packet
+
+    async def _read(self, context, query, *, automatic, source_ids=(), as_of=None, reserved_bytes=0,
+                    research_clue=""):
         started = monotonic()
         packet = MemoryPacket(request_id=context.request_id, user_id=context.user_id)
         if automatic:
@@ -185,7 +221,8 @@ class MemoryRuntime:
                     if primary_words and primary_words[-1].strip("@,.:;!?()") == aid_term:
                         terms = [t for t in terms if t != aid_term]
                 result = await self.store.read(context, terms, source_ids=source_ids,
-                                               include_recent=automatic, deadline=deadline, raw_query=query, as_of=as_of)
+                                               include_recent=automatic, deadline=deadline, raw_query=query, as_of=as_of,
+                                               **({"research_clue": research_clue} if research_clue else {}))
                 if not source_ids:
                     from app.services.episodic_cortex import (classify_enrollment_intent, markdown_field_spans,
                                                               prewarm_vectors, section_sentences)
@@ -269,6 +306,7 @@ class MemoryRuntime:
             brief = {
                 "record_id": state["record_id"], "version": state["version"], "title": state["title"],
                 "source": handle, "authority": "canonical",
+                "original_spans": state.get("original_spans", []),
                 "status": payload["status"], "phase": phase,
                 "salience": payload.get("salience", "normal"),
                 "verified_on": payload["verified_on"], "review_on": payload["review_on"],
@@ -432,10 +470,14 @@ class MemoryRuntime:
         ceiling = min(budget.automatic_limit - reserved_bytes if automatic else budget.lookup_limit,
                       budget.turn_limit - budget.used)
         available = max(0, ceiling - 512)
+        if result.get("pending_state_review"):
+            packet.freshness = "pending_review"
+            packet.omissions.append("An owner-supported state update awaits review; its prior status is unconfirmed.")
         field_candidates = []
         candidates = []
         sem_unit_scores = result.get("semantic_section_scores") or {}
         sem_source_scores = result.get("semantic_source_scores") or {}
+        lexical_ranks = result.get("lexical_ranks", {})
         ppr_record_scores = result.get("ppr_record_scores") or {}
         unit_id_by_key = result.get("unit_id_by_key") or {}
         matched_aliases = {}
@@ -518,7 +560,7 @@ class MemoryRuntime:
                 ppr_score = float(ppr_record_scores.get(unit["key"][6:], 0.0)) if unit["key"].startswith("iacon:") else 0.0
                 sem_hit = sem_score >= (0.34 if effective_hist else 0.26)
                 ppr_hit = ppr_score >= 0.02
-                if unit["kind"] != "core" and not family_match and not sem_hit and not ppr_hit:
+                if unit["kind"] != "core" and not family_match and not sem_hit and not ppr_hit and unit["key"] not in lexical_ranks:
                     continue
                 if as_of is not None and checked.valid_until and checked.valid_until <= today and not exact and sem_score < 0.45:
                     continue
@@ -531,7 +573,7 @@ class MemoryRuntime:
         known_message_ids = set(context.extra.get("history_message_ids", []))
         known_texts = {text for role, text in conversation_content(context) if role == "user"}
         for source in result["sources"]:
-            if source["provenance"].get("iacon_record"):
+            if source["provenance"].get("iacon_record") or source["provenance"].get("iacon_narrative"):
                 continue  # Derived snapshots require their dependency-checked serving unit.
             if deadline.remaining() <= 0:
                 raise TimeoutError
@@ -542,7 +584,7 @@ class MemoryRuntime:
             sem_score = float(sem_source_scores.get(source["id"], 0.0))
             src_hist = bool(source["provenance"].get("historical"))
             sem_hit = sem_score >= (0.34 if src_hist else 0.26)
-            if source["id"] not in requested_sources and not sem_hit:
+            if source["id"] not in requested_sources and not sem_hit and f"raw:{source['id']}" not in lexical_ranks:
                 continue
             for span in source["spans"]:
                 updates = {}
@@ -608,7 +650,7 @@ class MemoryRuntime:
         else:
             ordered_candidates = sorted(
                 ((c[0], c[6], c[7], c[8], c[9]) for c in candidates),
-                key=lambda c: (-c[0], c[1], c[3]["start"]),
+                key=lambda c: (-c[0], lexical_ranks.get(c[1], len(lexical_ranks)), c[1], c[3]["start"]),
             )
         candidates = ordered_candidates
         selected_core = 0
@@ -735,6 +777,7 @@ def packet_json(packet: MemoryPacket) -> str:
     payload = {
         "status": packet.status, "coverage": packet.coverage,
         "freshness": packet.freshness, "source_boundary": packet.source_boundary,
+        "publication_epoch": packet.publication_epoch, "request_id": packet.request_id,
         "current_states": [block["current_state"] for block in blocks if "current_state" in block],
         "evidence": [
             block for block in blocks
