@@ -7,7 +7,7 @@ hardcoded domain keyword lists.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import json
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -100,7 +100,7 @@ def test_structural_second_hop_possessive_guards_reject_indirect_chains():
 # ---------------------------------------------------------------------------
 
 async def test_unseen_dated_states_semantic_recall_and_temporal_contradiction(memory):
-    today = date.today()
+    today = datetime.now(ZoneInfo(memory.context().timezone)).date()
     next_mon = today + timedelta(days=7 - today.weekday())
     next_sun = next_mon + timedelta(days=6)
     catalogue = Catalogue(memory.store)

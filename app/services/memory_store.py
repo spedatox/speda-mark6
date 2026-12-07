@@ -438,7 +438,7 @@ class MemoryStore:
                 ).order_by(IaconWork.updated_at.desc(), IaconWork.id).limit(12))).scalars().all()
             recent_ids = set()
             lexical_ranks = {}
-            if not semantic_complete and terms and not source_ids:
+            if self.semantic.enabled and not semantic_complete and terms and not source_ids:
                 lexical_units = await self._search(db, MemoryServingUnit, "units", context.user_id, terms, limit)
                 lexical_sources = await self._search(db, MemoryChange, "sources", context.user_id, terms, limit)
                 units.extend(lexical_units)

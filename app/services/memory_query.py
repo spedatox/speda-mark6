@@ -234,6 +234,8 @@ async def async_turn_query(context, query=None) -> str:
         return direct
     scored.sort(key=lambda value: value[0], reverse=True)
     related = [sentence for _, similarity, sentence in scored if similarity >= 0.28][:2]
+    if not related and referential(current):
+        related = [scored[0][2]]
     return (direct.rstrip() + "\n" + "\n".join(related))[:6000] if related else direct
 
 

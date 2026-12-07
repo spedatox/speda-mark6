@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from app.models.iacon import IaconEdge, IaconNarrative, IaconRecord
+from app.models.iacon import IaconEdge, IaconNarrative, IaconRecord, IaconSourceRetirement
 from app.models.memory_serving import MemoryChange, MemoryServingUnit
 from app.services.memory_store import digest, fold
 
@@ -39,6 +39,22 @@ def compute_source_digest(records: list[IaconRecord], edges: list[IaconEdge]) ->
         "edges": sorted((e.id, e.version, e.status) for e in edges),
     }
     return digest(json.dumps(payload, sort_keys=True))
+
+
+async def eligible_synthesis_inputs(db, user_id, records, edges, units=()):
+    source_ids = {e["source_id"] for row in [*records, *edges] for e in row.evidence}
+    source_ids.update(d["source_id"] for unit in units for d in unit.dependencies)
+    retired = select(IaconSourceRetirement.source_id).where(IaconSourceRetirement.user_id == user_id)
+    active = {s.id for s in await db.scalars(select(MemoryChange).where(
+        MemoryChange.user_id == user_id, MemoryChange.id.in_(source_ids),
+        MemoryChange.id.not_in(retired), MemoryChange.revoked.is_(False)))
+        if s.provenance.get("eligible_for_context", True)}
+    records = [row for row in records if all(e["source_id"] in active for e in row.evidence)]
+    record_ids = {row.id for row in records}
+    edges = [edge for edge in edges if edge.source_id in record_ids and edge.target_id in record_ids
+             and all(e["source_id"] in active for e in edge.evidence)]
+    units = [unit for unit in units if all(d["source_id"] in active for d in unit.dependencies)]
+    return records, edges, units
 
 
 def build_session_windows(
@@ -259,6 +275,7 @@ class OrionDreamer:
                 MemoryServingUnit.user_id == user_id,
                 MemoryServingUnit.kind == "core",
             ).order_by(MemoryServingUnit.id).limit(4))).scalars().all()
+            records, edges, core_units = await eligible_synthesis_inputs(db, user_id, records, edges, core_units)
             epoch = await self.store.epoch(SimpleNamespace(user_id=user_id))
             graph = await self.store.graph.load(db, user_id, epoch)
 
@@ -418,7 +435,9 @@ class OrionDreamer:
         for comm_id, member_ids in sorted(communities.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             if len(member_ids) < 2:
                 continue
-            member_set = set(member_ids)
+            member_set = rec_by_id.keys() & set(member_ids)
+            if len(member_set) < 2:
+                continue
             sub_recs = [rec_by_id[mid] for mid in member_ids if mid in rec_by_id]
             sub_edges = [e for e in edges if e.source_id in member_set and e.target_id in member_set]
             if not sub_edges:
@@ -460,6 +479,7 @@ class OrionDreamer:
                 IaconEdge.target_id.in_(active_ids),
                 IaconEdge.status.in_(("accepted", "superseded")),
             ))).scalars().all() if active_ids else []
+            records, edges, _ = await eligible_synthesis_inputs(db, user_id, records, edges)
             all_titles = {r.id: r.title for r in records}
 
         if not records:
