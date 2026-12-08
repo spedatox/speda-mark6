@@ -13,6 +13,7 @@ Owner decisions that bind every assignment in [ROADMAP.md](ROADMAP.md). An ADR c
 | ADR-007 | Campaign documentation, status tracking and HEAD currency | Accepted | 2026-12-02 |
 | ADR-008 | Configurable shared notification limits, duplicate suppression and separate medication/critical channels | Accepted (Final) | 2026-12-03 |
 | ADR-009 | Indirect memory exposure boundary and domain-aware Iacon follow-up | Accepted | 2026-12-03 |
+| ADR-010 | Igor protocol disposition (OPT-11 scope) | Accepted | 2026-12-09 |
 
 ---
 
@@ -86,3 +87,7 @@ Owner decisions that bind every assignment in [ROADMAP.md](ROADMAP.md). An ADR c
 **Decision.**
 1. **Do not expand OPT-01 into an Iacon rewrite.** `memory_lookup` and `search_history` remain in the shared baseline in OPT-01, and this residual indirect-exposure boundary is documented explicitly in OPT-01.
 2. **Tracked Iacon follow-up requirement.** Domain-aware / sensitivity-scoped memory and episodic-history access (ensuring sensitive health, financial, or private domain records are scoped or redacted according to the requesting persona's domain during `prepare()` and `lookup()`/`search_archive()`) is recorded as a formal architectural requirement to evaluate and address within the Iacon optimization workstream (`OPT-02` / `OPT-03` or dedicated follow-up decision).
+
+## ADR-010 — Igor protocol disposition (OPT-11 scope)
+
+**Decision.** The ADR-004 inventory is [docs/PROTOCOLS.md](../PROTOCOLS.md). `Octavius` (backup, status, list) and the read-only `Lifeboat` watch are re-implemented now. Production PostgreSQL had no backup since the 2026-11-08 cutover. Octavius restore, the unattended Lifeboat Tier 1 bail and `Lockdown` remain in OPT-11 as host-broker work. `Skyfall` (never configured) and `Doormat` (no domain move planned) are not re-implemented until there is a use.

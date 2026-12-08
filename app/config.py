@@ -210,6 +210,17 @@ class Settings(BaseSettings):
     # Temp outputs
     temp_outputs_dir: str = "/tmp/speda_outputs"
 
+    # Octavius Protocol: verified database backups in the owner's Google Drive.
+    octavius_drive_folder: str = "SPEDA Octavius"
+    octavius_keep: int = Field(default=14, ge=1, le=365)
+    octavius_stale_hours: int = Field(default=36, ge=1)
+
+    # Lifeboat Protocol: host resource watch thresholds, in percent used.
+    lifeboat_disk_watch_pct: float = 85.0
+    lifeboat_disk_critical_pct: float = 95.0
+    lifeboat_memory_watch_pct: float = 90.0
+    lifeboat_memory_critical_pct: float = 97.0
+
     # MCP API keys (optional — servers degrade gracefully if missing)
     notion_api_key: str = ""
     notion_client_id: str = ""
