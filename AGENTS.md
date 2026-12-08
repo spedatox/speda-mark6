@@ -3,7 +3,8 @@
 This checkout starts from `first` commit b473404. Keep original reference
 checkouts unchanged; the `final` branch retains the original final baseline.
 Read `CLAUDE.md` for the inherited engine conventions. The current
-renovation designs are `docs/architecture/memory/IMPLEMENTATION_DESIGN.md` and
+renovation designs are `docs/architecture/memory/IMPLEMENTATION_DESIGN.md`
+(serving shape revised by `docs/architecture/memory/ALIVE_RECALL_DESIGN.md`) and
 `docs/architecture/iacon/ARCHITECTURE.md`. Iacon operations are in `docs/IACON.md`.
 The current orchestration authority is `docs/architecture/orchestration/ARCHITECTURE.md`
 with its implementation plan; `docs/ORCHESTRATION.md` records the implemented scope
