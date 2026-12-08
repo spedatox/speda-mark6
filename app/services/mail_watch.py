@@ -22,6 +22,9 @@ def addresses(values):
 
 
 def criteria(spec):
+    if spec.get('inbox') is True:
+        # The whole inbox: relevance is decided by triage, not by sender rules.
+        return '',''
     domain=str(spec.get('domain','')).strip().lower()
     recipient=str(spec.get('recipient','')).strip().lower()
     if domain and not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',domain):
@@ -54,8 +57,9 @@ def text_body(payload,remaining=2000,depth=0,*,mime='text/plain'):
 
 
 class MailWatches:
-    def __init__(self,coordinator,oauth,registry):
+    def __init__(self,coordinator,oauth,registry,open_loops=None):
         self.coordinator,self.sessions,self.oauth,self.registry=coordinator,coordinator.sessions,oauth,registry
+        self.open_loops=open_loops
 
     async def binding(self,owner,agent,provider):
         if owner!=1 or provider not in {'google','microsoft'}: raise CoordinationError('mail_owner','This provider is only configured for its native owner',403)
@@ -92,6 +96,9 @@ class MailWatches:
     async def scan(self,owner,provider,body):
         row,binding=await self.definition(owner,body.automation_key,body.automation_revision,provider)
         domain,recipient=criteria(row.spec)
+        inbox=row.spec.get('inbox') is True
+        if inbox and self.open_loops is None:
+            raise CoordinationError('inbox_unavailable','Inbox triage is unavailable',503)
         # Poll requests cannot widen the criterion stored by the owner.
         if (body.domain and body.domain.lower()!=domain) or (body.recipient and body.recipient.lower()!=recipient):
             raise CoordinationError('mail_scope','Polling criteria differ from the owner definition',403)
@@ -110,17 +117,20 @@ class MailWatches:
             if await self.binding(owner,row.agent_id,provider)!=binding:
                 raise CoordinationError('mail_account_changed','Mailbox changed before the read; nothing was acknowledged',409)
             return await self.get(provider,path,token,**kwargs)
-        found=[]; partial=False; page_complete=True; next_cursor=None
+        found=[]; partial=False; page_complete=True; next_cursor=None; sent=[]
         async with asyncio.timeout(25):
             if provider=='google':
                 query='newer_than:'+str(body.newer_than_days)+'d'
                 if row.spec.get('label'):
                     query+=' -label:'+json.dumps(str(row.spec['label']),ensure_ascii=False)
                 # Provider search is an optimization; exact headers decide eligibility.
-                filters=[]
-                if domain: filters.append('from:@'+domain)
-                if recipient: filters.extend(['to:'+recipient,'deliveredto:'+recipient])
-                query+=' {'+' '.join(filters)+'}'
+                if inbox:
+                    query+=' in:inbox -category:promotions -category:social -category:forums'
+                else:
+                    filters=[]
+                    if domain: filters.append('from:@'+domain)
+                    if recipient: filters.extend(['to:'+recipient,'deliveredto:'+recipient])
+                    query+=' {'+' '.join(filters)+'}'
                 params={'q':query,'maxResults':25}
                 if cursor: params['pageToken']=cursor
                 listing=await read('/messages',params=params)
@@ -136,7 +146,7 @@ class MailWatches:
                     payload=data.get('payload',{}); headers=payload.get('headers',[])
                     header={str(v.get('name','')).lower():str(v.get('value','')) for v in headers if isinstance(v,dict)}
                     senders=addresses([header.get('from','')]); recipients=addresses([header.get(k,'') for k in ('to','cc','delivered-to','x-forwarded-to','x-original-to')])
-                    if not ((domain and any(s.rsplit('@',1)[-1]==domain for s in senders)) or (recipient and recipient in recipients)): continue
+                    if not inbox and not ((domain and any(s.rsplit('@',1)[-1]==domain for s in senders)) or (recipient and recipient in recipients)): continue
                     content=''
                     if body.include_body:
                         content=text_body(payload,body.body_chars) or text_body(payload,body.body_chars,mime='text/html')
@@ -145,6 +155,8 @@ class MailWatches:
                         'snippet':str(data.get('snippet',''))[:500],'body':content})
                     if len(found)>=body.max_results:
                         page_complete=index==len(items)-1; partial=partial or not page_complete; break
+                if inbox:
+                    sent=await self.sent_threads(read,body.newer_than_days)
             else:
                 since=(datetime.now(timezone.utc)-timedelta(days=body.newer_than_days)).isoformat()
                 fields='id,conversationId,from,toRecipients,ccRecipients,subject,receivedDateTime,bodyPreview'+(',body' if body.include_body else '')
@@ -153,7 +165,9 @@ class MailWatches:
                     if parsed.scheme!='https' or parsed.netloc!='graph.microsoft.com' or parsed.path!='/v1.0/me/messages' or parsed.fragment:
                         raise CoordinationError('mail_cursor','Provider paging URL is outside the mailbox read endpoint',409)
                     data=await read('/messages?'+parsed.query)
-                else: data=await read('/messages',params={'$top':25,'$filter':'receivedDateTime ge '+since,'$orderby':'receivedDateTime desc','$select':fields})
+                else:
+                    flt='receivedDateTime ge '+since+(" and inferenceClassification eq 'focused'" if inbox else '')
+                    data=await read('/messages',params={'$top':25,'$filter':flt,'$orderby':'receivedDateTime desc','$select':fields})
                 partial=bool(data.get('@odata.nextLink'))
                 next_cursor=data.get('@odata.nextLink')
                 items=data.get('value',[])[:25]
@@ -162,7 +176,7 @@ class MailWatches:
                     if item.get('id') in known: continue
                     sender=item.get('from',{}).get('emailAddress',{}).get('address','').lower()
                     recipients={r.get('emailAddress',{}).get('address','').lower() for r in item.get('toRecipients',[])+item.get('ccRecipients',[])}
-                    if not ((domain and sender.rsplit('@',1)[-1]==domain) or (recipient and recipient in recipients)): continue
+                    if not inbox and not ((domain and sender.rsplit('@',1)[-1]==domain) or (recipient and recipient in recipients)): continue
                     identity=item.get('id')
                     if not isinstance(identity,str) or not 1<=len(identity)<=512: continue
                     content=item.get('body',{}).get('content','') if body.include_body else ''
@@ -172,6 +186,13 @@ class MailWatches:
                         'snippet':str(item.get('bodyPreview',''))[:500],'body':content[:body.body_chars]})
                     if len(found)>=body.max_results:
                         page_complete=index==len(items)-1; partial=partial or not page_complete; break
+        decisions={}
+        if inbox and found:
+            # Model failure raises: nothing is seen or acknowledged, the next poll retries.
+            try: decisions=await self.open_loops.triage(owner,row.agent_id,row.timezone,found)
+            except CoordinationError: raise
+            except Exception as exc:
+                raise CoordinationError('inbox_triage','Inbox triage did not finish; nothing was marked seen',503) from exc
         # Recheck account and grants after network reads, before admitting data.
         current=await self.binding(owner,row.agent_id,provider)
         if current!=binding: raise CoordinationError('mail_account_changed','Mailbox changed during scan; nothing was acknowledged',409)
@@ -191,6 +212,8 @@ class MailWatches:
             seen=set(await db.scalars(select(MailSeen.message_id).where(MailSeen.user_id==owner,MailSeen.automation_id==row.id,
                 MailSeen.provider==provider,MailSeen.generation==binding['generation'],MailSeen.message_id.in_([m['id'] for m in found]))))
             messages=[m for m in found if m['id'] not in seen][:body.max_results]
+            if inbox:
+                messages=await self.apply_triage(db,owner,row,provider,binding,messages,decisions,sent)
             fingerprint=digest({'watch':row.public_key,'revision':row.content_version,'binding':binding,'ids':sorted(m['id'] for m in messages)})
             payload={'status':'ok','count':len(messages),'message_ids':[m['id'] for m in messages],'messages':messages,
                 'fingerprint':fingerprint,'automation_key':row.public_key,'automation_revision':row.content_version,
@@ -200,6 +223,43 @@ class MailWatches:
                     provider=provider,generation=binding['generation'],payload=payload,acknowledged=False).on_conflict_do_nothing())
                 original=await db.get(MailBatch,(owner,fingerprint)); payload=original.payload
         return payload
+
+    async def sent_threads(self,read,days):
+        """The owner's recent sent mail, as reply expectations on those threads."""
+        listing=await read('/messages',params={'q':'in:sent newer_than:'+str(days)+'d','maxResults':10})
+        sent=[]
+        for item in listing.get('messages',[])[:10]:
+            identity=item.get('id') if isinstance(item,dict) else None
+            if not isinstance(identity,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',identity): continue
+            data=await read('/messages/'+identity,params={'format':'metadata','metadataHeaders':['Subject','To']})
+            header={str(v.get('name','')).lower():str(v.get('value','')) for v in data.get('payload',{}).get('headers',[]) if isinstance(v,dict)}
+            sent.append({'thread_id':str(data.get('threadId','')),'subject':header.get('subject',''),
+                         'to':header.get('to',''),'snippet':str(data.get('snippet',''))})
+        return sent
+
+    async def apply_triage(self,db,owner,row,provider,binding,messages,decisions,sent):
+        """Keep relevant mail for the attention run; record dropped mail as seen with its reason."""
+        from app.models.open_loop import MailTriage
+        if sent:
+            await self.open_loops.record_sent(db,owner,row.agent_id,sent)
+        kept=[]
+        for m in messages:
+            d=decisions.get(m['id'])
+            if d is None: continue
+            loop=d['loop']
+            await db.execute(insert_for(db,MailTriage).values(user_id=owner,automation_id=row.id,message_id=m['id'],
+                relevant=d['relevant'],loop_id=loop.id if loop else None,basis=d['basis'],reason=d['reason'][:300],
+                subject=str(m.get('subject',''))[:300]).on_conflict_do_nothing())
+            if not d['relevant']:
+                await db.execute(insert_for(db,MailSeen).values(user_id=owner,automation_id=row.id,provider=provider,
+                    generation=binding['generation'],message_id=m['id']).on_conflict_do_nothing())
+                continue
+            m=dict(m,triage_reason=d['reason'])
+            if loop:
+                m['open_loop']={'id':loop.id,'title':loop.title,'waiting_on':loop.waiting_on,'detail':loop.detail,
+                    'agent':loop.agent_id,'session_id':loop.session_id,'since':loop.created_at.date().isoformat()}
+            kept.append(m)
+        return kept
 
     async def known(self,owner,row,provider,binding,ids):
         async with self.sessions() as db:

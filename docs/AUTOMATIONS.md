@@ -56,6 +56,31 @@ trigger responses. Per-watch cursors progress through a bounded backlog and
 reset when exhausted; provider paging URLs cannot redirect the bearer token to
 another host. Attachments are not downloaded and linked URLs are not followed.
 
+## Inbox mode (no sender rules)
+
+A mail watch with `inbox: true` reads the whole inbox, minus Gmail's Promotions,
+Social and Forums categories (Outlook: the Focused inbox). It takes no `domain`
+or `recipient` and is always `attention_only`. Example spec:
+`{"name": "Inbox", "kind": "mail_watch", "inbox": true, "instruction": "Tell me what matters"}`.
+
+Relevance comes from the owner's context, not from rules:
+
+- **Open loops** (`native_open_loops`) record what the owner is waiting on from
+  outside parties. After each owner turn a background model call records new loops
+  with the session and agent where they were discussed, and closes finished ones.
+  Each Gmail inbox scan also records the owner's recent sent threads as reply
+  expectations.
+- **Triage** runs during the scan. A reply on an awaited thread is kept without a
+  model call. Other mail is judged by the background model against the open loops,
+  the owner model and the continuity log. Dropped mail is marked seen at once.
+  Every decision and its reason is kept in `native_mail_triage` for measuring
+  recall and noise. If triage fails, nothing is marked seen and the next poll retries.
+- **Delivery** reuses the attention disposition. A `notify` or `ask` notice for mail
+  matched to a conversation loop is also posted into that conversation, as its
+  next message, so the owner can carry on there with full context.
+
+Sent-thread capture is Gmail-only for now.
+
 ## Activation and verification
 
 Configure `N8N_API_URL`, `N8N_API_KEY`, `SPEDA_CALLBACK_URL`, the existing API key

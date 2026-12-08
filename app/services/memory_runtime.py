@@ -117,21 +117,34 @@ class MemoryRuntime:
         extra = getattr(context, "extra", None)
         if extra is None or withdrawal_reply(context):
             return await self._prepare(context)
-        (block, log), packet = await asyncio.gather(
-            asyncio.gather(self.owner_model.get(context), self.continuity_log.get(context)),
+        (block, log, loops), packet = await asyncio.gather(
+            asyncio.gather(self.owner_model.get(context), self.continuity_log.get(context),
+                           self._open_loops(context)),
             self._prepare(context))
         extra["owner_model"] = block if block is not None and block.text else None
         extra["continuity_log"] = log if log is not None and log.text else None
+        extra["open_loops"] = loops
         return packet
+
+    async def _open_loops(self, context):
+        """What the owner is waiting on, for every agent in every context. Empty when unavailable."""
+        from app.services.open_loops import fetch_open
+        try:
+            async with asyncio.timeout(self.settings.memory_owner_model_deadline_ms / 1000):
+                async with self.store.reader() as db:
+                    return await fetch_open(db, context.user_id)
+        except Exception:
+            logger.info("open_loops_unavailable", extra={"request_id": getattr(context, "request_id", "")})
+            return []
 
     async def _prepare(self, context) -> MemoryPacket:
         if withdrawal_reply(context):
             return MemoryPacket(request_id=context.request_id, user_id=context.user_id)
         query = await async_turn_query(context)
         owner_chat = context.triggered_by == "user"
-        personal_job = (context.triggered_by == "n8n" and context.trigger_payload.get("automation_key")
-                        and (context.trigger_payload.get("include_attention_digest")
-                             or context.trigger_payload.get("attention_only")))
+        # Every automated job speaks to the owner, so every one gets the recent conversations
+        # it may be continuing — not only attention watches and briefings.
+        personal_job = context.triggered_by == "n8n" and bool(context.trigger_payload.get("automation_key"))
         if not (context.run_id and (owner_chat or personal_job)
                 and "memory_lookup" in (context.allowed_tools or ())):
             return await self._read(context, query, automatic=True)

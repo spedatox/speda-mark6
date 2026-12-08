@@ -155,8 +155,8 @@ class MaintenancePolicy(Strict):
     run_seconds: int = Field(default=30, ge=1, le=300)
     units_per_run: int = Field(default=8, ge=1, le=64)
     telegram_enabled: bool = False
-    quiet_start: int = Field(default=22, ge=0, le=23)
-    quiet_end: int = Field(default=9, ge=0, le=23)
+    quiet_start: int = Field(default=0, ge=0, le=23)
+    quiet_end: int = Field(default=0, ge=0, le=23)
 
     @model_validator(mode="after")
     def bounded_rates(self):

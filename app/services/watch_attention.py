@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.models.automation import AttentionItem, Automation
 from app.services.coordination_budget import digest, insert_for
+from app.services.open_loops import THREAD_TAG
 
 
 def is_attention_watch(payload):
@@ -32,7 +33,7 @@ async def delivery_block(db, owner, trigger, admitted, *, now=None):
     if now - admitted > timedelta(minutes=10):
         return "expired"
     hour = now.astimezone(ZoneInfo(watch.timezone)).hour
-    lower, upper = watch.spec.get("attention_quiet", [22, 9])
+    lower, upper = watch.spec.get("attention_quiet", [0, 0])
     quiet = lower <= hour < upper if lower <= upper else hour >= lower or hour < upper
     return "quiet_hours" if quiet else None
 
@@ -72,7 +73,8 @@ async def disposition(db, run, proposal, *, now=None):
         stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None)
         inserted = await db.execute(insert_for(db, AttentionItem).values(
             user_id=run.user_id, key=key, watch_id=watch.id, revision=watch.content_version,
-            agent_id=watch.agent_id, state=kind, text=notice, expires_at=stamp + timedelta(days=2),
+            # A stored item may be folded into a later briefing; keep it free of the thread tag.
+            agent_id=watch.agent_id, state=kind, text=THREAD_TAG.sub("", notice), expires_at=stamp + timedelta(days=2),
             created_at=stamp).on_conflict_do_nothing())
         if not inserted.rowcount:
             return "", "duplicate"

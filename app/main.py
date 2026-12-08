@@ -291,7 +291,10 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     app.state.reminders = Reminders(coordinator, app.state.deliveries)
     coordinator.reminders = app.state.reminders
     from app.services.mail_watch import MailWatches
-    app.state.mail_watches = MailWatches(coordinator, oauth, registry)
+    from app.services.open_loops import OpenLoops
+    app.state.open_loops = OpenLoops(AsyncSessionLocal, client, orchestrator._memory_runtime)
+    coordinator.open_loops = app.state.open_loops
+    app.state.mail_watches = MailWatches(coordinator, oauth, registry, app.state.open_loops)
     coordinator.mail_watches = app.state.mail_watches
     from app.services.configuration import Configuration,PolicyConfiguration
     from app.services.backend_restart import BackendRestart

@@ -71,6 +71,7 @@ class Coordinator:
         self.voice = None
         self.reminders = None
         self.mail_watches = None
+        self.open_loops = None
         self._memory = {}
         self._surfaces = {}
         self._changed = asyncio.Condition()
@@ -1048,6 +1049,18 @@ class Coordinator:
                         for item in deferred:
                             item.state = "included"
                             text += "\n\n" + item.text
+                    if step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip():
+                        # Alive delivery: a notice that continues a conversation is also posted there.
+                        from app.services.open_loops import split_thread
+                        thread, text = split_thread(text, set(context.extra.get("thread_candidates") or ()))
+                        if getattr(self, "open_loops", None):
+                            revision = context.persona_snapshot["revision"]
+                            if thread:
+                                await self.open_loops.post_into_session(self, db, run.user_id, thread, text,
+                                                                        step.agent_id, step.id, revision)
+                            elif trigger.get("inbox") is True and is_attention_watch(trigger):
+                                await self.open_loops.post_into_loops(self, db, run.user_id, trigger, text,
+                                                                      step.agent_id, step.id, revision)
                     current.result, current.status = text, "succeeded"
                     if not text and step.operation_id == "owner" and is_attention_watch(trigger):
                         await self.persist_memory(db, context)
@@ -1098,6 +1111,12 @@ class Coordinator:
             await self.notify()
             if self.titles and run.policy.get("origin") == "user" and run.status in {"succeeded", "waiting_tasks"}:
                 task = asyncio.create_task(self.titles.generate(run.user_id, room.session_id, room.lead))
+                self.background.add(task)
+                task.add_done_callback(self.background.discard)
+            if (getattr(self, "open_loops", None) and run.policy.get("origin") == "user"
+                    and run.status in {"succeeded", "waiting_tasks"}):
+                # Background: learn what the owner is now waiting on (CLAUDE.md Rule 7).
+                task = asyncio.create_task(self.open_loops.observe(run.user_id, room.session_id, room.lead))
                 self.background.add(task)
                 task.add_done_callback(self.background.discard)
             await self.advance_room(run.user_id, run.room_id)
@@ -1164,7 +1183,12 @@ class Coordinator:
                         root = await db.scalar(select(AgentStep).where(AgentStep.run_id == run.id,
                             AgentStep.operation_id == 'owner', AgentStep.status != 'succeeded'))
                         if root is not None:
-                            notice = ('I received the watched mail, but could not finish reviewing it. '
+                            subjects = [str(m.get('subject', ''))[:120] for m in
+                                        (trigger.get('event_data') or {}).get('messages', [])
+                                        if isinstance(m, dict) and m.get('subject')][:3]
+                            notice = (('I could not finish reviewing ' + '; '.join(f'"{s}"' for s in subjects)
+                                       + '. Open it yourself if it may be time-sensitive.') if mail_watch and subjects else
+                                      'I received the watched mail, but could not finish reviewing it. '
                                       'Check the mailbox for time-sensitive details.' if mail_watch else
                                       'I received your message, but could not finish the reply. '
                                       'If you requested an action, check its status before trying again.')

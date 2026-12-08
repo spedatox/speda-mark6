@@ -172,7 +172,7 @@ class JarvisEngine:
         return JarvisControl(
             user_id=user_id, version=0, enabled=True, shadow_mode=True,
             daily_microdollars=250000, daily_calls=20, daily_pushes=3,
-            quiet_start_hour=22, quiet_end_hour=9,
+            quiet_start_hour=0, quiet_end_hour=0,
         )
 
     async def save_control(
@@ -201,8 +201,8 @@ class JarvisEngine:
                     daily_microdollars=250000 if daily_microdollars is None else max(0, int(daily_microdollars)),
                     daily_calls=20 if daily_calls is None else max(0, int(daily_calls)),
                     daily_pushes=3 if daily_pushes is None else max(0, int(daily_pushes)),
-                    quiet_start_hour=22 if quiet_start_hour is None else int(quiet_start_hour) % 24,
-                    quiet_end_hour=9 if quiet_end_hour is None else int(quiet_end_hour) % 24,
+                    quiet_start_hour=0 if quiet_start_hour is None else int(quiet_start_hour) % 24,
+                    quiet_end_hour=0 if quiet_end_hour is None else int(quiet_end_hour) % 24,
                     updated_at=now,
                 )
                 db.add(row)

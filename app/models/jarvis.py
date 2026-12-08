@@ -28,8 +28,8 @@ class JarvisControl(Base):
     daily_microdollars: Mapped[int] = mapped_column(Integer, default=250000)  # $0.25/day hard root-tree cap
     daily_calls: Mapped[int] = mapped_column(Integer, default=20)
     daily_pushes: Mapped[int] = mapped_column(Integer, default=3)
-    quiet_start_hour: Mapped[int] = mapped_column(Integer, default=22)
-    quiet_end_hour: Mapped[int] = mapped_column(Integer, default=9)
+    quiet_start_hour: Mapped[int] = mapped_column(Integer, default=0)
+    quiet_end_hour: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(default=_now)
 
 

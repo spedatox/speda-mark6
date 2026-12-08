@@ -393,7 +393,7 @@ def compose(spec: dict, agent_id: str = "speda") -> dict:
     elif kind == "mail_watch":
         domain = (spec.get("domain") or "").strip()
         recipient = (spec.get("recipient") or "").strip()
-        if not (domain or recipient):
+        if not (domain or recipient or spec.get("inbox") is True):
             raise ValueError("mail_watch automations need a 'domain' or a 'recipient'")
         every = int(spec.get("interval_minutes", 15))
         label = spec.get("label") or "SPEDA-Seen"
@@ -520,6 +520,8 @@ def describe(spec: dict) -> str:
     if kind == "rss_watch":
         return f"Watching feed {spec.get('feed_url')} for new items"
     if kind == "mail_watch":
+        if spec.get("inbox") is True:
+            return f"Reading the whole inbox every {spec.get('interval_minutes', 15)}m; AI decides what matters"
         who = spec.get("domain") or spec.get("recipient")
         return f"Watching mail from/to {who} every {spec.get('interval_minutes', 15)}m"
     if kind == "webhook":

@@ -69,7 +69,7 @@ class Automations:
         allowed={'cron','day_flags','domain','every_minutes','expires_at','feed_url','instruction','intent',
             'interval_minutes','kind','label','language','look_for','max_asks','name','options','recipient',
             'reminder_id','schedule','template','url','voice','webhook_path','duration_days','mail_provider','mail_calendar_create',
-            'attention_only','attention_quiet','attention_snoozed_until','attention_shadow'}
+            'attention_only','attention_quiet','attention_snoozed_until','attention_shadow','inbox'}
         if set(spec)-allowed: raise CoordinationError('automation_fields','Unsupported automation fields: '+', '.join(sorted(set(spec)-allowed)),422)
         if len(json.dumps(spec,ensure_ascii=False).encode())>16000: raise CoordinationError('automation_size','Automation specification exceeds 16 KiB',422)
         spec['name']=str(spec.get('name') or '').strip()[:160]
@@ -111,6 +111,16 @@ class Automations:
         if 'mail_calendar_create' in spec and (
                 (spec['kind']!='mail_watch' and template!='briefing') or type(spec['mail_calendar_create']) is not bool):
             raise CoordinationError('mail_calendar_create','Enable private calendar creation on a mail watch or briefing',422)
+        if 'inbox' in spec:
+            if type(spec['inbox']) is not bool or spec['kind']!='mail_watch':
+                raise CoordinationError('automation_inbox','Inbox mode applies to a mail watch',422)
+            if spec['inbox']:
+                if spec.get('domain') or spec.get('recipient'):
+                    raise CoordinationError('automation_inbox','Inbox mode reads all mail; remove the sender domain and recipient',422)
+                if spec.get('mail_calendar_create'):
+                    raise CoordinationError('automation_inbox','Inbox mode is read-only',422)
+                # Triaged mail only reaches the owner through the attention disposition.
+                spec['attention_only']=True
         if spec['kind']=='mail_watch':
             from app.services.mail_watch import criteria
             criteria(spec)
@@ -481,6 +491,8 @@ class Automations:
         if spec.get('attention_only') and not definition_test:
             payload.update(attention_only=True, mail_calendar_create=False,
                            attention_shadow=spec.get('attention_shadow', False))
+            if spec.get('inbox') is True:
+                payload['inbox'] = True
         return TriggerRequest(payload=payload,output_mode=mode,idempotency_key=body.idempotency_key)
 
     async def test(self,owner,identity):

@@ -293,7 +293,7 @@ async def test_attention_watch_suppresses_quiet_hours_and_recheck_of_changed_rev
     async with memory.sessions() as db, db.begin():
         watch = Automation(public_key="watch", user_id=1, agent_id="speda", request_id="watch",
             request_hash="watch", name="Watch", timezone="Europe/Istanbul", active=True,
-            spec={"kind": "mail_watch", "attention_only": True})
+            spec={"kind": "mail_watch", "attention_only": True, "attention_quiet": [22, 9]})
         db.add(watch)
         await db.flush()
         now = datetime(2026, 11, 18, 20, 30, tzinfo=timezone.utc)
