@@ -34,12 +34,14 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 COPY pyproject.toml uv.lock LICENSE ./
 RUN uv sync --frozen --no-dev --no-install-project
+# Fetch the embedding model in its own layer, before any source is copied, so
+# code-only changes reuse it instead of re-downloading and re-shipping it.
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir='/app/.fastembed_cache')"
 COPY app/ app/
 COPY forge/ forge/
 COPY scripts/ scripts/
 COPY --from=solus /build/static/solus/ app/static/solus/
 RUN uv sync --frozen --no-dev --no-editable \
-    && python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir='/app/.fastembed_cache')" \
     && mkdir -p /tmp/speda_outputs /data
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 \
