@@ -25,6 +25,7 @@ from sqlalchemy import select
 from tests.test_coordination import reply, send, setup, tool
 from tests.test_history_lookup import seed
 from tests.test_iacon import FakeClient, effective, funded
+from tests.conftest import model_input
 
 
 async def test_recent_conversation_survives_full_memory_timeout(memory, monkeypatch):
@@ -43,7 +44,7 @@ async def test_recent_conversation_survives_full_memory_timeout(memory, monkeypa
     try:
         room = await bits.coordinator.create(1, CreateRoom(lead="friday"))
         await send(bits, room, "Remember our earlier statistics discussion?")
-        system = bits.client.calls[0]["system"]
+        system = model_input(bits.client.calls[0])
         block = system.split("<recent_conversation_evidence>\n", 1)[1].split("\n</recent_conversation_evidence>", 1)[0]
         sources = json.loads(block)
         assert len(bits.client.calls) == 1 and [item["message_id"] for item in sources] == [identity]
@@ -64,7 +65,7 @@ async def test_fresh_reaction_receives_recent_exam_on_first_call(memory, opening
     try:
         room = await bits.coordinator.create(1, CreateRoom(lead="ultron"))
         await send(bits, room, opening)
-        prompt = bits.client.calls[0]["system"]
+        prompt = model_input(bits.client.calls[0])
         assert "Other agent private bridge" not in prompt
         evidence = json.loads(prompt.split("<recent_conversation_evidence>")[1].split("</recent_conversation_evidence>")[0])
         assert [item["message_id"] for item in evidence] == [identity]
@@ -212,7 +213,7 @@ async def test_followup_sees_unfinished_work_in_its_room(memory):
             row = await db.get(CoordinationRun, original["id"])
             row.status = "reconciling"
         await send(bits, room, "What happened with that?", input_id="followup")
-        system = bits.client.calls[-1]["system"]
+        system = model_input(bits.client.calls[-1])
         assert original["id"] in system and '"state": "reconciling"' in system
         assert len(bits.client.calls) == 2
     finally:

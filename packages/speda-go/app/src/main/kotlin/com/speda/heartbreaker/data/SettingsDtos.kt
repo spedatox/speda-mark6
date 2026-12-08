@@ -418,6 +418,56 @@ data class MemoryStatus(
  *  file yet. A folder with no files does not exist in the table, so without this
  *  the knowledge bank cannot show where a thing WILL go before something has
  *  gone there. */
+/** One entry of the always-on owner model (GET /memory/owner-model). */
+@Serializable
+data class OwnerModelItem(
+    val handle: String,
+    val kind: String,
+    @SerialName("stable_key") val stableKey: String,
+    val title: String,
+    val text: String,
+)
+
+/** What the assistant knows on every turn without a lookup. */
+@Serializable
+data class OwnerModelSnapshot(
+    val enabled: Boolean = false,
+    val available: Boolean = false,
+    val epoch: Long? = null,
+    val day: String? = null,
+    val bytes: Int = 0,
+    @SerialName("budget_bytes") val budgetBytes: Int = 0,
+    val omitted: Int = 0,
+    val items: List<OwnerModelItem> = emptyList(),
+    val text: String = "",
+)
+
+/** One recent state with its lifecycle (GET /memory/continuity-log). */
+@Serializable
+data class ContinuityLogItem(
+    val handle: String,
+    @SerialName("record_id") val recordId: String,
+    @SerialName("stable_key") val stableKey: String,
+    val title: String,
+    val status: String,
+    val lifecycle: String,
+    @SerialName("changed_on") val changedOn: String,
+    val question: String? = null,
+    val text: String = "",
+)
+
+@Serializable
+data class ContinuityLogSnapshot(
+    val enabled: Boolean = false,
+    val available: Boolean = false,
+    @SerialName("window_days") val windowDays: Int = 0,
+    val bytes: Int = 0,
+    @SerialName("budget_bytes") val budgetBytes: Int = 0,
+    val omitted: Int = 0,
+    val items: List<ContinuityLogItem> = emptyList(),
+    val text: String = "",
+)
+
 @Serializable
 data class MemoryFolderInfo(
     val path: String,

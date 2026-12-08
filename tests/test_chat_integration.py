@@ -18,6 +18,7 @@ from app.schemas.sse import SSEEventType
 from app.services.chat_turns import ChatTurns
 from app.services.memory_runtime import MemoryRuntime
 from app.skills.memory_lookup import MemoryLookupSkill
+from tests.conftest import model_input
 
 
 class Profile:
@@ -74,7 +75,7 @@ async def test_memory_supplied_in_first_request_and_stream_precedes_completion(m
     chunk = await asyncio.wait_for(anext(generator), 1)
     assert chunk.type == SSEEventType.CHUNK
     assert not bits.client.final_allowed.is_set()
-    assert "owner's sister" in bits.client.calls[0]["system"]
+    assert "owner's sister" in model_input(bits.client.calls[0])
     assert len(bits.client.calls) == 1
     bits.client.final_allowed.set()
     assert (await anext(generator)).type == SSEEventType.DONE
@@ -125,7 +126,7 @@ async def test_http_chat_durable_user_and_cross_session_source_overlay(memory):
         response = await client.post("/chat", headers={"X-API-Key":"test-only-key"},
             json={"message":"Is Nora visiting?"})
         assert response.status_code == 200
-    assert "cancelled her visit" in bits.client.calls[1]["system"]
+    assert "cancelled her visit" in model_input(bits.client.calls[1])
     async with memory.sessions() as db:
         assert len((await db.execute(select(MemoryChange))).scalars().all()) == 2
         messages = (await db.execute(select(Message).order_by(Message.id))).scalars().all()

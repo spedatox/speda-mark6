@@ -23,6 +23,7 @@ from app.services.memory_store import capture_source
 from app.profiles.registry import ProfileRegistry
 from app.services.coordination_budget import CoordinationError
 from app.services.telegram_gateway import TelegramGateway
+from tests.conftest import model_input
 
 
 def effective():
@@ -207,7 +208,7 @@ async def test_current_incident_has_priority_and_older_states_remain_retrievable
         assert (await send(bits, room, "Hello"))["status"] == "succeeded"
         assert (await send(bits, room, "Show my calendar", input_id="two"))["status"] == "succeeded"
         for call in bits.client.calls:
-            raw = call["system"].split("<remembered_context>\n", 1)[1].split("\n</remembered_context>", 1)[0]
+            raw = model_input(call).split("<remembered_context>\n", 1)[1].split("\n</remembered_context>", 1)[0]
             assert json.loads(raw)["current_states"][0]["record_id"] == incident["id"]
     finally:
         await bits.coordinator.shutdown()

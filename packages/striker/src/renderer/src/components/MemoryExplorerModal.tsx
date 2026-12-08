@@ -13,6 +13,7 @@ import type { MemoryFileInfo } from '../lib/api'
 import type { AppConfig } from '../lib/types'
 import MemoryEditorModal from './MemoryEditorModal'
 import StateEditorModal from './StateEditorModal'
+import OwnerModelPanel from './OwnerModelPanel'
 import GlassFolderIcon from './GlassFolderIcon'
 
 export interface MemoryExplorerModalProps {
@@ -96,6 +97,7 @@ export default function MemoryExplorerModal({
   // Sub-modal states
   const [editorFile, setEditorFile] = useState<MemoryFileInfo | null>(null)
   const [stateEditor, setStateEditor] = useState<MemoryFileInfo | 'new' | null>(null)
+  const [ownerModelOpen, setOwnerModelOpen] = useState(false)
   const [renameDialog, setRenameDialog] = useState<{
     open: boolean
     item: { type: 'folder' | 'file'; path: string; name: string } | null
@@ -526,6 +528,7 @@ export default function MemoryExplorerModal({
         else if (newFileDialog.open) setNewFileDialog({ open: false, filename: '' })
         else if (newFolderDialog.open) setNewFolderDialog({ open: false, foldername: '' })
         else if (editorFile) setEditorFile(null)
+        else if (ownerModelOpen) setOwnerModelOpen(false)
         else onClose()
       } else if (e.key === 'F2' && selectedItem) {
         handleStartRename(selectedItem)
@@ -535,7 +538,7 @@ export default function MemoryExplorerModal({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [renameDialog, deleteDialog, newFileDialog, newFolderDialog, editorFile, selectedItem, stateEditor, onClose])
+  }, [renameDialog, deleteDialog, newFileDialog, newFolderDialog, editorFile, ownerModelOpen, selectedItem, stateEditor, onClose])
 
   return (
     <div
@@ -896,6 +899,13 @@ export default function MemoryExplorerModal({
             </button>
             <button className="hb-btn hb-btn-tint" onClick={() => setStateEditor('new')}>
               + New state
+            </button>
+            <button
+              className="hb-btn"
+              onClick={() => setOwnerModelOpen(true)}
+              title="What the assistant knows on every turn without a lookup"
+            >
+              Always known
             </button>
 
             <button
@@ -1601,6 +1611,18 @@ export default function MemoryExplorerModal({
           </div>
         </div>
       </div>
+
+      {ownerModelOpen && (
+        <OwnerModelPanel
+          config={config}
+          files={files}
+          onOpenFile={file => {
+            setOwnerModelOpen(false)
+            handleOpenFile(file)
+          }}
+          onClose={() => setOwnerModelOpen(false)}
+        />
+      )}
 
       {stateEditor && (
         <StateEditorModal

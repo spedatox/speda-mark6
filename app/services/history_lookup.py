@@ -95,7 +95,9 @@ async def search_archive(
 
     semantic = bool(query and not reference_ids)
     if semantic:
-        minimum = 0.34 if continuity else 0.25
+        from app.config import settings
+        minimum = (settings.memory_continuity_semantic_threshold if continuity
+                   else settings.memory_archive_semantic_threshold)
         ranking = await index.rank(db, context.user_id, query_scope, query, limit=limit * 3, deadline=deadline,
                                    min_similarity=minimum) if index else None
         if ranking is None:

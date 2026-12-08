@@ -119,11 +119,10 @@ class ProfileRegistry:
             "Use his findings in your follow-up."
             if snapshot["agent_id"] != "orion" else ""
         )
-        room = ("\nCurrent room participation (server state):\n" + json.dumps(context_vars['room_state'], ensure_ascii=False)
-            if context_vars.get('room_state') else "")
         return (f"You are {snapshot['name']}, a distinct member of Mark VI.\n"
-            f"Role: {snapshot['domain']}\nCurrent time: {context_vars['current_datetime']}\n"
-            f"Owner timezone: {context_vars['timezone']}\n\n{snapshot['character']}\n\n"
+            f"Role: {snapshot['domain']}\n"
+            "The current date, time, timezone and room participation arrive with each turn in its turn context.\n\n"
+            f"{snapshot['character']}\n\n"
             + "\n".join(presentation) + "\n\nCollaborators:\n" + roster +
             "\n\nSpeak only as yourself. Other personas are distinct collaborators. Respond to their "
             "actual evidence and questions; do not fabricate their dialogue. Use collaborate to invite, "
@@ -165,6 +164,6 @@ class ProfileRegistry:
             "not proof that the person's dossier is empty. Interpret spelling mistakes in context. "
             "If a colleague lacks evidence, use the shared retrieval results rather than asking the owner "
             "to paste their records. Preserve later corrections and dated changes in stance. "
-            + server_evidence + room + "\n\n"
+            + server_evidence +"\n\n"
             "Memory and evidence contract:\n" + memory
             + canvas_guidance(context_vars, tutoring=snapshot['agent_id'] == 'ultron'))

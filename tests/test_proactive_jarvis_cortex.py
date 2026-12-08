@@ -28,6 +28,7 @@ from app.skills.memory_lookup import MemoryLookupSkill
 from app.skills.search_history import SearchHistorySkill
 from app.services.memory_runtime import MemoryRuntime
 from app.services.memory_store import MemoryStore, capture_source, init_indexes
+from tests.conftest import model_input
 
 
 class _DummyReadCalendarSkill(Skill):
@@ -275,7 +276,7 @@ async def test_ultron_post_exam_phew_loads_pre_exam_session_on_turn_one(jarvis_e
     )
     events = [e async for e in orchestrator.run(ctx)]
     assert any(e.type.value == "done" for e in events)
-    system_sent = client.calls[-1]["system"]
+    system_sent = model_input(client.calls[-1])
     assert "<recent_conversation_evidence>" in system_sent
     assert "last 19 minutes left ulty" in system_sent or "ACCOUNTANT" in system_sent
 
@@ -333,7 +334,7 @@ async def test_speda_mid_journey_relative_destination_recalls_bursa_trip(jarvis_
         current_user_text="Umm how far am I from the destination",
     )
     _ = [e async for e in orchestrator.run(ctx)]
-    system_sent = client.calls[-1]["system"]
+    system_sent = model_input(client.calls[-1])
     tools_sent = {t["name"] for t in client.calls[-1]["tools"]}
     assert "<recent_conversation_evidence>" in system_sent
     assert "bursa" in system_sent.lower()
@@ -362,7 +363,7 @@ async def test_speda_bus_time_changed_recalls_bursa_trip_and_preloads_calendar(j
         current_user_text="ok bus time changed",
     )
     _ = [e async for e in orchestrator.run(ctx)]
-    system_sent = client.calls[-1]["system"]
+    system_sent = model_input(client.calls[-1])
     tools_sent = {t["name"] for t in client.calls[-1]["tools"]}
     assert "<recent_conversation_evidence>" in system_sent
     assert "bursa" in system_sent.lower()
@@ -426,7 +427,7 @@ async def test_speda_proactive_consequence_and_leadership_contract(jarvis_env):
     )
     ctx.memory_budget.lookup_results.append({"record_id": "bursa_home_dossier", "summary": "Owner family lives in Bursa; owner dorm is in Ankara."})
     _ = [e async for e in orchestrator.run(ctx)]
-    system_sent = client.calls[-1]["system"]
+    system_sent = model_input(client.calls[-1])
     assert "Second-Order Consequence Scan" in system_sent
     assert "Executive Ownership (Especially SPEDA)" in system_sent
     assert "<shared_retrieval_evidence>" in system_sent
@@ -488,7 +489,7 @@ async def test_current_enrollment_reaches_first_model_prompt(jarvis_env, questio
         assert "your university in Ankara" in turn_query(ctx)
         assert "My mistake" not in turn_query(ctx)
     _ = [event async for event in orchestrator.run(ctx)]
-    system = client.calls[0]["system"]
+    system = model_input(client.calls[0])
     data = json.loads(system.split("<remembered_context>\n", 1)[1].split("\n</remembered_context>", 1)[0])
     decision = json.loads(system.split("<executive_decision>\n")[1].split("\n</executive_decision>")[0])
     assert decision["goal"] == "owner_enrollment"
@@ -909,7 +910,7 @@ async def test_n8n_briefing_injects_general_prefrontal_trigger_rule(jarvis_env):
     )
     ctx.triggered_by = "n8n"
     _ = [e async for e in orchestrator.run(ctx)]
-    system_sent = client.calls[-1]["system"]
+    system_sent = model_input(client.calls[-1])
     assert "Autonomous Initiative (Act Unless Critical)" in system_sent
     assert "Prefrontal Briefing & Event Trigger Rule" in system_sent
     assert "active_now" in system_sent

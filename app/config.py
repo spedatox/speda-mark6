@@ -89,6 +89,37 @@ class Settings(BaseSettings):
     llm_background_model: str = ""
     llm_request_timeout_seconds: float = 90
     chat_max_output_tokens: int = 16384
+    llm_prompt_caching_enabled: bool = Field(default=True, description='Mark the stable instruction prefix, tools and conversation history as cacheable on providers with explicit prompt caching. Repeated turns then read that prefix from cache instead of paying for it again.')
+    llm_turn_context_in_message: bool = Field(default=True, description='Send per-turn context (clock, recalled memory, local records) with the current message instead of inside the system prompt, so the instructions and earlier history stay byte-identical between turns and remain cacheable.')
+
+    # Iacon foreground memory
+    memory_prepare_deadline_ms: int = Field(default=4000, ge=100, le=60000, description='Longest time automatic memory may take before the first answer. On expiry the turn keeps the standing context, if the standing-context fallback is enabled.')
+    memory_recent_deadline_ms: int = Field(default=3000, ge=100, le=60000, description='Longest time the recent-conversation search may take before the first answer.')
+    memory_recent_restore_deadline_ms: int = Field(default=2500, ge=100, le=60000, description='Longest time restoring referenced earlier excerpts may take when a turn resumes.')
+    memory_lookup_deadline_ms: int = Field(default=6000, ge=100, le=60000, description='Longest time one deliberate memory lookup may take.')
+    memory_turn_deadline_ms: int = Field(default=12000, ge=500, le=120000, description='Total memory time one turn may spend across automatic recall and lookups.')
+    memory_epoch_check_reserve_ms: int = Field(default=300, ge=50, le=5000, description='Time reserved for confirming memory has not changed or been withdrawn before evidence is served. Kept apart from the search time so a slow search cannot also prevent that check.')
+    memory_automatic_budget_bytes: int = Field(default=6000, ge=500, le=200000, description='Upper bound, in UTF-8 bytes, for memory supplied automatically with each turn.')
+    memory_lookup_budget_bytes: int = Field(default=4000, ge=500, le=200000, description='Upper bound, in UTF-8 bytes, for one deliberate memory lookup result.')
+    memory_turn_budget_bytes: int = Field(default=10000, ge=1000, le=400000, description='Upper bound, in UTF-8 bytes, for all distinct memory one turn may introduce.')
+    memory_recent_reserve_bytes: int = Field(default=2200, ge=0, le=100000, description='Share of the automatic budget held back for recent-conversation excerpts.')
+    memory_recent_ceiling_bytes: int = Field(default=2800, ge=0, le=100000, description='Largest recent-conversation excerpt block supplied with a turn.')
+    memory_lookup_batches_per_turn: int = Field(default=1, ge=1, le=20, description='Deliberate memory lookups allowed in one ordinary turn before the agent must answer from the evidence it has.')
+    memory_semantic_threshold: float = Field(default=0.26, ge=0, le=1, description='Minimum vector similarity for a current memory section to count as a semantic match.')
+    memory_semantic_threshold_historical: float = Field(default=0.34, ge=0, le=1, description='Minimum vector similarity for a historical memory section to count as a semantic match.')
+    memory_archive_semantic_threshold: float = Field(default=0.25, ge=0, le=1, description='Minimum vector similarity for an archived conversation passage to count as a match.')
+    memory_continuity_semantic_threshold: float = Field(default=0.34, ge=0, le=1, description='Minimum vector similarity for an earlier conversation to be offered as continuity for the current turn.')
+    memory_standing_fallback_enabled: bool = Field(default=True, description='When automatic recall times out or fails, serve the most recent verified standing context (owner core, current states, life narratives) instead of no memory. Served only while memory has not changed since it was verified.')
+    memory_standing_fallback_max_age_seconds: int = Field(default=21600, ge=60, le=604800, description='Oldest standing context that may be served as a fallback.')
+    memory_owner_model_enabled: bool = Field(default=True, description='Serve the owner model (identity, preferences, people, projects) as an always-on, cached prompt block.')
+    memory_owner_model_budget_bytes: int = Field(default=24000, ge=0, le=200000, description='Largest owner model, in UTF-8 bytes (about four bytes per token).')
+    memory_owner_model_entry_chars: int = Field(default=280, ge=40, le=4000, description='Longest one-line summary for a person, project or course in the owner model.')
+    memory_owner_model_max_units: int = Field(default=600, ge=1, le=10000, description='Most published units considered when building the owner model.')
+    memory_owner_model_deadline_ms: int = Field(default=1500, ge=50, le=30000, description='Time allowed to build the owner model and continuity log before the turn proceeds without them.')
+    memory_continuity_log_enabled: bool = Field(default=True, description='Serve recent states with their lifecycle (open, waiting, closed, superseded) as an always-on, cached prompt block.')
+    memory_continuity_log_budget_bytes: int = Field(default=12000, ge=0, le=200000, description='Largest continuity log, in UTF-8 bytes (about four bytes per token).')
+    memory_continuity_log_window_days: int = Field(default=14, ge=1, le=365, description='How many days of state changes the continuity log covers; older ones stay searchable.')
+    memory_continuity_log_max_items: int = Field(default=200, ge=1, le=5000, description='Most state changes considered when building the continuity log.')
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./speda.db"

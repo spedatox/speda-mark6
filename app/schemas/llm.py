@@ -83,6 +83,20 @@ class EffectivePolicy:
         return remaining
 
 
+class SystemPrompt(str):
+    """System prompt text that also carries its cache segments.
+
+    It behaves as the joined string everywhere; the provider boundary reads
+    `segments` to mark the stable prefix cacheable.
+    """
+    segments: tuple[dict, ...]
+
+    def __new__(cls, segments):
+        prompt = super().__new__(cls, "\n\n".join(b["text"] for b in segments))
+        prompt.segments = tuple(segments)
+        return prompt
+
+
 class ProviderError(RuntimeError):
     def __init__(self, code: str, message: str, *, retryable=False):
         super().__init__(message)

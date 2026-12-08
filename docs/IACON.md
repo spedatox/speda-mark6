@@ -6,11 +6,50 @@ IDs, and checks Hisar access before returning evidence.
 
 ## What runs
 
-- **Read:** provider-free automatic context, then at most one shared personal,
-  native-document or Hisar lookup. Automatic context gets 250 ms (500 ms cold),
-  lookup 2.5 seconds; cumulative memory time is capped at five seconds. Model
-  answering time is separate. Context limits are 6,000/4,000 UTF-8 bytes, with a
-  10,000-byte turn ceiling; these are conservative bounds, not measured tokens.
+- **Read:** provider-free automatic context, then shared personal,
+  native-document or Hisar lookups up to `memory_lookup_batches_per_turn`
+  (default one). Every limit is an owner setting in the Memory group of all
+  three clients: automatic context `memory_prepare_deadline_ms` (4 s, at least
+  1 s cold), lookup `memory_lookup_deadline_ms` (6 s), cumulative memory time
+  `memory_turn_deadline_ms` (12 s). Each read keeps
+  `memory_epoch_check_reserve_ms` (300 ms, at most half its time) to confirm
+  nothing changed or was withdrawn. Model answering time is separate. Context
+  limits are `memory_automatic_budget_bytes`/`memory_lookup_budget_bytes`
+  (6,000/4,000 UTF-8 bytes) with a `memory_turn_budget_bytes` ceiling (10,000);
+  these are conservative bounds, not measured tokens.
+- **Degrade, never blank:** when automatic recall times out or fails, the turn
+  receives the last verified standing context (owner core units, current
+  states, core identity narratives), marked `degraded`/`standing_only`, but only
+  while the publication epoch is unchanged and on the same local day.
+  `memory_standing_fallback_enabled` turns this off.
+- **Owner model (L0):** before turn recall, `OwnerModel`
+  (`app/services/owner_model.py`) renders every published core unit
+  (identity and preferences) plus a one-line entry per person, project and
+  course, each ending in its source handle. It is built from published units
+  with the same dependency, retirement and eligibility checks as the read
+  path, and cached per user, publication epoch and local day. Unchanged
+  memory therefore gives byte-identical text, which is sent as its own
+  cached system segment after the instructions. It is built alongside turn
+  recall and adds to it; deduplication comes with the Phase 4 L2 work. A slow store yields no owner model rather than
+  a stale one. The settings are `memory_owner_model_enabled`,
+  `memory_owner_model_budget_bytes` (24,000), `_entry_chars` (280),
+  `_max_units` (600) and `_deadline_ms` (1,500). `GET /memory/owner-model`
+  returns it to the "Always known" view in all three clients, and each entry
+  opens the record it came from.
+- **Continuity log (L1):** `ContinuityLog`
+  (`app/services/continuity_log.py`) renders one dated line for each state
+  that changed in the last `memory_continuity_log_window_days` (14). Each
+  line gives the lifecycle (open, waiting, planned, closed, superseded), the
+  open question while the state is unresolved, its dates and review, and the
+  source handle. As a result, "where did we leave X?" works across chats
+  without a lookup. The observer is Iacon's interpretation pipeline, which
+  opens, postpones and closes states only on evidence. The log is validated
+  and cached exactly like the owner model, and shares its prompt segment and
+  cache breakpoint. When the size limit is reached, the newest changes win.
+  Older lines remain searchable. Settings: `memory_continuity_log_enabled`,
+  `_budget_bytes` (12,000), `_window_days`, `_max_items` (200).
+  `GET /memory/continuity-log` feeds the "Lately" section of the Always
+  known view.
 - **Write:** original owner messages are stored first. Orion interprets one
   6,000-character slice, saves the response, then independently reviews each
   proposal. Code verifies evidence, ownership, links and expected versions.

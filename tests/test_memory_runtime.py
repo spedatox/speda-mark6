@@ -136,14 +136,18 @@ async def test_default_automatic_deadlines_respect_the_remaining_turn_budget(mem
         async def epoch(self, *args, **kwargs):
             return 0
 
-    runtime = MemoryRuntime(EmptyStore())
+    from app.config import Settings
+    # Turn-recall policy only: the owner model and continuity log keep their own deadlines.
+    runtime = MemoryRuntime(EmptyStore(), settings=Settings(memory_owner_model_enabled=False,
+                                                            memory_continuity_log_enabled=False))
     for _ in range(2):
         packet = await runtime.prepare(memory.context())
         assert packet.status not in {'unavailable', 'deadline'}
     limited = memory.context()
     limited.memory_budget.elapsed_seconds = 11.9
     await runtime.prepare(limited)
-    assert budgets == pytest.approx([4.0, 4.0, 0.1])
+    # Each read keeps a freshness-check reserve: min(300 ms, half the remaining time).
+    assert budgets == pytest.approx([3.7, 3.7, 0.05])
 
 
 async def test_expired_review_is_unverified_not_completed(memory):

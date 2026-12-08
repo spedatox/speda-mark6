@@ -206,6 +206,51 @@ memory settings of Heartbreaker, Striker and Speda GO:
 
 Budgets are measured in tokens with a pinned tokenizer, not bytes (IMPLEMENTATION_DESIGN §6).
 
+**Phase 1 as shipped.** The settings that replace existing literals keep the current
+values as defaults, so turning them into settings changes no behavior on its own. They are
+`memory_prepare_deadline_ms` 4000, `memory_recent_deadline_ms` 3000,
+`memory_recent_restore_deadline_ms` 2500, `memory_lookup_deadline_ms` 6000,
+`memory_turn_deadline_ms` 12000, `memory_*_budget_bytes` 6000/4000/10000,
+`memory_recent_reserve_bytes` 2200, `memory_recent_ceiling_bytes` 2800,
+`memory_lookup_batches_per_turn` 1, and the semantic thresholds 0.26/0.34/0.25/0.34.
+Budgets stay in bytes until Phase 2 pins a tokenizer. New behavior has its own settings:
+`memory_epoch_check_reserve_ms`, `memory_standing_fallback_enabled`,
+`memory_standing_fallback_max_age_seconds`, `llm_prompt_caching_enabled` and
+`llm_turn_context_in_message`. The packing ratios inside `MemoryRuntime._select` remain
+code constants for now. Phase 2 replaces that selector, so they move with it.
+
+Phase 1 also found that the profile templates embedded the clock to the minute
+(`Current date and time: {current_datetime}`) near the top of the system prompt. Every
+provider's prefix cache therefore missed every turn. The clock and room participation
+now travel in the turn context.
+
+**Phase 2 as shipped.** The owner model is `memory_owner_model_*` (enabled,
+`budget_bytes` 24000 ≈ 6k tokens, `entry_chars` 280, `max_units` 600, `deadline_ms`
+1500) rather than `memory_l0_tokens`, because there is still no pinned tokenizer. The
+renderer differs from the plan in four ways:
+
+- It reads published units directly; Dreaming does not build it. Its inputs are
+  `core`, which includes every preference, and `person`, `project` and `course`.
+- Narratives and situations stay in L2. Narratives have their own lineage checks;
+  situations have phase and priority rules and change too often to share L0's cache
+  lifetime.
+- Until use telemetry exists (Phase 5), "salience" means the number of supporting
+  sources, then publish recency.
+- The cache key includes the local day as well as the epoch, because validity windows
+  are evaluated against today.
+
+This also fixes a gap Phase 1 left. `MemoryStore.read` loads at most four core units,
+so preferences past the fourth never reached a turn automatically.
+
+L0 is built in parallel with turn recall and adds to it. It does not deduplicate,
+because L0 carries only a one-line summary per person: hiding those spans would cost the
+full evidence on turns that are about that person. Dedup stays in Phase 4.
+
+The breakpoint layout is now: stable instructions, then L0 and L1 together, then two
+history marks.
+The tool list is no longer marked separately, because the system marks already cache
+it. `request_body` caps the total at four.
+
 ## 8. Delivery plan
 
 Each phase ships independently and leaves the chat path working.

@@ -18,6 +18,7 @@ from app.services.remote_tools import request_bytes
 from app.skills.memory_lookup import MemoryLookupSkill
 from tests.test_coordination import setup, reply, send
 from tests.test_operation_waits import start_wait
+from tests.conftest import model_input
 
 
 async def test_critical_tool_finding_is_visible_before_a_later_command_suspends(memory, tmp_path, monkeypatch):
@@ -64,8 +65,8 @@ async def test_ultron_gets_saved_courses_before_answering_without_a_model_lookup
     room = await bits.coordinator.create(1, CreateRoom(lead='ultron', members=['ultron']))
     try:
         assert (await send(bits, room, 'Check my exam schedule'))['status'] == 'succeeded'
-        assert '2026-2027-fall/MIS231.md' in bits.client.calls[0]['system']
-        assert '<domain_context>' in bits.client.calls[0]['system']
+        assert '2026-2027-fall/MIS231.md' in model_input(bits.client.calls[0])
+        assert '<domain_context>' in model_input(bits.client.calls[0])
         other = memory.context(agent_id='speda', allowed_tools=bits.profiles.require('speda').tools)
         assert await bits.engine._registry.context_data(other) == {}
     finally:
@@ -85,9 +86,9 @@ async def test_exact_memory_evidence_survives_peer_and_return_turns(memory):
         run = await send(bits, room, 'Update the relationship boundary record')
         assert run['status'] == 'succeeded'
         for call in bits.client.calls[-2:]:
-            assert statement in call['system']
-            assert '<shared_retrieval_evidence>' in call['system']
-            assert 'source:' in call['system']
+            assert statement in model_input(call)
+            assert '<shared_retrieval_evidence>' in model_input(call)
+            assert 'source:' in model_input(call)
         async with memory.sessions() as db:
             saved = await db.get(CoordinationRun, run['id'])
             assert saved.memory_budget['lookup_results'][0]['result']['evidence']

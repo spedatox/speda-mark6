@@ -1565,6 +1565,18 @@ class IgorApi(
      *  with no files does not exist in the files table at all, so without this
      *  the knowledge bank cannot show where a thing WILL go before something has
      *  gone there. */
+    suspend fun fetchOwnerModel(config: AppConfig): OwnerModelSnapshot? = withContext(Dispatchers.IO) {
+        runCatching {
+            getString(config, "/memory/owner-model")?.let { json.decodeFromString<OwnerModelSnapshot>(it) }
+        }.getOrNull()
+    }
+
+    suspend fun fetchContinuityLog(config: AppConfig): ContinuityLogSnapshot? = withContext(Dispatchers.IO) {
+        runCatching {
+            getString(config, "/memory/continuity-log")?.let { json.decodeFromString<ContinuityLogSnapshot>(it) }
+        }.getOrNull()
+    }
+
     suspend fun fetchMemoryFolders(config: AppConfig): List<MemoryFolderInfo> = withContext(Dispatchers.IO) {
         runCatching {
             getString(config, "/memory/folders")?.let { json.decodeFromString<List<MemoryFolderInfo>>(it) }

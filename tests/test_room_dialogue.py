@@ -13,6 +13,7 @@ from app.schemas.coordination import CreateRoom, RoomInput
 from app.services.client_compat import ClientCompatibility
 from tests.test_coordination import setup, send, tool, reply
 from tests.test_heartbreaker_rooms import completed, frames
+from tests.conftest import model_input
 
 
 def collaboration_packet(call):
@@ -86,7 +87,7 @@ async def test_public_question_returns_to_questioner_without_another_owner_input
     request = collaboration_packet(bits.client.calls[2])
     assert request["from_agent"] == "speda" and request["addressed_to"] == "ultron"
     assert "March dates are stale" in str(bits.client.calls[3]["messages"])
-    system = bits.client.calls[2]["system"]
+    system = model_input(bits.client.calls[2])
     assert '"members": [{"agent_id": "speda"' in system and '"agent_id": "ultron"' in system
     retry = await bits.coordinator.start(1, room["id"], RoomInput(
         input_id="one", message="Okay ask Ultron something"))

@@ -30,6 +30,29 @@ from app.services.coordination_budget import CoordinationError, digest, insert_f
 from app.services.memory_store import capture_source
 
 
+
+PROMPT_PIN = "<<pinned-prompt-v1 "
+
+
+def pin_text(context) -> str:
+    """The pinned system prompt, with the cache boundary it was split on when there is one."""
+    boundary = context.extra.get("prompt_stable")
+    if not boundary:
+        return context.system_prompt
+    return PROMPT_PIN + json.dumps(boundary, separators=(",", ":")) + ">>\n" + context.system_prompt
+
+
+def unpin_text(stored: str) -> tuple[str, dict | None]:
+    if not stored.startswith(PROMPT_PIN):
+        return stored, None  # pinned before the boundary existed
+    header, _, prompt = stored[len(PROMPT_PIN):].partition(">>\n")
+    try:
+        boundary = json.loads(header)
+    except ValueError:
+        return stored, None
+    return prompt, boundary if isinstance(boundary, dict) else None
+
+
 class Coordinator:
     def __init__(self, sessions, profiles, orchestrator, policy, budget, *, preparer=None, titles=None):
         self.sessions, self.profiles, self.orchestrator = sessions, profiles, orchestrator
@@ -751,13 +774,17 @@ class Coordinator:
         context = AgentContext(user_id=user.id, session_id=room.session_id, request_id=step.id,
             triggered_by=stored.get('origin','user') if step.operation_id == "owner" else "agent",
             trigger_payload=stored.get('trigger_payload', {}),
-            output_mode=stored.get('output_mode','respond'), model=policy.spec.ref, system_prompt=step.system_prompt or "", conversation_history=step.history,
+            output_mode=stored.get('output_mode','respond'), model=policy.spec.ref, system_prompt="", conversation_history=step.history,
             db=None, timezone=user.timezone, agent_id=step.agent_id, effective_policy=policy,
             memory_budget=shared, room_id=room.id, run_id=run.id, step_id=step.id,
             task_role='background' if stored.get('origin') == 'n8n' else 'interactive',
             parent_step_id=step.parent_id, project_id=room.project_id, persona_snapshot=profile,
             allowed_tools=frozenset(profile["tools"]), coordination=self, budget_handle=self.budget,
             prompt_datetime=run.created_at.isoformat() + "Z", output_token_cap=stored["output_tokens"])
+        context.system_prompt, boundary = unpin_text(step.system_prompt or "")
+        if boundary:
+            # A resumed step must send byte-identical provider requests, cache split included.
+            context.extra['prompt_stable'] = boundary
         context.extra['mcp_grants'] = frozenset(profile.get('mcp_grants', ()))
         context.extra['mcp_schemas'] = dict(profile.get('mcp_schemas', {}))
         context.extra['owner_instructions'] = stored.get('owner_instructions', '')
@@ -838,7 +865,7 @@ class Coordinator:
     async def pin_prompt(self, context):
         async with write_session(self.sessions) as db:
             await db.execute(update(AgentStep).where(AgentStep.id == context.step_id,
-                AgentStep.system_prompt.is_(None)).values(system_prompt=context.system_prompt))
+                AgentStep.system_prompt.is_(None)).values(system_prompt=pin_text(context)))
 
     async def persist_memory(self, db, context):
         values = asdict(context.memory_budget)

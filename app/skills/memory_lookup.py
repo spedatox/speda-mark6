@@ -53,11 +53,11 @@ class MemoryLookupSkill(Skill):
 
     async def execute(self, args, context):
         retained = context.memory_budget.lookup_results
-        if context.memory_budget.lookup_batches >= 1:
+        if context.memory_budget.lookup_batches >= self.runtime.lookup_batches:
             await self.runtime.validate_retained(context)
             return json.dumps({"status": "budget_exhausted",
                 "evidence": [],
-                "reason": "The shared lookup has already run. Use its exact evidence below; the tool is configured.",
+                "reason": "The shared lookup allowance for this turn is used. Use its exact evidence below; the tool is configured.",
                 "retained_lookups": retained}, ensure_ascii=False)
         result = await self._execute(args, context)
         try:
@@ -140,7 +140,7 @@ class MemoryLookupSkill(Skill):
 
     async def _record(self, context, identity, offset):
         budget = context.memory_budget
-        if not self.catalogue or budget.lookup_batches >= 1:
+        if not self.catalogue or budget.lookup_batches >= self.runtime.lookup_batches:
             return '{"status":"unavailable","reason":"Lookup unavailable or turn batch used"}'
         if type(offset) is not int or offset < 0:
             return '{"status":"invalid_offset"}'
@@ -189,7 +189,7 @@ class MemoryLookupSkill(Skill):
     async def _library(self, context, query, document_ids, args=None):
         args = args or {}
         budget = context.memory_budget
-        if not self.library or budget.lookup_batches >= 1:
+        if not self.library or budget.lookup_batches >= self.runtime.lookup_batches:
             return '{"status":"unavailable","reason":"Lookup unavailable or turn batch used"}'
         if document_ids is not None and (not isinstance(document_ids, list) or len(document_ids) > 8
                                         or any(not isinstance(i, str) or len(i) > 128 for i in document_ids)):

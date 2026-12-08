@@ -63,7 +63,9 @@ async def test_chat_uses_local_time_and_passes_shared_location_to_tools(memory,m
     assert calls==[{'lat':39.9,'lng':32.8}]
     assert 'Fixture phone' in str(bits.client.calls[0]['messages'])
     assert 'Adapt device-specific steps' in bits.client.calls[0]['system']
-    assert '(+0300)' in bits.client.calls[0]['system']
+    # The clock rides with the owner message so the system prefix stays cacheable.
+    assert '(+0300)' in str(bits.client.calls[0]['messages'])
+    assert '(+0300)' not in bits.client.calls[0]['system']
     desktop=await adapter.start(1,'speda',ClientChat(message='How do I open settings?',client_context={
         'platform':'desktop','device':'Fixture desktop'}))
     await bits.coordinator.live[desktop['run_id']]

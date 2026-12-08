@@ -23,6 +23,7 @@ from app.middleware.auth import APIKeyMiddleware
 from forge.runtime import ExecutionResult
 from tests.test_projects import project_setup, delegate
 from tests.test_coordination import reply, send
+from tests.conftest import model_input
 
 
 async def fixture(memory, tmp_path, script=()):
@@ -56,7 +57,7 @@ async def test_project_folder_chats_restart_private_instructions_and_originals(m
     rows = await bits.workspace.sessions_for(1, 'optimus', ui['id'])
     assert {row['id'] for row in rows} == {first['session_id'], second['session_id']}
     assert all(row['project_id'] == ui['id'] and row['workshop_project_id'] == ui['workshop_project_id'] for row in rows)
-    assert all('Keep the existing design' in c['system'] and 'Preserve existing accounts' in c['system'] for c in bits.client.calls)
+    assert all('Keep the existing design' in model_input(c) and 'Preserve existing accounts' in model_input(c) for c in bits.client.calls)
     assert 'First chat' not in json.dumps(bits.client.calls[1]['messages'])  # Separate conversations, shared project state.
     # Reconstruct services against the same database and Workshop state.
     bits.coordinator.projects = Projects(memory.sessions, bits.coordinator, bits.projects.settings)
@@ -65,7 +66,7 @@ async def test_project_folder_chats_restart_private_instructions_and_originals(m
     assert len(await restored.sessions_for(1, 'optimus', ui['id'])) == 2
     # Existing session restores its native binding without a cwd/project request field.
     await chat(bits, session_id=first['session_id'])
-    assert 'Keep the existing design' in bits.client.calls[-1]['system']
+    assert 'Keep the existing design' in model_input(bits.client.calls[-1])
     for owner, agent in [(2,'optimus'), (1,'scourge')]:
         with pytest.raises(CoordinationError):
             await restored.get(owner, agent, ui['id'])
@@ -162,7 +163,7 @@ async def test_project_pdf_page_read_is_agent_and_project_scoped(memory, tmp_pat
         bits.client.script.extend([LLMMessage([Block(type="tool_use", id="project-pdf-page",
             name=skill.name, input=arguments)], "tool_use"), reply("Page 21 has no extractable text.")])
         run = await chat(bits, project_id=bits.ui["id"])
-        assert "pdf_id" in bits.client.calls[0]["system"]
+        assert "pdf_id" in model_input(bits.client.calls[0])
         results = [json.loads(block["content"])
             for message in bits.client.calls[1]["messages"] if isinstance(message["content"], list)
             for block in message["content"] if block.get("tool_use_id") == "project-pdf-page"]

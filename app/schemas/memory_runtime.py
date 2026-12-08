@@ -34,11 +34,18 @@ class EvidenceSection(BaseModel):
         return self
 
 
+def _setting(name):
+    def read():
+        from app.config import settings
+        return getattr(settings, name)
+    return read
+
+
 @dataclass
 class MemoryBudget:
-    automatic_limit: int = 6000
-    lookup_limit: int = 4000
-    turn_limit: int = 10000
+    automatic_limit: int = field(default_factory=_setting("memory_automatic_budget_bytes"))
+    lookup_limit: int = field(default_factory=_setting("memory_lookup_budget_bytes"))
+    turn_limit: int = field(default_factory=_setting("memory_turn_budget_bytes"))
     lookup_batches: int = 0
     used: int = 0
     elapsed_seconds: float = 0
@@ -56,6 +63,7 @@ class MemoryPacket:
     source_boundary: int = 0
     blocks: list[str] = field(default_factory=list)
     evidence_handles: list[str] = field(default_factory=list)
+    standing_handles: list[str] = field(default_factory=list)
     unit_revisions: dict[str, int] = field(default_factory=dict)
     omissions: list[str] = field(default_factory=list)
     ambiguities: list[str] = field(default_factory=list)

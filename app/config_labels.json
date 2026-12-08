@@ -214,5 +214,92 @@
   },
   "debug": {
     "label": "Debug Mode"
+  },
+  "llm_prompt_caching_enabled": {
+    "label": "Prompt caching"
+  },
+  "llm_turn_context_in_message": {
+    "label": "Send per-turn context with the message"
+  },
+  "memory_prepare_deadline_ms": {
+    "label": "Automatic memory deadline (ms)"
+  },
+  "memory_recent_deadline_ms": {
+    "label": "Recent conversation deadline (ms)"
+  },
+  "memory_recent_restore_deadline_ms": {
+    "label": "Restored excerpt deadline (ms)"
+  },
+  "memory_lookup_deadline_ms": {
+    "label": "Memory lookup deadline (ms)"
+  },
+  "memory_turn_deadline_ms": {
+    "label": "Total memory time per turn (ms)"
+  },
+  "memory_epoch_check_reserve_ms": {
+    "label": "Freshness check reserve (ms)"
+  },
+  "memory_automatic_budget_bytes": {
+    "label": "Automatic memory budget (bytes)"
+  },
+  "memory_lookup_budget_bytes": {
+    "label": "Lookup result budget (bytes)"
+  },
+  "memory_turn_budget_bytes": {
+    "label": "Memory per turn budget (bytes)"
+  },
+  "memory_recent_reserve_bytes": {
+    "label": "Recent conversation reserve (bytes)"
+  },
+  "memory_recent_ceiling_bytes": {
+    "label": "Recent conversation ceiling (bytes)"
+  },
+  "memory_lookup_batches_per_turn": {
+    "label": "Memory lookups per turn"
+  },
+  "memory_semantic_threshold": {
+    "label": "Semantic match threshold"
+  },
+  "memory_semantic_threshold_historical": {
+    "label": "Historical semantic match threshold"
+  },
+  "memory_archive_semantic_threshold": {
+    "label": "Archive semantic match threshold"
+  },
+  "memory_continuity_semantic_threshold": {
+    "label": "Continuity semantic match threshold"
+  },
+  "memory_standing_fallback_enabled": {
+    "label": "Standing context fallback"
+  },
+  "memory_standing_fallback_max_age_seconds": {
+    "label": "Standing context fallback max age (s)"
+  },
+  "memory_owner_model_enabled": {
+    "label": "Always-on owner model"
+  },
+  "memory_owner_model_budget_bytes": {
+    "label": "Owner model size (bytes)"
+  },
+  "memory_owner_model_entry_chars": {
+    "label": "Owner model entry length (chars)"
+  },
+  "memory_owner_model_max_units": {
+    "label": "Owner model units considered"
+  },
+  "memory_owner_model_deadline_ms": {
+    "label": "Owner model and continuity log deadline (ms)"
+  },
+  "memory_continuity_log_enabled": {
+    "label": "Always-on continuity log"
+  },
+  "memory_continuity_log_budget_bytes": {
+    "label": "Continuity log size (bytes)"
+  },
+  "memory_continuity_log_window_days": {
+    "label": "Continuity log window (days)"
+  },
+  "memory_continuity_log_max_items": {
+    "label": "Continuity log states considered"
   }
 }

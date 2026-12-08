@@ -34,6 +34,28 @@ from app.schemas.memory_runtime import EvidenceSection
 from app.services.memory_store import MemoryStore, capture_source, init_indexes
 
 
+def model_input(call) -> str:
+    """Everything a recorded model call could read: system prompt plus message text.
+
+    Per-turn context (memory packet, clock, room and project state) travels with the
+    owner message so the system prefix stays cacheable; content checks look at both.
+    """
+    parts = [str(call.get("system") or "")]
+    for message in call.get("messages", []):
+        content = message.get("content")
+        blocks = [content] if isinstance(content, str) else content or []
+        for block in blocks:
+            if isinstance(block, str):
+                parts.append(block)
+            elif block.get("type") == "text":
+                parts.append(block.get("text", ""))
+            elif block.get("type") == "tool_result":
+                inner = block.get("content")
+                parts.append(inner if isinstance(inner, str) else
+                             "\n".join(b.get("text", "") for b in inner or [] if isinstance(b, dict)))
+    return "\n".join(parts)
+
+
 def context(query="", user_id=1, **kwargs):
     return AgentContext(user_id=user_id, session_id=0, request_id=uuid4().hex,
         triggered_by="user", trigger_payload={}, output_mode="respond", model="test-model",

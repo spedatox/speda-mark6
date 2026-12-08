@@ -1,8 +1,8 @@
 # Owner configuration
 
 Configuration is available in Heartbreaker, Striker and SPEDA Go. GET `/config`
-builds its catalog directly from `Settings.model_fields`: all 121 current fields
-appear exactly once, and future declared fields are included automatically.
+builds its catalog directly from `Settings.model_fields`: every declared field
+appears exactly once, and future declared fields are included automatically.
 The catalog includes provider credentials/endpoints, startup model defaults,
 MCP and OAuth application settings, Iacon/Hisar, storage and network bindings,
 Telegram/n8n, speech, domain providers and existing execution settings.

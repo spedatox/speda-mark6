@@ -42,6 +42,38 @@ def image_url(block):
     return f"data:{source['media_type']};base64,{source['data']}"
 
 
+_CACHEABLE_BLOCKS = {"text", "image", "document", "tool_use", "tool_result"}
+
+
+MAX_CACHE_BREAKPOINTS = 4  # Anthropic's per-request limit
+
+
+def _mark_history_breakpoints(output, budget=2):
+    """Mark the history before the current owner message, and the newest message, cacheable.
+
+    The first is read back on the next turn; the second within this turn's tool loop.
+    `budget` is what the system segments left of Anthropic's four breakpoints.
+    """
+    if budget <= 0:
+        return
+    def mark(index):
+        content = output[index]["content"]
+        for position in range(len(content) - 1, -1, -1):
+            block = content[position]
+            if block.get("type") in _CACHEABLE_BLOCKS and (block.get("type") != "text" or block.get("text")):
+                output[index] = {**output[index], "content": [*content[:position],
+                    {**block, "cache_control": {"type": "ephemeral"}}, *content[position + 1:]]}
+                return
+
+    current = next((i for i in range(len(output) - 1, -1, -1) if output[i]["role"] == "user"
+                    and not any(b.get("type") == "tool_result" for b in output[i]["content"])), None)
+    if current:
+        mark(current - 1)
+        budget -= 1
+    if budget > 0 and output and len(output) - 1 != (current - 1 if current else None):
+        mark(len(output) - 1)
+
+
 def request_body(policy, system, messages, tools, max_tokens):
     validate_continuation(messages, policy)
     spec = policy.spec
@@ -50,8 +82,9 @@ def request_body(policy, system, messages, tools, max_tokens):
     _, _, model = spec.ref.partition(":")
     if not model:
         model = spec.ref
-    if isinstance(system, list):
-        system = "\n\n".join(b["text"] for b in system)
+    segments = getattr(system, "segments", None) or (system if isinstance(system, list) else None)
+    if segments is not None:
+        system = "\n\n".join(b["text"] for b in segments)
     schema_tools = [{"type": "function", "function": {"name": t["name"],
         "description": t.get("description", ""), "parameters": t.get("input_schema", {"type": "object"})}} for t in tools]
     budget = policy.wire.get("thinking", {}).get("budget_tokens")
@@ -66,6 +99,13 @@ def request_body(policy, system, messages, tools, max_tokens):
             if payload is None:
                 content = [b for b in content if b.get("type") in {"text", "image", "tool_use", "tool_result"}]
             output.append({"role": message["role"], "content": content})
+        if segments is not None and any(b.get("cache") for b in segments):
+            # The latest cacheable segments win: each mark also caches everything before it.
+            cached = [i for i, b in enumerate(segments) if b.get("cache") and b["text"]][-(MAX_CACHE_BREAKPOINTS - 2):]
+            system = [{"type": "text", "text": b["text"],
+                       **({"cache_control": {"type": "ephemeral"}} if i in cached else {})}
+                      for i, b in enumerate(segments) if b["text"]]
+            _mark_history_breakpoints(output, MAX_CACHE_BREAKPOINTS - len(cached))
         return {"model": model, "system": system, "messages": output,
                 "max_tokens": max_tokens, **({"tools": tools} if tools else {}), **policy.wire}
     if spec.protocol == "responses":

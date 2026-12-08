@@ -81,13 +81,50 @@ def section_block(section, title, *, today: date, prior_context=None, supports=N
 
 
 class MemoryRuntime:
-    def __init__(self, store, *, prepare_timeout=4.0, lookup_timeout=6.0):
+    def __init__(self, store, *, prepare_timeout=None, lookup_timeout=None, settings=None):
+        if settings is None:
+            from app.config import settings
         self.store = store
-        self.prepare_timeout = prepare_timeout
-        self.lookup_timeout = lookup_timeout
+        self.settings = settings
+        self.prepare_timeout = settings.memory_prepare_deadline_ms / 1000 if prepare_timeout is None else prepare_timeout
+        self.lookup_timeout = settings.memory_lookup_deadline_ms / 1000 if lookup_timeout is None else lookup_timeout
+        self.recent_timeout = settings.memory_recent_deadline_ms / 1000
+        self.restore_timeout = settings.memory_recent_restore_deadline_ms / 1000
+        self.turn_seconds = settings.memory_turn_deadline_ms / 1000
+        self.epoch_reserve = settings.memory_epoch_check_reserve_ms / 1000
+        self.recent_reserve_bytes = settings.memory_recent_reserve_bytes
+        self.recent_ceiling_bytes = settings.memory_recent_ceiling_bytes
+        self.lookup_batches = settings.memory_lookup_batches_per_turn
+        self.semantic_threshold = settings.memory_semantic_threshold
+        self.semantic_threshold_historical = settings.memory_semantic_threshold_historical
+        self.standing_fallback = settings.memory_standing_fallback_enabled
+        self.standing_max_age = settings.memory_standing_fallback_max_age_seconds
+        # (user_id, agent_id) -> last verified standing context; lives on app.state with this runtime.
+        self._standing: dict[tuple[int, str], dict] = {}
         self._ready = False
+        from app.services.continuity_log import ContinuityLog
+        from app.services.owner_model import OwnerModel
+        self.owner_model = OwnerModel(store, settings=settings)
+        self.continuity_log = ContinuityLog(store, settings=settings)
 
     async def prepare(self, context) -> MemoryPacket:
+        """Owner model and continuity log alongside turn recall.
+
+        They are additive for now: L0 carries one line per person, so hiding its spans
+        from turn recall would cost the full evidence on turns that are about that
+        person. Deduplication lands with the L2 work (design §8, Phase 4).
+        """
+        extra = getattr(context, "extra", None)
+        if extra is None or withdrawal_reply(context):
+            return await self._prepare(context)
+        (block, log), packet = await asyncio.gather(
+            asyncio.gather(self.owner_model.get(context), self.continuity_log.get(context)),
+            self._prepare(context))
+        extra["owner_model"] = block if block is not None and block.text else None
+        extra["continuity_log"] = log if log is not None and log.text else None
+        return packet
+
+    async def _prepare(self, context) -> MemoryPacket:
         if withdrawal_reply(context):
             return MemoryPacket(request_id=context.request_id, user_id=context.user_id)
         query = await async_turn_query(context)
@@ -102,11 +139,11 @@ class MemoryRuntime:
         budget = context.memory_budget
         already_elapsed = budget.elapsed_seconds
         packet, recent_read = await asyncio.gather(
-            self._read(context, query, automatic=True, reserved_bytes=min(2200, budget.automatic_limit // 3)),
-            self._recent(context, query, min(3.0, self.prepare_timeout, max(0, 12 - already_elapsed))),
+            self._read(context, query, automatic=True, reserved_bytes=min(self.recent_reserve_bytes, budget.automatic_limit // 3)),
+            self._recent(context, query, min(self.recent_timeout, self.prepare_timeout, max(0, self.turn_seconds - already_elapsed))),
         )
         recent, packet.recent_coverage, packet.recent_elapsed_ms = recent_read
-        byte_ceiling = min(2800, budget.automatic_limit - packet.token_upper_bound, budget.turn_limit - budget.used)
+        byte_ceiling = min(self.recent_ceiling_bytes, budget.automatic_limit - packet.token_upper_bound, budget.turn_limit - budget.used)
         # Preserve both speakers when long replies would crowd the owner turn out.
         for length in (600, 320, 160):
             if token_upper_bound(json.dumps(recent, ensure_ascii=False)) <= byte_ceiling:
@@ -149,12 +186,12 @@ class MemoryRuntime:
     async def restore_recent(self, context, ids):
         if context.triggered_by not in {"user", "n8n"} or not ids or "memory_lookup" not in (context.allowed_tools or ()):
             return []
-        seconds = min(2.5, self.prepare_timeout, max(0, 12 - context.memory_budget.elapsed_seconds))
+        seconds = min(self.restore_timeout, self.prepare_timeout, max(0, self.turn_seconds - context.memory_budget.elapsed_seconds))
         rows, _, _ = await self._recent(context, await async_turn_query(context), seconds, reference_ids=ids)
         return rows
 
     async def lookup(self, context, query: str, *, source_ids=(), as_of=None, research_clue="") -> MemoryPacket:
-        if context.memory_budget.lookup_batches >= 1:
+        if context.memory_budget.lookup_batches >= self.lookup_batches:
             packet = MemoryPacket(request_id=context.request_id, user_id=context.user_id)
             packet.omissions = ["Routine memory lookup budget exhausted; use the evidence already supplied."]
             return packet
@@ -163,7 +200,7 @@ class MemoryRuntime:
                                 source_ids=source_ids, as_of=as_of, research_clue=research_clue)
 
     def lookup_seconds(self, context) -> float:
-        seconds = min(self.lookup_timeout, max(0, 12 - context.memory_budget.elapsed_seconds))
+        seconds = min(self.lookup_timeout, max(0, self.turn_seconds - context.memory_budget.elapsed_seconds))
         if context.effective_policy is not None:
             seconds = min(seconds, context.effective_policy.remaining())
         return max(0, seconds)
@@ -207,11 +244,15 @@ class MemoryRuntime:
         packet = MemoryPacket(request_id=context.request_id, user_id=context.user_id)
         if automatic:
             seconds = self.prepare_timeout if self._ready else max(self.prepare_timeout, 1.0)
-            seconds = min(seconds, max(0, 12 - context.memory_budget.elapsed_seconds))
+            seconds = min(seconds, max(0, self.turn_seconds - context.memory_budget.elapsed_seconds))
         else:
             seconds = self.lookup_seconds(context)
-        deadline = Deadline.after(seconds)
+        # The withdrawal/epoch check keeps its own slice, so a slow search cannot
+        # also leave no time to prove that served evidence is still current.
+        reserve = min(self.epoch_reserve, seconds / 2)
+        deadline = Deadline.after(max(0.0, seconds - reserve))
         stage = "store_read"
+        changed = False
         try:
             async with asyncio.timeout(deadline.remaining()):
                 terms = query_terms(query)
@@ -248,13 +289,17 @@ class MemoryRuntime:
             self._select(context, packet, result, query, automatic=automatic,
                          as_of=as_of, deadline=deadline, requested_sources=set(source_ids), reserved_bytes=reserved_bytes)
             stage = "epoch_check"
-            async with asyncio.timeout(deadline.remaining()):
-                final_epoch = await self.store.epoch(context, deadline=deadline)
+            check = deadline if deadline.remaining() >= reserve else Deadline.after(reserve)
+            async with asyncio.timeout(check.remaining()):
+                final_epoch = await self.store.epoch(context, deadline=check)
             if final_epoch != packet.publication_epoch:
+                changed = True
                 self._discard(context, packet)
                 packet.status = "unavailable"
                 packet.coverage = "partial"
                 packet.omissions.append("Memory changed during assembly; cached evidence withheld")
+            elif automatic and packet.status not in {"deadline", "unavailable"}:
+                self._remember_standing(context, packet)
         except TimeoutError:
             self._discard(context, packet)
             packet.status = "deadline"
@@ -268,11 +313,68 @@ class MemoryRuntime:
                 packet.status = "unavailable"
                 packet.omissions.append("Local memory unavailable; do not invent recalled information.")
                 logger.exception("memory_read_failed", extra={"request_id": context.request_id})
+        if automatic and not changed and not packet.blocks and packet.status in {"deadline", "unavailable"}:
+            await self._serve_standing(context, packet, reserve)
         packet.elapsed_ms = (monotonic() - started) * 1000
         context.memory_budget.elapsed_seconds += packet.elapsed_ms / 1000
         # Reserve covers metadata/header even on failures and empty results.
         logger.info("memory_read", extra={"request_id": context.request_id, "stage": stage, **packet.diagnostics()})
         return packet
+
+    def _remember_standing(self, context, packet):
+        if not self.standing_fallback:
+            return
+        standing = set(packet.standing_handles)
+        kept = []
+        for handle, raw in zip(packet.evidence_handles, packet.blocks):
+            block = json.loads(raw)
+            narrative = block.get("autobiographical_memory") or {}
+            if (handle in standing or "current_state" in block
+                    or narrative.get("tier") in {"core_identity", "preferences"}):
+                kept.append((handle, raw))
+        if not kept:
+            return
+        self._standing[(context.user_id, context.agent_id)] = {
+            "epoch": packet.publication_epoch, "boundary": packet.source_boundary,
+            "day": datetime.now(ZoneInfo(context.timezone)).date(), "stored": monotonic(), "items": kept}
+
+    async def _serve_standing(self, context, packet, reserve):
+        """Serve the last verified standing context while its publication epoch is still current."""
+        saved = self._standing.get((context.user_id, context.agent_id))
+        if (not self.standing_fallback or saved is None or monotonic() - saved["stored"] > self.standing_max_age
+                or saved["day"] != datetime.now(ZoneInfo(context.timezone)).date()):
+            return
+        check = Deadline.after(reserve)
+        try:
+            async with asyncio.timeout(check.remaining()):
+                epoch = await self.store.epoch(context, deadline=check)
+        except Exception:
+            return
+        if epoch != saved["epoch"]:
+            self._standing.pop((context.user_id, context.agent_id), None)
+            return
+        budget = context.memory_budget
+        ceiling = min(budget.automatic_limit, budget.turn_limit - budget.used)
+        used = 0
+        for handle, raw in saved["items"]:
+            cost = token_upper_bound(raw) + 1
+            if handle in budget.seen or used + cost > ceiling:
+                continue
+            packet.blocks.append(raw)
+            packet.evidence_handles.append(handle)
+            budget.seen.add(handle)
+            used += cost
+        if not packet.blocks:
+            return
+        packet.publication_epoch = saved["epoch"]
+        packet.source_boundary = saved["boundary"]
+        packet.status = "degraded"
+        packet.freshness = "standing_verified"
+        packet.coverage = "standing_only"
+        packet.omissions.insert(0, "Turn-specific recall was unavailable; standing context only. "
+                                   "Absence of other evidence is not proof of absence.")
+        packet.token_upper_bound = token_upper_bound(packet_json(packet)) + 64
+        budget.used += min(packet.token_upper_bound, max(0, budget.turn_limit - budget.used))
 
     @staticmethod
     def _discard(context, packet):
@@ -558,7 +660,7 @@ class MemoryRuntime:
                     # Substantive source evidence is selected from its actual passages.
                     continue
                 ppr_score = float(ppr_record_scores.get(unit["key"][6:], 0.0)) if unit["key"].startswith("iacon:") else 0.0
-                sem_hit = sem_score >= (0.34 if effective_hist else 0.26)
+                sem_hit = sem_score >= (self.semantic_threshold_historical if effective_hist else self.semantic_threshold)
                 ppr_hit = ppr_score >= 0.02
                 if unit["kind"] != "core" and not family_match and not sem_hit and not ppr_hit and unit["key"] not in lexical_ranks:
                     continue
@@ -583,7 +685,7 @@ class MemoryRuntime:
                 continue
             sem_score = float(sem_source_scores.get(source["id"], 0.0))
             src_hist = bool(source["provenance"].get("historical"))
-            sem_hit = sem_score >= (0.34 if src_hist else 0.26)
+            sem_hit = sem_score >= (self.semantic_threshold_historical if src_hist else self.semantic_threshold)
             if source["id"] not in requested_sources and not sem_hit and f"raw:{source['id']}" not in lexical_ranks:
                 continue
             for span in source["spans"]:
@@ -673,6 +775,8 @@ class MemoryRuntime:
                 packet.unit_revisions[key] = revision
             covered_spans.setdefault(data.source_id, []).append((data.start, data.end))
             budget.seen.add(handle)
+            if key in core_keys:
+                packet.standing_handles.append(handle)
 
         # Give the best exact span for each requested field room before standing states.
         packed_fields = set()

@@ -630,6 +630,67 @@ export interface MemoryFileInfo {
   editable?: boolean
 }
 
+export interface OwnerModelItem {
+  handle: string
+  kind: 'core' | 'person' | 'project' | 'course' | string
+  stable_key: string
+  title: string
+  text: string
+}
+
+/** The always-on owner model: what the assistant knows on every turn without a lookup. */
+export interface OwnerModelSnapshot {
+  enabled: boolean
+  available: boolean
+  epoch: number | null
+  day: string | null
+  bytes: number
+  budget_bytes: number
+  omitted: number
+  items: OwnerModelItem[]
+  text: string
+}
+
+export async function fetchOwnerModel(config: AppConfig): Promise<OwnerModelSnapshot | null> {
+  try {
+    const res = await fetch(`${config.apiBase}/memory/owner-model`, { headers: authHeaders(config) })
+    if (!res.ok) return null
+    return res.json()
+  } catch { return null }
+}
+
+export interface ContinuityLogItem {
+  handle: string
+  record_id: string
+  stable_key: string
+  title: string
+  status: string
+  lifecycle: string
+  changed_on: string
+  question: string | null
+  text: string
+}
+
+/** Recent states with their lifecycle, as the assistant receives them on every turn. */
+export interface ContinuityLogSnapshot {
+  enabled: boolean
+  available: boolean
+  window_days: number
+  bytes: number
+  budget_bytes: number
+  omitted: number
+  items: ContinuityLogItem[]
+  text: string
+}
+
+export async function fetchContinuityLog(config: AppConfig): Promise<ContinuityLogSnapshot | null> {
+  try {
+    const res = await fetch(`${config.apiBase}/memory/continuity-log`, { headers: authHeaders(config) })
+    if (!res.ok) return null
+    return res.json()
+  } catch { return null }
+}
+
 export function memoryFileLabel(file: MemoryFileInfo): string {
   return file.display_title?.trim() || file.path.split('/').pop() || file.path
 }

@@ -39,10 +39,15 @@ class AnthropicClient:
 
 def _cache_prefix(kwargs):
     result = dict(kwargs)
-    if result.get("tools"):
+    if not settings.llm_prompt_caching_enabled:
+        return result
+    system = result.get("system")
+    # A structured system prompt places its own breakpoints; the prefix they cache already
+    # includes the tools, and Anthropic allows only four per request.
+    structured = isinstance(system, list) and any("cache_control" in b for b in system)
+    if result.get("tools") and not structured:
         result["tools"] = [dict(t) for t in result["tools"]]
         result["tools"][-1]["cache_control"] = {"type": "ephemeral"}
-    system = result.get("system")
     if isinstance(system, str) and system:
         result["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
     return result

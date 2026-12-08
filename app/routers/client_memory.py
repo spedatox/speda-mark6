@@ -76,6 +76,20 @@ async def restore(body: Restore, request: Request):
     return await checked(request.app.state.client_memory.restore(1, body.revision_id))
 
 
+@router.get("/owner-model")
+async def owner_model(request: Request):
+    """The always-on owner model as the assistant currently receives it."""
+    from app.config import settings
+    return await request.app.state.memory_runtime.owner_model.snapshot(1, settings.owner_timezone)
+
+
+@router.get("/continuity-log")
+async def continuity_log(request: Request):
+    """Recent states with their lifecycle, as the assistant currently receives them."""
+    from app.config import settings
+    return await request.app.state.memory_runtime.continuity_log.snapshot(1, settings.owner_timezone)
+
+
 @router.get("/folders")
 async def folders():
     return [{"path": f"/memories/iacon/{kind}/", "summary": summary,

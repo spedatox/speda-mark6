@@ -40,6 +40,8 @@ import com.speda.heartbreaker.data.MemoryFileInfo
 import com.speda.heartbreaker.data.MemoryFolderInfo
 import com.speda.heartbreaker.data.MemoryRevisionInfo
 import com.speda.heartbreaker.data.MemoryStatus
+import com.speda.heartbreaker.data.ContinuityLogSnapshot
+import com.speda.heartbreaker.data.OwnerModelSnapshot
 import com.speda.heartbreaker.designsystem.glass.HbGlassShape
 import com.speda.heartbreaker.designsystem.glass.HbGlassState
 import com.speda.heartbreaker.designsystem.glass.hbGlass
@@ -88,6 +90,7 @@ fun KnowledgeBank(config: AppConfig, api: IgorApi) {
     var openPath by remember { mutableStateOf<String?>(null) }
     var newState by remember { mutableStateOf(false) }
     var showRawFile by remember { mutableStateOf(false) }
+    var showOwnerModel by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     /** Folders start OPEN: a collapsed tree hides the thing the panel exists
      *  to show, and the owner opened it to look at his memory. */
@@ -107,7 +110,10 @@ fun KnowledgeBank(config: AppConfig, api: IgorApi) {
 
     Panel {
         status?.let { MemoryStatusStrip(it) }
-        SettingsButton("+ New state", onClick = { newState = true }, tint = palette.accent)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsButton("+ New state", onClick = { newState = true }, tint = palette.accent)
+            SettingsButton("Always known", onClick = { showOwnerModel = true })
+        }
 
         if (files.isEmpty() && folders.isEmpty()) {
             HbText(t.knowledgeBank.noRecords, style = HbType.read.copy(fontSize = 14.sp), color = palette.textFaint)
@@ -143,6 +149,16 @@ fun KnowledgeBank(config: AppConfig, api: IgorApi) {
         }
     }
 
+    if (showOwnerModel) {
+        OwnerModelWindow(
+            config = config,
+            api = api,
+            files = files,
+            onOpen = { f -> showOwnerModel = false; showRawFile = false; openPath = f.path },
+            onClose = { showOwnerModel = false },
+        )
+    }
+
     val file = files.firstOrNull { it.path == openPath }
     if (newState || (file?.kind == "state" && file.recordId != null && file.version != null && !showRawFile)) {
         StateEditorDialog(
@@ -169,6 +185,139 @@ fun KnowledgeBank(config: AppConfig, api: IgorApi) {
             onClose = { openPath = null },
             onFileChanged = { fresh -> files = files.map { if (it.path == fresh.path) fresh else it } },
         )
+    }
+}
+
+/**
+ * The always-on owner model: what the assistant receives on every turn without
+ * a lookup. Read-only — each entry opens the record it was compiled from, and
+ * an edit there reaches the model once it is published.
+ */
+@Composable
+private fun OwnerModelWindow(
+    config: AppConfig,
+    api: IgorApi,
+    files: List<MemoryFileInfo>,
+    onOpen: (MemoryFileInfo) -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = LocalHbPalette.current
+    var snapshot by remember { mutableStateOf<OwnerModelSnapshot?>(null) }
+    var log by remember { mutableStateOf<ContinuityLogSnapshot?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(config) {
+        snapshot = api.fetchOwnerModel(config)
+        log = api.fetchContinuityLog(config)
+        loaded = true
+    }
+    val byRecord = remember(files) { files.filter { it.recordId != null }.associateBy { "iacon:${it.recordId}" } }
+    BackHandler(onBack = onClose)
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .padding(10.dp)
+                .hbGlass(shape = HbGlassShape.Island, state = HbGlassState.Menu)
+                .padding(16.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HbText("Always known", style = HbType.headerBar.copy(fontSize = 18.sp), color = palette.text,
+                    modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.size(34.dp).hbGlass(shape = HbGlassShape.Tile).clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) { HbGlyphs.Close(palette.textDim, size = 14.dp) }
+            }
+            HbText(
+                "The assistant receives this on every turn without a lookup. Open an entry to change " +
+                    "the record it comes from; the change applies once it is published.",
+                style = HbType.read.copy(fontSize = 12.5.sp),
+                color = palette.textFaint,
+                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+            )
+            val s = snapshot
+            val status = when {
+                !loaded -> "Loading…"
+                s == null -> "Could not reach the backend."
+                !s.enabled -> "The owner model is turned off in the memory settings."
+                !s.available -> "The owner model could not be built in time. Try again."
+                s.items.isEmpty() -> "Nothing published yet. Saved people, projects and preferences appear here."
+                else -> "${s.items.size} entries · ${s.bytes / 1024} of ${s.budgetBytes / 1024} KB" +
+                    (if (s.omitted > 0) " · ${s.omitted} left out by the size limit" else "")
+            }
+            HbText(status, style = HbType.readout.copy(fontSize = 10.5.sp), color = palette.accentBright,
+                modifier = Modifier.padding(bottom = 8.dp))
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                val sections = listOf(
+                    "core" to "Identity, preferences and standing rules",
+                    "person" to "People",
+                    "project" to "Projects",
+                    "course" to "Courses",
+                )
+                sections.forEach { (kind, label) ->
+                    val items = s?.items.orEmpty().filter { it.kind == kind }
+                    if (items.isNotEmpty()) {
+                        HbText(label, style = HbType.readout.copy(fontSize = 10.5.sp), color = palette.amber,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                        items.forEach { item ->
+                            val source = byRecord[item.stableKey]
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                                    .clip(HbGlassShape.Tile.toShape())
+                                    .background(Color.White.copy(alpha = 0.03f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
+                                    .let { m -> if (source != null) m.clickable { onOpen(source) } else m }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                HbText(item.title, style = HbType.read.copy(fontSize = 14.sp), color = palette.text)
+                                HbText(item.text, style = HbType.read.copy(fontSize = 12.5.sp), color = palette.textDim)
+                            }
+                        }
+                    }
+                }
+                val recent = log?.takeIf { it.enabled }?.items.orEmpty()
+                if (recent.isNotEmpty()) {
+                    val l = log!!
+                    HbText(
+                        "Lately · last ${l.windowDays} days" + (if (l.omitted > 0) " · ${l.omitted} older left out" else ""),
+                        style = HbType.readout.copy(fontSize = 10.5.sp),
+                        color = palette.amber,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
+                    )
+                    recent.forEach { item ->
+                        val source = byRecord[item.stableKey]
+                        val settled = item.status in setOf("completed", "cancelled", "superseded")
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(HbGlassShape.Tile.toShape())
+                                .background(Color.White.copy(alpha = 0.03f))
+                                .border(1.dp, Color.White.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
+                                .let { m -> if (source != null) m.clickable { onOpen(source) } else m }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            HbText(
+                                "${item.changedOn} · ${item.title} · ${item.lifecycle}",
+                                style = HbType.read.copy(fontSize = 13.5.sp),
+                                color = if (settled) palette.textFaint else palette.text,
+                            )
+                            item.question?.let {
+                                HbText("Open question: $it", style = HbType.read.copy(fontSize = 12.5.sp), color = palette.textDim)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
