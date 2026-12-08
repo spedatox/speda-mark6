@@ -17,7 +17,7 @@ Live state was checked read-only on production on 2026-12-09.
 | **Lifeboat** | Disk/inode/memory watch on an n8n clock, plus tiered reclamation (Tier 1 garbage, Tier 2 the 25 GB Kali image). | Disk 55% (66 GB free), inodes 5%, memory 62% used. The Kali arsenal image is gone, so Tier 2 has nothing to remove. Nothing watches disk today: Orion Spark watches availability only. | **Re-implemented: the read-only watch.** Reclamation is left to Orion's `system_ops` with owner approval. The unattended critical-only Tier 1 is deferred. |
 | **Lockdown** | Owner kill switch that drops inbound SSH and port 8000 through a `SPEDA_LOCKDOWN` iptables chain. Stands down from inside the app. | The flag in `runtime_state.json` is `false` and has never been used since the rewrite. The security watchdog and `security_response` already apply narrow automatic UFW containment. The original design depended on an SSH host bridge, which the Unix-socket broker replaced. | **Deferred.** It needs a new broker action and a server-side dead-man stand-down. Lockout risk makes it a separate, owner-reviewed change. |
 | **Skyfall** | Owner-defined HTTP "projects" fired after a full-screen countdown with an abort. | No Skyfall project was ever stored: the pre-rewrite `runtime_state.json` has no Skyfall key. | **Not re-implemented.** It has never been used. Rebuild it when a project exists to fire. |
-| **Doormat** | Four-phase domain migration (stage, cutover, retire) through Caddy, with OAuth/Telegram repointing. | No domain move is planned. Caddy now uses per-site files in `/opt/speda/caddy-sites`, so the old Caddy editing no longer applies. | **Not re-implemented.** A rare, owner-led move. Orion can walk the checklist with `system_ops` when one comes. |
+| **Doormat** | Four-phase domain move (stage, cutover, retire, abort) through Caddy, with OAuth/Telegram repointing. | A domain move is planned for mid-December 2026. Current domain `speda.spedatox.systems` comes from Caddy's `$DOMAIN`. The Google and Notion redirects live in managed configuration, and there are 8 Telegram bot webhooks. | **Re-implemented.** |
 
 ## Octavius (as implemented)
 
@@ -48,6 +48,29 @@ Manual restore until the host job exists. Run it on the host, with the app stopp
 gunzip -c octavius-postgres-<stamp>.dump.gz > restore.dump
 docker exec -i speda-postgres pg_restore --clean --if-exists --no-owner -U speda -d speda < restore.dump
 ```
+
+## Doormat (as implemented)
+
+- `app/services/doormat.py` stores its state in `$SPEDA_DATA_DIR/doormat.json`. The tool is
+  `doormat_protocol`; it is Orion-only and needs the owner present. `GET /host/doormat` serves the
+  Settings panel.
+- **stage**: refuses unless the new hostname resolves to the same address as the current
+  domain (`force` only for a proxy). Returns host steps for Orion: write
+  `/opt/speda/caddy-sites/doormat.caddy` (same routes as the main site) and
+  `caddy reload`. Also returns the owner's checklist: DNS, and Google and Notion redirect URIs
+  (ADD, do not replace), with the clients' server address after cutover.
+- **cutover**: requires the new hostname to serve `https://<new>/health/live`. Saves
+  `google_oauth_redirect` and `notion_oauth_redirect` to managed configuration, which needs an
+  app restart. Repoints every bot's webhook through `setWebhook`, keeping `allowed_updates`
+  and the secret.
+- **retire**: requires cutover loaded by a restart and the new domain serving. Host steps:
+  validate the Caddyfile with `DOMAIN=<new>` in a throwaway container, update `DOMAIN` in
+  `/opt/speda/packages/igor/.env`, move `doormat.caddy` aside and recreate Caddy with
+  `--no-deps`. It includes rollback commands.
+- **abort**: removes the staged site. After cutover it also restores the old redirects and
+  webhooks.
+- Not covered: peer subdomains (`hisar.`, `n8n.`, `onyx.`, `yanki.` on the old base domain)
+  and the security watchdog's access log on the new hostname, which takes effect at retire.
 
 ## Lifeboat (as implemented)
 

@@ -134,3 +134,107 @@ async def test_octavius_tool_belongs_to_orion_only():
     optimus.allowed_tools = ProfileRegistry().require("optimus").tools
     assert "octavius_protocol" not in {tool["name"] for tool in registry.list_tools(optimus)}
     assert len(OctaviusProtocolSkill.description.split(". ")) >= 4
+
+
+# ── Doormat ──────────────────────────────────────────────────────────────────
+
+import pytest
+
+from app.config import settings
+from app.services.config_store import ConfigStore
+from app.services.doormat import DoormatProtocol, Refusal
+from app.skills.doormat import DoormatProtocolSkill
+
+
+def doormat(tmp_path, monkeypatch, serving=True, resolves=True):
+    monkeypatch.setattr(settings, "google_oauth_redirect", "https://old.example.com/oauth/google/callback")
+    monkeypatch.setattr(settings, "notion_oauth_redirect", "https://old.example.com/oauth/notion/callback")
+    monkeypatch.setattr(settings, "telegram_bot_tokens", json.dumps({"speda": "T1", "orion": "T2"}))
+    monkeypatch.setattr(settings, "telegram_webhook_secret", "s3cret")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.path == "/health/live":
+            return httpx.Response(200 if serving else 502)
+        if request.url.path.endswith("/getWebhookInfo"):
+            return httpx.Response(200, json={"ok": True, "result": {"allowed_updates": ["message"]}})
+        if request.url.path.endswith("/setWebhook"):
+            return httpx.Response(200, json={"ok": True, "result": True})
+        return httpx.Response(404)
+
+    async def resolver(name):
+        return {"203.0.113.7"} if resolves or name == "old.example.com" else set()
+
+    store = ConfigStore(tmp_path / "configuration.json")
+    protocol = DoormatProtocol(tmp_path / "doormat.json", httpx.MockTransport(handler), resolver, store)
+    return protocol, store, calls
+
+
+async def test_doormat_refuses_a_domain_that_does_not_point_here(tmp_path, monkeypatch):
+    protocol, _, _ = doormat(tmp_path, monkeypatch, resolves=False)
+    with pytest.raises(Refusal, match="A record"):
+        await protocol.stage("new.example.org")
+    with pytest.raises(Refusal, match="valid hostname"):
+        await protocol.stage("not a domain; rm -rf /")
+    assert (await protocol.status())["phase"] == ""
+
+
+async def test_doormat_runs_stage_cutover_retire_in_order(tmp_path, monkeypatch):
+    protocol, store, calls = doormat(tmp_path, monkeypatch)
+    with pytest.raises(Refusal):
+        await protocol.cutover()
+    staged = await protocol.stage("New.Example.org")
+    assert staged["target"] == "new.example.org" and "new.example.org {" in staged["host_steps"][0]
+    assert any(item["value"] == "https://new.example.org/oauth/google/callback" for item in staged["checklist"])
+    with pytest.raises(Refusal, match="already in phase"):
+        await protocol.stage("other.example.org")
+
+    cut = await protocol.cutover()
+    assert store.read()["values"]["google_oauth_redirect"] == "https://new.example.org/oauth/google/callback"
+    sets = [json.loads(c.content) for c in calls if c.url.path.endswith("/setWebhook")]
+    assert {s["url"] for s in sets} == {"https://new.example.org/telegram/webhook/speda",
+                                        "https://new.example.org/telegram/webhook/orion"}
+    assert all(s["secret_token"] == "s3cret" and s["allowed_updates"] == ["message"] for s in sets)
+    assert cut["phase"] == "cutover" and (await protocol.status())["restart_pending"] is True
+
+    with pytest.raises(Refusal, match="not restarted"):
+        await protocol.retire()
+    monkeypatch.setattr(settings, "google_oauth_redirect", "https://new.example.org/oauth/google/callback")
+    retired = await protocol.retire()
+    assert "DOMAIN=new.example.org" in " ".join(retired["host_steps"]) and "caddy validate" in retired["host_steps"][0]
+    status = await protocol.status()
+    assert status["phase"] == "" and protocol.load()["history"][-1]["to"] == "new.example.org"
+
+
+async def test_doormat_abort_after_cutover_restores_the_old_door(tmp_path, monkeypatch):
+    protocol, store, calls = doormat(tmp_path, monkeypatch)
+    await protocol.stage("new.example.org")
+    await protocol.cutover()
+    result = await protocol.abort()
+    assert store.read()["values"]["notion_oauth_redirect"] == "https://old.example.com/oauth/notion/callback"
+    assert json.loads([c for c in calls if c.url.path.endswith("/setWebhook")][-1].content)["url"].startswith(
+        "https://old.example.com/")
+    assert result["aborted"] == "cutover" and (await protocol.status())["phase"] == ""
+
+
+async def test_doormat_tool_is_orion_only_and_needs_the_owner_present():
+    registry = CapabilityRegistry()
+    await registry.register_skill(DoormatProtocolSkill())
+    orion = context(agent_id="orion")
+    orion.allowed_tools = ProfileRegistry().require("orion").tools
+    assert "doormat_protocol" in {tool["name"] for tool in registry.list_tools(orion)}
+    n8n = context(agent_id="orion")
+    n8n.triggered_by = "n8n"
+    denied = json.loads(await DoormatProtocolSkill().execute({"action": "stage", "domain": "x.example.org"}, n8n))
+    assert denied["status"] == "denied"
+
+
+def test_every_persona_prompt_names_the_protocols_and_the_guide_exists():
+    from pathlib import Path
+    profiles = ProfileRegistry()
+    for agent in ("speda", "orion", "optimus"):
+        prompt = profiles.build(profiles.require(agent).snapshot(), {})
+        assert "read_skill('protocols')" in prompt and "Octavius" in prompt and "Doormat" in prompt
+    guide = Path("app/skills/skill_docs/protocols/SKILL.md").read_text(encoding="utf-8")
+    assert all(name in guide for name in ("Octavius", "Lifeboat", "Doormat", "Lockdown", "Skyfall"))

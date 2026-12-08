@@ -37,6 +37,12 @@ async def octavius_restore():
     return {"ok": False, "phase": "failed", "error": RESTORE_UNAVAILABLE}
 
 
+@router.get("/host/doormat")
+async def doormat_status():
+    from app.services.doormat import DoormatProtocol
+    return await DoormatProtocol().status()
+
+
 @router.get("/host/lifeboat")
 async def lifeboat_status():
     return await asyncio.to_thread(scan)

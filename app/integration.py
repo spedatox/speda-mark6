@@ -28,6 +28,7 @@ DOMAIN_SKILLS = {
     "hisar": ("HisarSkill",),
     "transit": ("BusArrivalsSkill",),
     "octavius": ("OctaviusProtocolSkill",),
+    "doormat": ("DoormatProtocolSkill",),
 }
 
 

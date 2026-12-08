@@ -90,4 +90,4 @@ Owner decisions that bind every assignment in [ROADMAP.md](ROADMAP.md). An ADR c
 
 ## ADR-010 — Igor protocol disposition (OPT-11 scope)
 
-**Decision.** The ADR-004 inventory is [docs/PROTOCOLS.md](../PROTOCOLS.md). `Octavius` (backup, status, list) and the read-only `Lifeboat` watch are re-implemented now. Production PostgreSQL had no backup since the 2026-11-08 cutover. Octavius restore, the unattended Lifeboat Tier 1 bail and `Lockdown` remain in OPT-11 as host-broker work. `Skyfall` (never configured) and `Doormat` (no domain move planned) are not re-implemented until there is a use.
+**Decision.** The ADR-004 inventory is [docs/PROTOCOLS.md](../PROTOCOLS.md). `Octavius` (backup, status, list), the read-only `Lifeboat` watch and `Doormat` (a domain move is planned) are re-implemented now. Production PostgreSQL had no backup since the 2026-11-08 cutover. Octavius restore, the unattended Lifeboat Tier 1 bail and `Lockdown` remain in OPT-11 as host-broker work. `Skyfall` (never configured) is not re-implemented until there is a use.

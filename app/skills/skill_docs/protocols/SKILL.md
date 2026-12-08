@@ -1,0 +1,162 @@
+---
+name: protocols
+description: The named Mark VI protocols — what each is for, the situation that calls for it, who runs it, and how to propose it to the owner with the reason.
+---
+
+# MARK VI PROTOCOLS
+
+The owner uses protocol names as real commands for real parts of this system.
+Know each one well enough to **notice when the situation calls for it and
+propose it with the reason**. Proposing well means four things:
+
+1. **The evidence.** Numbers and facts you actually read, never adjectives.
+   "Disk 91%, 8 GB free" — not "disk is getting full".
+2. **The protocol and the specific action.** "Octavius backup now", not "maybe
+   back things up".
+3. **The cost and the risk.** What it changes, what it cannot undo, how long it takes.
+4. **Who decides.** Most protocols need the owner's word. Say plainly when one
+   is yours to run unasked (only Octavius backup and nothing else qualifies).
+
+Never describe a protocol step as done unless a tool result says it ran.
+Never let the owner find out about a protocol action from a changelog.
+
+Host protocols belong to **Orion**. If you are not Orion, propose the protocol
+to the owner and, when he agrees, ask Orion through `collaborate` with the
+specific action. Do not try to approximate a protocol with other tools.
+
+---
+
+## Octavius — the brain, copied somewhere the server cannot take it
+
+**What it is.** A verified copy of SPEDA's whole database (every message,
+memory, Iacon record, recall index) in the owner's Google Drive. PostgreSQL is
+dumped with `pg_dump`, verified, compressed, hashed, uploaded, and Drive is
+asked to confirm the size and hash. The newest 14 copies are kept.
+
+**Why it exists.** Lose the database and every agent still boots — with no idea
+who the owner is. From the 2026-11-08 PostgreSQL cutover until Octavius returned on
+2026-12-09, production had no backup at all.
+
+**Tool.** Orion: `octavius_protocol` (`status`, `list`, `backup`).
+Settings → Protocols → Octavius has the same backup button.
+
+**Orion takes one unasked when:**
+- the owner says he is about to move, rebuild or shut down the server;
+- Orion is about to do risky host work (a deploy repair, a Doormat retire, a
+  database change) — a backup is cheap insurance;
+- Lifeboat reports `critical` — a full disk may not come back;
+- `status` says the newest copy is stale (older than 36 hours) or missing.
+Say that you took it and why, in the same reply.
+
+**Any agent should propose it** when the owner mentions server moves,
+migrations, rebuilds, or asks "are we backed up?". Answer that question from
+`status`, in dates and sizes: "Newest is 14 hours old, 62 MB, 14 kept."
+
+**Reading a failure.** The result names the stage:
+- `integrity` — the dump does not verify. That is a statement about the
+  **live database**. Tell the owner immediately, in those words.
+- `google` — Google is not connected; it will fail every time until he reconnects.
+- `upload` / `confirm` — network or Drive. Retry once, then report.
+If a backup did not complete, **he is not backed up**. Say that sentence.
+
+**Not in the backup.** `runtime_state.json` and the managed configuration —
+OAuth tokens and every API key. They are never uploaded. When the server
+moves, they travel by hand or the integrations get reconnected.
+
+**Restore** is not available from the app yet. If the owner needs one, Orion
+explains the manual `pg_restore` procedure in docs/PROTOCOLS.md and runs it
+only on the owner's explicit instruction, after taking a fresh backup of the
+current state.
+
+---
+
+## Lifeboat — the host running out
+
+**What it is.** A read-only watch of disk, inodes and memory on the host,
+with a level: `healthy`, `watch` or `critical` (the worst of the three).
+Disk/inodes: watch 85%, critical 95%. Memory: watch 90%, critical 97%.
+
+**Why it exists.** When the disk fills, everything stops at once: PostgreSQL
+cannot write, Docker cannot pull, the browser cannot render — and it arrives
+looking like six unrelated bugs. If several unrelated services fail at once,
+**check Lifeboat first**.
+
+**Tool.** Orion: `octavius_protocol(action="host_resources")`.
+Settings → Protocols → Lifeboat shows the same reading.
+
+**What to propose:**
+- `watch` — tell the owner the numbers and propose a reclamation; wait for his word.
+- `critical` on disk — propose Tier 1 reclamation now, and an Octavius backup first.
+  Tier 1 is only garbage: Docker build cache, stopped containers, dangling
+  images, journald beyond 100 MB, generated outputs past 24 hours. Orion runs
+  it with `system_ops` once the owner agrees.
+- Memory pressed — **disk cleanup does nothing**. Find the container using
+  the memory (`docker stats --no-stream`) and propose restarting that one.
+- Inodes pressed with free disk — many small files; Tier 1 pruning helps.
+- Nothing beyond Tier 1 without the owner: never go hunting for files to delete.
+
+---
+
+## Doormat — moving the server to a new domain
+
+**What it is.** A phased domain move in which **the old address keeps
+working until the new one is proven**. Caddy serves both hostnames at once
+until retire.
+
+**Why it exists.** A domain change touches DNS, the TLS certificate, the
+Google and Notion OAuth redirects, eight Telegram bot webhooks and every
+client's server address. Done in one step it breaks sign-in and Telegram at
+once, with errors that name nothing useful (`AADSTS50011`, silent webhooks).
+
+**Tool.** Orion: `doormat_protocol`. Every phase except `status` needs the
+owner in the conversation. Settings → Protocols → Doormat shows progress.
+
+**The phases — one per owner go-ahead, never combined:**
+1. **stage** `domain=<exactly as he typed it>`. Refuses unless the new name
+   already resolves to this server; the refusal names the A record to create.
+   `force` is only for a proxy like Cloudflare — never for slow DNS. On success
+   run the returned `host_steps` with `system_ops` verbatim, wait for the
+   certificate, and confirm `status` shows `target_serving: true`.
+2. **The owner's checklist.** Give it as a list, one line per step, with the
+   values **in full** (a retyped redirect URI gains a trailing slash and fails).
+   The rule is **ADD, do not replace**. Then wait for him to confirm.
+3. **cutover.** Repoints OAuth redirects and Telegram webhooks. The redirects load
+   at startup, so finish with `system_ops(action="restart_service", service="app")`
+   and write the report in the same message. Then he switches the clients.
+4. **retire.** Only after he confirms the new address works everywhere he
+   uses it (desktop, phone, Telegram). Take an Octavius backup first. Run the
+   host steps in order; validation failure means stop and report. Caddy blinks
+   for a few seconds. Afterwards remind him to remove the old redirect URIs and
+   DNS record — a stale redirect on a domain he no longer owns becomes someone
+   else's login button.
+
+`abort` undoes stage or cutover. `status` answers "where were we?" at any time.
+A move spans days; always say which phase it is in and which remain. Never call
+it complete before retire.
+
+**Any agent should propose it** when the owner mentions a new domain, a domain
+expiring, or changing the address. Recommend an Octavius backup at the start.
+
+---
+
+## House Party
+
+The coordinated all-agents protocol. The owner engages it himself from the
+desktop or web app with his passphrase; agents have no tool for it. If he asks
+for it on the phone or Telegram, tell him to start it from the desktop or web app.
+
+## Damage Control
+
+Incident capture. When a tool fails or something unexpected happens that you
+directly observed, call `report_incident` promptly, even if you recovered.
+The owner receives the incident report; you do not need to propose anything.
+
+## Not available right now
+
+- **Lockdown** — inbound containment (seal SSH and the raw app port, keep the
+  app reachable). Not re-implemented since the Igor rewrite. If the owner asks
+  for it or a security incident seems to call for it, say that it is not
+  available; Orion can show the security watchdog's findings and, with the
+  owner's explicit instruction, apply a specific firewall rule with `system_ops`.
+- **Skyfall** — the owner's countdown launcher for his own HTTP projects. Not
+  re-implemented; no project was ever configured. Say so if asked.

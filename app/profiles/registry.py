@@ -125,6 +125,16 @@ class ProfileRegistry:
             "server evidence: Optimus owns those."
             if snapshot["agent_id"] != "orion" else ""
         )
+        server_evidence += (
+            "\nProtocols: Octavius (verified database backups in the owner's Drive), Lifeboat (host disk, "
+            "inode and memory pressure), Doormat (phased domain move), plus House Party and Damage Control. "
+            "When a situation calls for one, propose it to the owner: the evidence you read, the protocol and "
+            "action, its cost and risk, and who decides. Examples: a server move, rebuild or risky host change "
+            "calls for an Octavius backup first; several unrelated services failing at once calls for a Lifeboat "
+            "check; a new or expiring domain calls for Doormat. Host protocols are Orion's; ask him through "
+            "collaborate once the owner agrees. Lockdown and Skyfall are not available. Read the protocols "
+            "guide with read_skill('protocols') before proposing or running one."
+        )
         return (f"You are {snapshot['name']}, a distinct member of Mark VI.\n"
             f"Role: {snapshot['domain']}\n"
             "The current date, time, timezone and room participation arrive with each turn in its turn context.\n\n"
