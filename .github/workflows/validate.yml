@@ -23,11 +23,15 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build the production runtime and verification image
         run: |
-          docker build --target production --label "org.opencontainers.image.revision=$GITHUB_SHA" -t speda-renovated:ci .
+          docker build --target production --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t speda-renovated:ci .
           docker build --target test -t speda-renovated-test:ci .
       - name: SQLite and disposable PostgreSQL contracts
         run: |
@@ -65,10 +69,30 @@ jobs:
         with:
           name: backend-verification
           path: ${{ runner.temp }}/speda-evidence
+      # The host pulls only changed layers from GHCR. The archive is still kept as a
+      # fallback for a failed pull or a host driver that predates registry releases.
+      - name: Push the exact tested production image to GHCR
+        id: registry
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag speda-renovated:ci "$repo:$GITHUB_SHA"
+          docker tag speda-renovated:ci "$repo:main"
+          docker push --quiet "$repo:$GITHUB_SHA"
+          docker push --quiet "$repo:main"
+          digest=$(docker image inspect "$repo:$GITHUB_SHA" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -m1 "^$repo@sha256:")
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+          docker logout ghcr.io
       - name: Export the exact tested production image
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           RELEASE_DIR: ${{ runner.temp }}/speda-release
+          REGISTRY_IMAGE: ${{ steps.registry.outputs.image }}
         run: |
           mkdir -p "$RELEASE_DIR"
           docker save speda-renovated:ci | gzip -1 > "$RELEASE_DIR/image.tar.gz"
@@ -76,8 +100,14 @@ jobs:
           import hashlib,json,os,pathlib,subprocess
           root=pathlib.Path(os.environ['RELEASE_DIR'])
           with (root/'image.tar.gz').open('rb') as stream: checksum=hashlib.file_digest(stream,'sha256').hexdigest()
-          image=subprocess.check_output(['docker','image','inspect','speda-renovated:ci','--format','{{.Id}}'],text=True).strip()
-          (root/'release.json').write_text(json.dumps({'commit':os.environ['GITHUB_SHA'],'image_id':image,'archive_sha256':checksum}))
+          info=json.loads(subprocess.check_output(['docker','image','inspect','speda-renovated:ci','--format','{{json .}}'],text=True))
+          release={'commit':os.environ['GITHUB_SHA'],'image_id':info['Id'],'archive_sha256':checksum}
+          if os.environ.get('REGISTRY_IMAGE'):
+              keys=('Env','Cmd','Entrypoint','User','WorkingDir','Labels','ExposedPorts','Volumes','StopSignal','Healthcheck','ArgsEscaped')
+              release['image']=os.environ['REGISTRY_IMAGE']
+              release['expected']={'config':{k:info['Config'].get(k) for k in keys},'rootfs':{'diff_ids':info['RootFS']['Layers']},
+                                   'os':info['Os'],'architecture':info['Architecture']}
+          (root/'release.json').write_text(json.dumps(release))
           PY
       - name: Retain deployable production image
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -180,13 +210,33 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
         run: python3 scripts/prepare_deploy_ssh.py
-      - name: Upload and deploy the tested image
+      - name: Deploy the tested image
         run: |
           set -euo pipefail
+          release="$RUNNER_TEMP/speda-release"
           remote="/tmp/speda-deploy-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          run_driver() {
+            ssh speda-production "sudo -n /usr/local/sbin/speda-renovated-deploy '$remote'" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+            return "${PIPESTATUS[0]}"
+          }
           ssh speda-production "umask 077; mkdir '$remote'"
-          scp "$RUNNER_TEMP/speda-release/image.tar.gz" "$RUNNER_TEMP/speda-release/release.json" "speda-production:$remote/"
-          ssh speda-production "sudo -n /usr/local/sbin/speda-renovated-deploy '$remote'"
+          scp "$release/release.json" "speda-production:$remote/"
+          if jq -e '.image' "$release/release.json" >/dev/null; then
+            # Registry release: only release.json travels; the host pulls changed layers.
+            status=0; run_driver || status=$?
+            [ "$status" -eq 0 ] && exit 0
+            # Fall back only when the host reports it changed nothing: a failed pull
+            # (exit 75) or an installed driver that still requires the archive.
+            if [ "$status" -ne 75 ] && ! grep -qE 'Missing regular release files|"pull_unavailable": true' "$RUNNER_TEMP/deploy.log"; then
+              exit "$status"
+            fi
+            echo "::warning::Registry pull unavailable on the host; deploying from the image archive"
+            ssh speda-production "umask 077; mkdir -p '$remote'"
+          else
+            echo "::warning::No registry image for this run; deploying from the image archive"
+          fi
+          scp "$release/image.tar.gz" "speda-production:$remote/"
+          run_driver
   publish-heartbreaker:
     name: Publish Heartbreaker release
     needs: [backend, clients, heartbreaker]

@@ -29,6 +29,15 @@ class DataPreservationFailure(RuntimeError):
     """Keep the write gate closed for explicit reconciliation of unexpected DDL effects."""
 
 
+class PullUnavailable(RuntimeError):
+    """The registry image could not be pulled; nothing on the host was changed."""
+
+
+# Exit status that tells CI the host is untouched and the archive fallback may run.
+PULL_UNAVAILABLE_EXIT = 75
+REGISTRY_IMAGE = re.compile(r'ghcr\.io/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}')
+
+
 def verify_loaded_image(expected, actual, commit):
     """Docker stores can rewrite config IDs on load; verify content and runtime config."""
     keys = {'Env', 'Cmd', 'Entrypoint', 'User', 'WorkingDir', 'Labels', 'ExposedPorts',
@@ -49,19 +58,28 @@ def manifest(payload, upload_root=Path('/tmp')):
         raise ValueError('Use an absolute CI upload directory with commit/run/attempt identity')
     if payload.parent != upload_root:
         raise ValueError('Uploads must be direct children of /tmp')
-    for name in ('release.json', 'image.tar.gz'):
-        if (payload / name).is_symlink() or not (payload / name).is_file():
-            raise ValueError('Missing regular release files')
-    value = json.loads((payload / 'release.json').read_text())
+    release, archive = payload / 'release.json', payload / 'image.tar.gz'
+    if release.is_symlink() or not release.is_file() or archive.is_symlink():
+        raise ValueError('Missing regular release files')
+    value = json.loads(release.read_text())
     if not re.fullmatch(r'[a-f0-9]{40}', value.get('commit', '')) or not re.fullmatch(r'sha256:[a-f0-9]{64}', value.get('image_id', '')):
         raise ValueError('Invalid immutable release identity')
     if payload.name.split('-')[2] != value['commit']:
         raise ValueError('Upload name and commit disagree')
-    with (payload / 'image.tar.gz').open('rb') as stream:
-        checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
-    if value.get('archive_sha256') != checksum:
-        raise ValueError('Uploaded image checksum mismatch')
-    return value
+    if archive.exists():
+        if not archive.is_file():
+            raise ValueError('Missing regular release files')
+        with archive.open('rb') as stream:
+            checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if value.get('archive_sha256') != checksum:
+            raise ValueError('Uploaded image checksum mismatch')
+        return {**value, 'source': 'archive'}
+    # Registry release: a digest-pinned reference plus the image content CI tested.
+    expected = value.get('expected')
+    if (not REGISTRY_IMAGE.fullmatch(value.get('image', '')) or not isinstance(expected, dict)
+            or not isinstance(expected.get('config'), dict) or not expected.get('rootfs', {}).get('diff_ids')):
+        raise ValueError('Registry release lacks a digest-pinned image or its tested content')
+    return {**value, 'source': 'registry'}
 
 
 def image_env(text, image):
@@ -120,6 +138,8 @@ class Deployment:
         return self.run(['docker', 'inspect', container, '--format', '{{.State.Running}}']) == 'true'
 
     def load_image(self, upload, release):
+        if release.get('source') == 'registry':
+            return self.pull_image(release)
         self.run(['docker', 'image', 'load', '-i', str(upload / 'image.tar.gz')])
         with tarfile.open(upload / 'image.tar.gz', 'r:gz') as archive:
             entries = json.load(archive.extractfile('manifest.json'))
@@ -130,6 +150,17 @@ class Deployment:
         image = verify_loaded_image(expected, actual, release['commit'])
         return {**release, 'ci_image_id': release['image_id'], 'image_id': image,
                 'archive_layers_and_runtime_config_verified': True}
+
+    def pull_image(self, release):
+        # Pulling by digest is content-addressed; layers and config are checked again below.
+        try:
+            self.run(['docker', 'pull', '--quiet', release['image']], timeout=900)
+        except (RuntimeError, subprocess.TimeoutExpired) as failure:
+            raise PullUnavailable('Registry image could not be pulled') from failure
+        actual = json.loads(self.run(['docker', 'image', 'inspect', release['image'], '--format', '{{json .}}']))
+        image = verify_loaded_image(release['expected'], actual, release['commit'])
+        return {**{k: v for k, v in release.items() if k != 'expected'}, 'ci_image_id': release['image_id'],
+                'image_id': image, 'registry_layers_and_runtime_config_verified': True}
 
     def idle(self):
         # All writers are gated before the final snapshot. Never cancel work to deploy.
@@ -331,8 +362,12 @@ if __name__ == '__main__':
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     os.umask(0o077)
     config = json.loads(Path('/opt/speda-operations/cicd/config.json').read_text())
-    if config.get('postgres'):
-        from scripts.deploy_postgres import PostgresDeployment
-        PostgresDeployment(config).deploy(args.upload)
-    else:
-        Deployment(config).deploy(args.upload)
+    try:
+        if config.get('postgres'):
+            from scripts.deploy_postgres import PostgresDeployment
+            PostgresDeployment(config).deploy(args.upload)
+        else:
+            Deployment(config).deploy(args.upload)
+    except PullUnavailable as failure:
+        print(json.dumps({'deployed': False, 'pull_unavailable': True, 'reason': str(failure)}))
+        raise SystemExit(PULL_UNAVAILABLE_EXIT)

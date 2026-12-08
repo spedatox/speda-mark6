@@ -14,11 +14,16 @@ or a manual run selected on `main`.
    their Electron and web bundles.
 3. Build a Windows x64 NSIS installer for Heartbreaker and retain its checksum
    and source commit. Packaging must pass before production deployment starts.
-4. Transfer the exact production image from that run over verified SSH. The
-   installed host command checks the archive digest, every root filesystem layer,
-   runtime configuration and source-commit label, then records the host's immutable
-   image ID. This also handles image-ID normalization between Docker stores.
-   Production data and credentials never come from CI.
+4. Push the exact tested production image to GHCR as
+   `ghcr.io/spedatox/speda-mark6:<commit>` and the moving tag `:main`. Only
+   `release.json` travels over verified SSH; the host pulls the image by its
+   registry digest, so a code-only release downloads just the changed layers.
+   The installed host command checks every root filesystem layer, runtime
+   configuration and source-commit label against what CI tested, then records
+   the host's immutable image ID. If the pull fails (the driver exits 75 and has
+   changed nothing) or the installed driver predates registry releases, CI
+   copies the gzipped `docker save` archive instead and the host verifies its
+   digest as before. Production data and credentials never come from CI.
 5. Close the application write gate, drain active work, and stop the existing n8n
    scheduler and application. Retain a complete SQLite backup and private config
    snapshot. Rehearse the additive schema with the new and previous images before
@@ -48,6 +53,25 @@ files, env file, database, state directory, network-facing application and proxy
 The driver changes only the selected image in the private deployment env file.
 It retains the existing mounts, OAuth credentials, model/voice policies, Telegram
 webhooks, source history, native memory, worker toolchain pins and sidecar stack.
+
+### Registry pull access
+
+The workflow pushes with its own `GITHUB_TOKEN` (`packages: write`); no
+repository secret is added. The host pulls as root, because the deploy driver
+runs through `sudo`. Choose one:
+
+- Keep the package private and give the host a read-only credential. Create a
+  classic personal access token with only the `read:packages` scope, then on the
+  host run `sudo docker login ghcr.io -u <github-user> --password-stdin` and paste
+  the token on standard input. Docker stores it in `/root/.docker/config.json`.
+  Renew it before it expires; an expired token only triggers the archive fallback.
+- Or make the package public under the repository's Packages, Package settings,
+  Change visibility. The image holds no owner data or credentials, and the
+  source repository is already public.
+
+After changing the driver, copy `scripts/deploy_production.py` to
+`/opt/speda-operations/cicd/scripts/`. Until then deployments keep working
+through the archive fallback, without the speed-up.
 
 Orion Spark remains stopped and disabled at the owner's request. Deployment
 does not start it. An unexpected active watchdog blocks deployment for inspection.

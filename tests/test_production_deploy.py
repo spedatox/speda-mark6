@@ -6,7 +6,7 @@ import sqlite3
 from unittest.mock import patch
 from urllib.parse import urlsplit
 import pytest
-from scripts.deploy_production import Deployment, image_env, manifest, verify_loaded_image
+from scripts.deploy_production import Deployment, PullUnavailable, image_env, manifest, verify_loaded_image
 
 
 COMMIT = 'a' * 40
@@ -19,11 +19,58 @@ def test_upload_checksum_identity_and_path_are_checked(tmp_path):
     image = upload / 'image.tar.gz'; image.write_bytes(b'fixture image')
     value = {'commit': COMMIT, 'image_id': NEW, 'archive_sha256': hashlib.sha256(image.read_bytes()).hexdigest()}
     (upload / 'release.json').write_text(json.dumps(value))
-    assert manifest(upload, tmp_path) == value
+    assert manifest(upload, tmp_path) == {**value, 'source': 'archive'}
     image.write_bytes(b'incomplete upload')
     with pytest.raises(ValueError, match='checksum'): manifest(upload, tmp_path)
     with pytest.raises(ValueError, match='direct children'): manifest(upload)
 
+
+
+REGISTRY = 'ghcr.io/spedatox/speda-mark6@sha256:' + 'e' * 64
+EXPECTED = {'config': {'Cmd': ['python', '-m', 'app.supervisor'], 'Labels': {'org.opencontainers.image.revision': COMMIT}},
+    'rootfs': {'diff_ids': ['sha256:fixture-layer']}, 'os': 'linux', 'architecture': 'amd64'}
+
+
+def test_registry_release_needs_a_digest_pinned_ghcr_image_and_tested_content(tmp_path):
+    upload = tmp_path / ('speda-deploy-' + COMMIT + '-12-1'); upload.mkdir()
+    value = {'commit': COMMIT, 'image_id': NEW, 'image': REGISTRY, 'expected': EXPECTED}
+    (upload / 'release.json').write_text(json.dumps(value))
+    assert manifest(upload, tmp_path)['source'] == 'registry'
+    for image in ('ghcr.io/spedatox/speda-mark6:main', 'docker.io/other/image@sha256:' + 'e' * 64, ''):
+        (upload / 'release.json').write_text(json.dumps({**value, 'image': image}))
+        with pytest.raises(ValueError, match='digest-pinned'): manifest(upload, tmp_path)
+    (upload / 'release.json').write_text(json.dumps({**value, 'expected': None}))
+    with pytest.raises(ValueError, match='digest-pinned'): manifest(upload, tmp_path)
+    # An uploaded archive takes precedence, so the CI fallback deploys the archive it sent.
+    (upload / 'release.json').write_text(json.dumps(value))
+    (upload / 'image.tar.gz').write_bytes(b'fixture image')
+    with pytest.raises(ValueError, match='checksum'): manifest(upload, tmp_path)
+
+
+class Puller(Deployment):
+    def __init__(self, pulled):
+        super().__init__({'operations_dir': '/private/deployments', 'deploy_env': '/private/deploy.env', 'compose_project': 'renovated', 'compose_files': []})
+        self.pulled = pulled; self.calls = []
+
+    def run(self, argv, *, timeout=180):
+        self.calls.append(argv)
+        if argv[:2] == ['docker', 'pull']:
+            if not self.pulled: raise RuntimeError('Deployment command 1 failed; inspect the private host evidence')
+            return ''
+        return json.dumps({'Id': NEW, 'Config': dict(EXPECTED['config']), 'RootFS': {'Layers': ['sha256:fixture-layer']},
+            'Os': 'linux', 'Architecture': 'amd64'})
+
+
+def test_registry_pull_verifies_content_and_reports_an_untouched_host_on_failure():
+    release = {'commit': COMMIT, 'image_id': NEW, 'image': REGISTRY, 'expected': EXPECTED, 'source': 'registry'}
+    driver = Puller(True)
+    loaded = driver.load_image(None, release)
+    assert loaded['image_id'] == NEW and 'expected' not in loaded
+    assert driver.calls[0] == ['docker', 'pull', '--quiet', REGISTRY]
+    with pytest.raises(ValueError): Puller(True).load_image(None, {**release, 'commit': 'd' * 40})
+    failed = Puller(False)
+    with pytest.raises(PullUnavailable): failed.load_image(None, release)
+    assert len(failed.calls) == 1
 
 def test_only_the_image_changes_in_private_deployment_env():
     text = 'SPEDA_IMAGE=' + OLD + '\nSPEDA_ENV_FILE=/private/production.env\nSPEDA_STATE_DIR=/private/state\n'
