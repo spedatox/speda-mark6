@@ -33,8 +33,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.speda.heartbreaker.data.CanvasSettings
-import com.speda.heartbreaker.ui.voice.VoiceModeScreen
-import com.speda.heartbreaker.AppGraph
 import com.speda.heartbreaker.data.DocBlock
 import com.speda.heartbreaker.data.ImageBlock
 import com.speda.heartbreaker.data.VoiceInput
@@ -46,6 +44,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleStartEffect
+import com.speda.heartbreaker.ui.voice.VoiceModeScreen
+import com.speda.heartbreaker.AppGraph
 import com.speda.heartbreaker.data.Health
 import com.speda.heartbreaker.data.HbSettings
 import com.speda.heartbreaker.data.IgorApi
@@ -196,6 +196,9 @@ fun ChatScreen(
         ActivityResultContracts.RequestPermission(),
     ) { /* Declined is fine: the orb animates itself instead of reacting. */ }
 
+    // Assumed configured until /voice/status says otherwise, so the red line
+    // never flashes on a backend that is fine.
+    var voiceConfigured by remember { mutableStateOf(true) }
     LaunchedEffect(voiceOn, config) {
         if (!voiceOn) return@LaunchedEffect
         graph.api.fetchVoiceStatus(config).let {
@@ -206,17 +209,7 @@ fun ChatScreen(
             micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
     }
-    // Assumed configured until /voice/status says otherwise, so the red line
-    // never flashes on a backend that is fine.
-    var voiceConfigured by remember { mutableStateOf(true) }
 
-    var drawerOpen by remember { mutableStateOf(false) }
-    var settingsOpen by remember { mutableStateOf(false) }
-    // The Skyfall countdown, from EITHER route: Speda arming it over chat lands
-    // on the view model's channel below, and the Protocols pane hands one up
-    // through onArmSkyfall. One piece of state, one screen — so neither route
-    // can reach a launch without the clock and its abort.
-    var skyfallArm by remember { mutableStateOf<SkyfallArm?>(null) }
     // ── The hands-free mic ──────────────────────────────────────────────────
     // Voice mode's own microphone (data/VoiceInput): an utterance IS the turn,
     // and speaking over the agent cuts it off. Outside voice mode the composer
@@ -260,6 +253,13 @@ fun ChatScreen(
         }
     }
 
+    var drawerOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    // The Skyfall countdown, from EITHER route: Speda arming it over chat lands
+    // on the view model's channel below, and the Protocols pane hands one up
+    // through onArmSkyfall. One piece of state, one screen — so neither route
+    // can reach a launch without the clock and its abort.
+    var skyfallArm by remember { mutableStateOf<SkyfallArm?>(null) }
     val armedBySpeda by vm.skyfallArm.collectAsStateWithLifecycle()
     LaunchedEffect(armedBySpeda) {
         armedBySpeda?.let { skyfallArm = it; vm.clearSkyfall() }
@@ -307,13 +307,6 @@ fun ChatScreen(
         }
     }
 
-    Box(modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().imePadding()) {
-            HudStrip(
-                health = health,
-                agentName = brand.name,
-                model = settings.model,
-                sessionCount = state.sessions.size,
     /** One turn, from the composer or from the hands-free mic. */
     val sendTurn: (String, List<ImageBlock>, List<DocBlock>) -> Boolean = { text, images, docs ->
         val contextualText = if (replyQuotes.isEmpty()) text else
@@ -354,6 +347,13 @@ fun ChatScreen(
         sendTurn(said, emptyList(), emptyList())
     }
 
+    Box(modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
+            HudStrip(
+                health = health,
+                agentName = brand.name,
+                model = settings.model,
+                sessionCount = state.sessions.size,
                 apiBase = config.apiBase,
                 onAgentClick = { switcherOpen = true },
             )
@@ -407,13 +407,6 @@ fun ChatScreen(
                                 canReplay = live != null && !live.isError && live.content.isNotBlank() && !state.isStreaming,
                                 onReplay = { live?.let { vm.replayVoice(it.id) } },
                                 onStopSpeaking = vm::stopSpeaking,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (live?.isError == true) {
-                                TurnError(
-                                    error = live.errorNote?.takeIf { it.isNotBlank() }
-                                        ?: LocalStrings.current.message.somethingWentWrong,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                 onExit = { vm.setVoice(false) },
                                 prompt = remember(state.messages, live?.id) {
                                     promptBefore(
@@ -431,6 +424,13 @@ fun ChatScreen(
                                 onMic = toggleMic,
                                 orbCorner = orbCornerFromWire(settings.voiceOrbCorner),
                                 onOrbCorner = { corner -> scope.launch { graph.settings.setVoiceOrbCorner(corner.wire) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (live?.isError == true) {
+                                TurnError(
+                                    error = live.errorNote?.takeIf { it.isNotBlank() }
+                                        ?: LocalStrings.current.message.somethingWentWrong,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                     onRetry = if (!state.isStreaming && idx == answers.lastIndex) {
                                         { vm.regenerate(live.id, turnOpts(settings)) }
                                     } else null,
