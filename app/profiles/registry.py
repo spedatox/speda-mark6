@@ -55,6 +55,11 @@ class ProfileRegistry:
         self.profiles = {}
         worker_roles = {"speda": frozenset({"autobot", "decepticon", "reviewer"}),
             "optimus": frozenset({"autobot", "reviewer"}), "scourge": frozenset({"decepticon", "reviewer"})}
+        # Domain areas outside a persona's work. A long list of unrelated tools
+        # degrades tool selection; colleagues who own those areas stay reachable
+        # through collaborate. (Optimus was offered 67 tools, incl. dark-web search.)
+        domain_exclusions = {"optimus": ("atomix_reports", "solus", "attendance", "schedule", "navigation",
+            "aircraft", "weather", "pharmacies", "osint", "health_data", "news", "transit")}
         for aid, name, reference, domain, extra in roster:
             character = (Path(__file__).parent / "characters" / f"{aid}.md").read_text(encoding="utf-8")
             tools = frozenset({"memory_lookup", "search_history", "resolve_followup", "collaborate", "record_decision", "project_status", "project_read"} | extra)
@@ -63,7 +68,7 @@ class ProfileRegistry:
             if 'project_delegate' in extra:
                 tools = tools | {'project_checkpoint', 'project_review', 'project_release'}
             from app.integration import domain_tool_names
-            tools = tools | domain_tool_names(aid) | {"tool_search", 'set_budget_mode', 'mcp_browse',
+            tools = tools | domain_tool_names(aid, domain_exclusions.get(aid, ())) | {"tool_search", 'set_budget_mode', 'mcp_browse',
                 'generate_document', 'send_push_notification','text_to_speech','speech_to_text'}
             if aid in {'speda', 'optimus', 'scourge', 'orion'}:
                 tools = tools | {'system_info'}
@@ -116,7 +121,8 @@ class ProfileRegistry:
         server_evidence = (
             "\nFor evidence from the live Mark VI server, ask Orion using collaborate. "
             "Ask a specific question, such as which ports are listening or what errors a service logged. "
-            "Use his findings in your follow-up."
+            "Use his findings in your follow-up. GitHub, CI runs and repository contents are not "
+            "server evidence: Optimus owns those."
             if snapshot["agent_id"] != "orion" else ""
         )
         return (f"You are {snapshot['name']}, a distinct member of Mark VI.\n"

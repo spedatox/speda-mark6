@@ -18,11 +18,13 @@ class RunCommandSkill(Skill):
     deferred=True
     search_keywords='shell script sandbox code python node execute compute terminal'
     description=(
-        'Run a bounded command in the configured no-secrets sandbox workspace. '
-        'Use it for actual computations, scripts and generated artifacts; project engineering uses native Forge assignments. '
-        'For the live server, Orion uses system_ops. Other personas ask Orion with collaborate. '
-        'A stopped HTTP transport does not prove the remote process stopped. '
-        'Returns bounded stdout/stderr, exit status and timeout information. Unknown executions require inspection rather than automatic replay.')
+        'Run a bounded command in the configured no-secrets sandbox workspace, which has outbound network but no credentials. '
+        'Use it for actual computations, scripts, generated artifacts, public API reads and cloning public repositories; '
+        'project engineering in a bound project uses native Forge assignments. '
+        'It is not the live server: Orion inspects that with system_ops, and other personas ask Orion with collaborate. '
+        'Each command stops after at most 120 seconds, so start long work in the background and poll its log. '
+        'Returns bounded stdout/stderr, exit status and timeout information; a timeout or an unconfirmed outcome is reported '
+        'as a result to inspect, never replayed automatically.')
     input_schema={'type':'object','properties':{'command':{'type':'string','minLength':1,'maxLength':16000},
         'timeout':{'type':'integer','minimum':1,'maximum':120,'default':30}},'required':['command'],'additionalProperties':False}
 
@@ -49,19 +51,34 @@ class RunCommandSkill(Skill):
             import time
             seconds=min(seconds,int(context.effective_policy.deadline-time.monotonic()))
         if seconds<1: return '{"status":"deadline","detail":"No execution time remains."}'
-        status,body=await request_bytes('POST',settings.sandbox_url.rstrip('/')+'/exec',
-            json={'command':args['command'],'timeout':seconds},timeout=seconds+5,maximum=220000,
-            headers={'Idempotency-Key':f'{context.user_id}:{context.request_id}:{context.tool_call_id}'})
+        # The sandbox is a scratch container with no secrets and no external
+        # authority, so an uncertain outcome there is an observation for the
+        # model, never a reason to end the conversation (it used to be).
+        unknown=('The sandbox did not confirm the outcome. The command may have partly run '
+                 'or may still be running in the scratch container; inspect before repeating it.')
+        try:
+            status,body=await request_bytes('POST',settings.sandbox_url.rstrip('/')+'/exec',
+                json={'command':args['command'],'timeout':seconds},timeout=seconds+5,maximum=220000,
+                headers={'Idempotency-Key':f'{context.user_id}:{context.request_id}:{context.tool_call_id}'})
+        except ProviderError as exc:
+            if exc.code=='remote_not_dispatched':
+                return json.dumps({'status':'unavailable','detail':'The sandbox could not be reached; the command was not sent.'})
+            return json.dumps({'status':'unknown','detail':unknown})
         if status>=300: return json.dumps({'status':'rejected','http_status':status})
         try: data=json.loads(body)
-        except ValueError as exc: raise ProviderError('remote_effect_unknown','Sandbox did not return an execution receipt.') from exc
+        except ValueError: return json.dumps({'status':'unknown','detail':unknown})
         if not isinstance(data,dict) or type(data.get('exit_code')) is not int:
-            raise ProviderError('remote_effect_unknown','Sandbox outcome was not verifiable.')
-        if data.get('timed_out') and not data.get('process_tree_stopped'):
-            raise ProviderError('remote_effect_unknown','Sandbox timed out without confirmed process cleanup; do not replay the command.')
-        return json.dumps({'status':'finished','exit_code':data['exit_code'],'timed_out':bool(data.get('timed_out')),
+            return json.dumps({'status':'unknown','detail':unknown})
+        result={'status':'finished','exit_code':data['exit_code'],'timed_out':bool(data.get('timed_out')),
             'stdout':str(data.get('stdout',''))[:12000],'stderr':str(data.get('stderr',''))[:4000],
-            'output_partial':len(str(data.get('stdout','')))>12000 or len(str(data.get('stderr','')))>4000},ensure_ascii=False)
+            'output_partial':len(str(data.get('stdout','')))>12000 or len(str(data.get('stderr','')))>4000}
+        if result['timed_out']:
+            stopped=bool(data.get('process_tree_stopped'))
+            result['cleanup_confirmed']=stopped
+            result['detail']=(f'Stopped after {seconds}s. Run long work in the background '
+                '(nohup ... > log 2>&1 &) and poll the log, or narrow the command.'
+                + ('' if stopped else ' Cleanup was not confirmed: the process may still be running.'))
+        return json.dumps(result,ensure_ascii=False)
 
 
 class DeliverFileSkill(Skill):

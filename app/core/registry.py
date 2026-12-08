@@ -438,6 +438,8 @@ class CapabilityRegistry:
                 if call.name == "run_command":
                     if status == "reconciling":
                         return CompletedToolResult(result, ToolObservation("unavailable", "prior_command_unresolved"))
+                    if status == "unknown":
+                        return CompletedToolResult(result, ToolObservation("unavailable", "outcome_unknown"))
                     if status in {"rejected", "unconfigured"}:
                         return CompletedToolResult(result, ToolObservation("unavailable", status))
                     if status == "finished" and (payload.get("timed_out") or payload.get("exit_code") != 0):

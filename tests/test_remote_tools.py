@@ -85,7 +85,9 @@ async def test_sandbox_command_and_file_delivery_are_bounded_and_never_overwrite
     assert len(calls)==before
 
 
-async def test_sandbox_timeout_keeps_unknown_command_held_across_new_calls(memory,monkeypatch):
+async def test_sandbox_timeout_is_an_observation_and_never_ends_the_turn(memory,monkeypatch):
+    """chat 2433: a slow test command used to raise remote_effect_unknown and
+    leave the run in `reconciling` forever. Scratch outcomes are results now."""
     monkeypatch.setattr(settings,'sandbox_url','http://sandbox.fixture')
     calls=[]
     def handler(request):
@@ -97,9 +99,27 @@ async def test_sandbox_timeout_keeps_unknown_command_held_across_new_calls(memor
     ctx.extra['loaded_tools']={'run_command'}
     await bits.engine._registry.register_skill(RunCommandSkill())
     first=Block(type='tool_use',id='command-one',name='run_command',input={'command':'long command'})
-    with pytest.raises(ProviderError,match='cleanup'): await bits.engine._registry.execute_recorded(first,ctx)
-    second=Block(type='tool_use',id='command-two',name='run_command',input={'command':'do not start this'})
-    result=json.loads(await bits.engine._registry.execute_recorded(second,ctx))
-    assert result['status']=='reconciling' and len(calls)==1
-    assert isinstance(result['prior_receipt_id'], int)
+    result=json.loads(await bits.engine._registry.execute_recorded(first,ctx))
+    assert result['status']=='finished' and result['timed_out'] and result['cleanup_confirmed'] is False
+    assert 'still be running' in result['detail']
+    second=Block(type='tool_use',id='command-two',name='run_command',input={'command':'next command'})
+    assert json.loads(await bits.engine._registry.execute_recorded(second,ctx))['status']=='finished'
+    assert len(calls)==2
+    async with memory.sessions() as db:
+        statuses={r.status for r in await db.scalars(select(ToolExecutionReceipt).where(
+            ToolExecutionReceipt.name=='run_command'))}
+    assert statuses=={'completed'}
     await bits.coordinator.shutdown()
+
+
+@pytest.mark.parametrize('response,expected',[
+    (lambda request: httpx.Response(502), 'unknown'),
+    (lambda request: httpx.Response(200,content=b'not json'), 'unknown'),
+    (lambda request: httpx.Response(200,json={'exit_code':'x'}), 'unknown'),
+    (lambda request: (_ for _ in ()).throw(httpx.ConnectError('down')), 'unavailable'),
+])
+async def test_sandbox_transport_failures_are_results(memory,monkeypatch,response,expected):
+    monkeypatch.setattr(settings,'sandbox_url','http://sandbox.fixture')
+    transport(monkeypatch,response)
+    result=json.loads(await RunCommandSkill().execute({'command':'anything'},memory.context()))
+    assert result['status']==expected

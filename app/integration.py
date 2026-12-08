@@ -40,6 +40,9 @@ def include_routes(app):
         app.include_router(import_module(f"app.routers.{module}").router)
 
 
-def domain_tool_names(agent):
+def domain_tool_names(agent, exclude=()):
+    """Domain tools a persona may hold; `exclude` names DOMAIN_SKILLS areas outside its work."""
+    excluded = {name for module in exclude for name in DOMAIN_SKILLS[module]}
     return frozenset(skill.name for skill in domain_skills()
-                     if skill.restricted_to is None or agent in skill.restricted_to)
+                     if type(skill).__name__ not in excluded
+                     and (skill.restricted_to is None or agent in skill.restricted_to))
