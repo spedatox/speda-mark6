@@ -12,7 +12,7 @@ from tests.test_delivery import (
 )
 from tests.test_reminders import (
     test_tick_owner_clock_buttons_and_bound_answer_stop_pending_reasks,
-    test_unknown_reminder_send_holds_across_next_day_and_other_owner,
+    test_unknown_reminder_send_holds_same_day_and_rejects_other_owner,
     test_ambiguous_answer_and_superseded_definition_never_close_wrong_cycle,
 )
 from tests.test_mail_watch import (
