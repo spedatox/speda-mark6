@@ -236,7 +236,8 @@ private fun MapCard(spec: MapSpec, modifier: Modifier) {
             RouteTabs(spec.routes, selected, palette) { selected = it }
         }
 
-        val mapHeight = (if (expanded) 460 else (spec.height ?: 240)).dp
+        // An Expanded board window is the whole screen; the map should use it.
+        val mapHeight = (if (LocalRenderSurface.current.expanded) 520 else if (expanded) 460 else (spec.height ?: 240)).dp
         Box(
             Modifier
                 .fillMaxWidth()

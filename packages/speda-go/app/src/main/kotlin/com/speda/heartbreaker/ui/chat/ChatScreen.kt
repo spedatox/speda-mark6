@@ -296,6 +296,7 @@ fun ChatScreen(
                                 maxPanels = canvas.maxPanels,
                                 activityAfterMs = canvas.activityAfterMs,
                                 canvasEnabled = canvas.enabled,
+                                revealStaggerMs = canvas.revealStaggerMs,
                                 answerIndex = idx,
                                 answerCount = answers.size,
                                 onAnswer = { i ->

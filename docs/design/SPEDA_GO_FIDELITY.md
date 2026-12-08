@@ -104,6 +104,21 @@ existing parity tests green.
 The desktop packs floating windows. The phone version is a **responsive flow of
 windows** with the same order, titles and framing rules, plus Expand.
 
+> **Status (9 Dec 2026): implemented, with these departures from the plan below.**
+> `ui/prose/RenderSurface.kt` carries the window title and Expand into `ChartPanel`'s
+> header, which every panel-framed kind (chart, stat, card, timeline, quote, image,
+> article, activity, narration) already wears. Self-chromed blocks (map, calendar,
+> widget, code) get a title strip above them instead of a second border, and math and
+> table are framed by the window: `domain/CanvasLayout.kt` `windowFrame`. The board is
+> `ui/voice/CanvasBoard.kt`, a `LazyVerticalStaggeredGrid`. A staggered grid has no
+> `stickyHeader`, so the activity card stays in the flow, and a pinned
+> "ACTIVITY · N steps" strip takes its place once it scrolls away. Expand is a
+> full-screen dialog with a pager; swiping is off for map and widget, so a pan never
+> turns the page. Only chart and map grow when expanded; HTML and tables keep their
+> inline size inside a scrolling page. The entrance is a per-key fade and rise rather
+> than `animateItem()`. Rules are covered by `CanvasLayoutTest`; the Compose code is
+> verified by the CI build.
+
 1. **`LocalRenderSurface`** (new `ui/prose/RenderSurface.kt`):
    `data class RenderSurface(val canvas: Boolean = false, val expanded: Boolean = false, val title: String? = null)`.
    `ChartBlock`, `MapBlock`, `CalendarBlock`, `HtmlBlock`, `SvgBlock`, `CodeBlockView` and the table renderer read it, so that they:

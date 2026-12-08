@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -40,12 +41,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -91,6 +90,16 @@ fun ChartBlock(raw: String, modifier: Modifier = Modifier) {
 @Composable
 fun ChartPanel(title: String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val palette = LocalHbPalette.current
+    // Inside a voice-board window, the window's authored title and its Expand
+    // control live in THIS header rather than in a second strip above it — the
+    // panel is already the window's frame, and two headers would double it.
+    // The content then gets a surface without them, so a panel nested inside
+    // this one never repeats the title.
+    val surface = LocalRenderSurface.current
+    val claims = surface.title != null
+    val shown = if (claims) surface.title else title
+    val onExpand = if (claims) surface.onExpand else null
+    val inner = if (claims) surface.copy(title = null, onExpand = null) else surface
     Column(
         modifier
             .fillMaxWidth()
@@ -99,29 +108,31 @@ fun ChartPanel(title: String?, modifier: Modifier = Modifier, content: @Composab
             .background(Color(0xFF060E16).copy(alpha = 0.55f))
             .border(1.dp, palette.edge, RoundedCornerShape(12.dp)),
     ) {
-        if (!title.isNullOrBlank()) {
+        if (!shown.isNullOrBlank()) {
             // Panel header — frosted accent glass, MAIN_SUB split.
-            val i = title.indexOf('_')
-            val text = buildAnnotatedString {
-                withStyle(SpanStyle(color = Color.White)) { append(if (i > -1) title.substring(0, i) else title) }
-                if (i > -1) withStyle(SpanStyle(color = palette.accent)) { append(title.substring(i)) }
-            }
-            Box(
+            Row(
                 Modifier
                     .fillMaxWidth()
                     .height(28.dp)
                     .background(palette.accent.copy(alpha = 0.10f))
                     .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BasicText(
-                    text = text,
+                    text = mainSubTitle(shown, palette),
+                    modifier = Modifier.weight(1f),
                     style = HbType.headerBar.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.em),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (onExpand != null) WindowExpandChip(surface.expanded, onExpand)
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(palette.accent.copy(alpha = 0.22f)))
         }
-        Box(Modifier.padding(start = 0.dp, top = 12.dp, end = 4.dp, bottom = 8.dp)) { content() }
+        Box(Modifier.padding(start = 0.dp, top = 12.dp, end = 4.dp, bottom = 8.dp)) {
+            CompositionLocalProvider(LocalRenderSurface provides inner) { content() }
+        }
     }
 }
 
@@ -181,7 +192,10 @@ fun ParseError(kind: String, raw: String, modifier: Modifier = Modifier) {
 private fun StarkChart(spec: ChartSpec) {
     val palette = LocalHbPalette.current
     val measurer = rememberTextMeasurer()
-    val height = (spec.height ?: if (spec.type == "pie") 230 else 210).dp
+    // Expanded on the voice board, a plot gets the room the screen has: the
+    // reason to expand a chart on a phone is that 210dp is too small to read.
+    val base = spec.height ?: if (spec.type == "pie") 230 else 210
+    val height = (if (LocalRenderSurface.current.expanded) maxOf(base, 380) else base).dp
 
     // A Column, not the panel's Box — otherwise the legend stacks ON the canvas.
     Column(Modifier.fillMaxWidth()) {

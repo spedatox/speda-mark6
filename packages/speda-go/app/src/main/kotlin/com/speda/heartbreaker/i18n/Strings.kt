@@ -93,7 +93,19 @@ data class AppStrings(
         val composing: String,
     )
 
-    data class VoiceMode(val replay: String, val stop: String, val retry: String)
+    data class VoiceMode(
+        val replay: String,
+        val stop: String,
+        val retry: String,
+        /** A board window's Expand / Restore control. */
+        val expand: String,
+        val restore: String,
+        /** The pill that appears when windows arrive below where the owner is reading. */
+        val newWindows: (Int) -> String,
+        /** Stepping between windows in the Expand view. */
+        val previousWindow: String,
+        val nextWindow: String,
+    )
 
     data class Composer(
         val placeholder: String,

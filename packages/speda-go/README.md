@@ -122,6 +122,7 @@ reads.
 | The small forgiving body formats (stat, card, timeline, quote) | `domain/BoardPanels.kt` |
 | Parity contract: both clients split `fixtures/canvas_v1.json` identically | `CanvasSplitTest` + heartbreaker `tests/canvas-split.test.cjs` (regenerate with `heartbreaker/scripts/gen-canvas-fixture.cjs`) |
 | Rendering — stat, image, article, card, timeline, quote | `ui/prose/BoardBlocks.kt` |
+| The voice board — window chrome, layout, Expand, tail-follow | `ui/voice/CanvasBoard.kt` + `domain/CanvasLayout.kt` + `ui/prose/RenderSurface.kt` |
 | Pictures | `ui/prose/BoardImage.kt` + `IgorApi.fetchBoardImage` |
 
 `chart`, `map`, `calendar`, `svg`, `html` (also `htm`/`widget`), `code` and
@@ -185,8 +186,18 @@ utterance with its own terminal contour. That seam is the cost of this path.
 
 Switching voice on REPLACES the transcript with `ui/voice/VoiceModeScreen` — the
 point of the mode is that the owner is listening, not reading a scrollback. It
-carries three things: the staged windows as a column in the order the agent
-staged them, the orb, and a live caption of what is being said.
+carries three things: the staged windows in the order the agent staged them, the
+orb, and a live caption of what is being said.
+
+The windows are a flow, not floating panes (`ui/voice/CanvasBoard.kt`). There is
+one column on a phone in portrait, with stat tiles two to a row. At 600dp or wider
+the mid-sized kinds share a row (`domain/CanvasLayout.kt`). Every window carries
+its authored `MAIN_SUB` title and an Expand control. Expand opens a full-screen
+pager that walks the board in staged order. The board follows the newest window
+only while the owner is already at the end; once they scroll back, a "N new" pill
+counts what arrived instead. A one-line activity strip stays pinned while the
+activity window is out of sight. Windows that arrive together stagger in, capped
+like the desktop's `reveal_stagger_ms`.
 
 Windows are rendered through `FenceBlock`, the same dispatcher chat uses, so
 every kind works there and a chart on the board is literally the chart from the

@@ -7,7 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.VoiceSpeaker
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
 import com.speda.heartbreaker.designsystem.type.HbType
+import com.speda.heartbreaker.domain.PanelKind
 import com.speda.heartbreaker.domain.ToolBadge
 import com.speda.heartbreaker.domain.captionOf
 import com.speda.heartbreaker.domain.renderableReply
@@ -117,6 +118,8 @@ fun VoiceModeScreen(
     onStopSpeaking: () -> Unit,
     modifier: Modifier = Modifier,
     canvasEnabled: Boolean = true,
+    /** Delay between windows arriving in the same batch — Settings → Canvas. */
+    revealStaggerMs: Int = 160,
 ) {
     val palette = LocalHbPalette.current
     val strings = LocalStrings.current.voiceMode
@@ -151,55 +154,62 @@ fun VoiceModeScreen(
     val showActivity = canvasEnabled && (tools.isNotEmpty() || (streaming && slow))
     val docked = panels.isNotEmpty() || showActivity
 
-    val boardScroll = rememberScrollState()
     val captionScroll = rememberScrollState()
 
-    // Both columns ride their own tail: the newest window and the words being
-    // spoken right now are the parts worth having on screen.
-    LaunchedEffect(panels.size) { boardScroll.animateScrollTo(boardScroll.maxValue) }
+    // The caption rides its tail: the words being spoken right now are the part
+    // worth having on screen. The board follows its own tail (CanvasBoard), but
+    // only while the owner has not scrolled back to read.
     LaunchedEffect(caption) { captionScroll.animateScrollTo(captionScroll.maxValue) }
 
     Box(modifier.fillMaxSize().background(palette.void)) {
 
         // ── The board ───────────────────────────────────────────────────────
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp)
-                .padding(top = 8.dp, bottom = 132.dp)
-                .verticalScroll(boardScroll),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            // Rendered through the SAME dispatcher chat uses, so every kind
-            // works here — a chart, a map, a stat tile, a dossier card — and none
-            // of them is a second implementation that can drift from its
-            // counterpart in the transcript.
-            if (showActivity) {
-                VoiceActivityCard(
-                    tools = tools,
-                    streaming = streaming,
-                    hasText = caption.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            // What the agent is SAYING, as a window rather than a strip along
-            // the bottom. It was a caption first, on the theory that words
-            // tracking a voice are glanced at rather than read — but they do not
-            // track it. The text arrives at generation speed and the speech
-            // trails behind, so a few cramped lines were unreadable and out of
-            // step at once. Given a window it can simply be read.
-            if (docked && caption.isNotBlank()) {
-                ChartPanel(title = "NARRATION_", modifier = Modifier.fillMaxWidth()) {
-                    BasicText(
-                        AnnotatedString(caption),
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        style = HbType.read.copy(fontSize = 14.sp, color = palette.text),
-                    )
-                }
-            }
-            // Keyed by the window's id so a window keeps its own state (a map's
-            // camera, a widget's WebView) as the board re-parses on every delta.
-            panels.forEach { p -> key(p.id) { FenceBlock(language = p.info, code = p.body) } }
+        // Every window is rendered through the SAME dispatcher chat uses, so
+        // every kind works here — a chart, a map, a stat tile, a dossier card —
+        // and none of them is a second implementation that can drift from its
+        // counterpart in the transcript. Keyed per answer: stepping to another
+        // answer is a new board, with its own scroll, arrivals and Expand.
+        key(answerIndex) {
+            CanvasBoard(
+                windows = buildList {
+                    if (showActivity) {
+                        add(BoardWindow(ACTIVITY_WINDOW, PanelKind.ACTIVITY, "ACTIVITY_LIVE") {
+                            VoiceActivityCard(
+                                tools = tools,
+                                streaming = streaming,
+                                hasText = caption.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        })
+                    }
+                    // What the agent is SAYING, as a window rather than a strip
+                    // along the bottom. The text arrives at generation speed and
+                    // the speech trails behind, so a few cramped caption lines
+                    // were unreadable and out of step at once. Given a window it
+                    // can simply be read.
+                    if (docked && caption.isNotBlank()) {
+                        add(BoardWindow(NARRATION_WINDOW, PanelKind.NARRATION, "NARRATION_") {
+                            ChartPanel(title = "NARRATION_", modifier = Modifier.fillMaxWidth()) {
+                                BasicText(
+                                    AnnotatedString(caption),
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    style = HbType.read.copy(fontSize = 14.sp, color = palette.text),
+                                )
+                            }
+                        })
+                    }
+                    // Keyed by the window's id so a window keeps its own state (a
+                    // map's camera, a widget's WebView) as the board re-parses on
+                    // every delta.
+                    panels.forEach { p ->
+                        add(BoardWindow(p.id, p.kind, p.title) { FenceBlock(language = p.info, code = p.body) })
+                    }
+                },
+                revealStaggerMs = revealStaggerMs,
+                activitySteps = if (showActivity) tools.size else null,
+                activityLive = streaming,
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 132.dp),
+            )
         }
 
         // ── The orb ─────────────────────────────────────────────────────────

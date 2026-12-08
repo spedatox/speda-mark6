@@ -7,7 +7,16 @@ package com.speda.heartbreaker.i18n
  *  toggle. Turkish (`Tr.kt`) is the app's default; see `Strings.kt` for why the
  *  two files must stay structurally identical. */
 val En = AppStrings(
-    voiceMode = AppStrings.VoiceMode(replay = "Replay", stop = "Stop", retry = "Try again"),
+    voiceMode = AppStrings.VoiceMode(
+        replay = "Replay",
+        stop = "Stop",
+        retry = "Try again",
+        expand = "Expand",
+        restore = "Restore",
+        newWindows = { n -> if (n == 1) "1 new window" else "$n new windows" },
+        previousWindow = "Previous window",
+        nextWindow = "Next window",
+    ),
     common = AppStrings.Common(
         cancel = "Cancel",
         save = "Save",
