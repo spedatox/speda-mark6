@@ -65,3 +65,13 @@ data class CanvasSettings(
     /** How long a silent turn may run before the board shows what it is doing. */
     @SerialName("activity_after_ms") val activityAfterMs: Int = 1200,
 )
+
+/**
+ * GET /voice/status, the two parts the phone reads. [configured] is false when
+ * the backend has no speech provider: voice mode then says so in red rather than
+ * silently never speaking. A failed call reads as unconfigured, as on the desktop.
+ */
+data class VoiceStatusInfo(
+    val configured: Boolean,
+    val canvas: CanvasSettings,
+)

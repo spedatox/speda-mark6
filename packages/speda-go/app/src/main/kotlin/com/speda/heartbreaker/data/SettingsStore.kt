@@ -57,6 +57,10 @@ data class HbSettings(
      *  gets persisted and shared with every other surface — Telegram included).
      *  Mirrors store/settings.ts `showThinking`. */
     val showThinking: Boolean = true,
+    /** Which corner the docked voice orb sits in — the owner drags it there.
+     *  Wire value of [com.speda.heartbreaker.domain.OrbCorner]; the phone's
+     *  version of store/settings.ts `voiceOrbDock`. */
+    val voiceOrbCorner: String = "bottom_end",
 )
 
 /** store/settings.ts DEFAULT.model — the routing default until the owner picks. */
@@ -83,6 +87,7 @@ class SettingsStore(private val context: Context) {
         val STREAM_RECONNECT_ATTEMPTS = intPreferencesKey("stream_reconnect_attempts")
         val STREAM_DEAD_SECONDS = intPreferencesKey("stream_dead_seconds")
         val SHOW_THINKING = booleanPreferencesKey("show_thinking")
+        val VOICE_ORB_CORNER = stringPreferencesKey("voice_orb_corner")
     }
 
     val settings: Flow<HbSettings> = context.settingsDataStore.data.map { p ->
@@ -103,6 +108,7 @@ class SettingsStore(private val context: Context) {
             streamReconnectAttempts = p[Keys.STREAM_RECONNECT_ATTEMPTS] ?: 5,
             streamDeadSeconds = p[Keys.STREAM_DEAD_SECONDS] ?: 300,
             showThinking = p[Keys.SHOW_THINKING] ?: true,
+            voiceOrbCorner = p[Keys.VOICE_ORB_CORNER]?.ifEmpty { null } ?: "bottom_end",
         )
     }
 
@@ -116,6 +122,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setStreamReconnectAttempts(n: Int) = context.settingsDataStore.edit { it[Keys.STREAM_RECONNECT_ATTEMPTS] = n }.let { }
     suspend fun setStreamDeadSeconds(sec: Int) = context.settingsDataStore.edit { it[Keys.STREAM_DEAD_SECONDS] = sec }.let { }
     suspend fun setShowThinking(on: Boolean) = context.settingsDataStore.edit { it[Keys.SHOW_THINKING] = on }.let { }
+    suspend fun setVoiceOrbCorner(wire: String) = context.settingsDataStore.edit { it[Keys.VOICE_ORB_CORNER] = wire }.let { }
 
     // ── Atomix health sync ────────────────────────────────────────────────────
 

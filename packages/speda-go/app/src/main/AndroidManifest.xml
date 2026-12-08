@@ -4,12 +4,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Spoken replies only. The app never records: dictation goes through the
-         system recognizer activity, which carries its own permission. This is
-         here because Android's Visualizer — the ONLY way to read the amplitude of
-         audio this app is itself playing — is gated behind RECORD_AUDIO. Without
-         it the voice still speaks; the orb just animates itself instead of moving
-         with the words. -->
+    <!-- Two uses. Android's Visualizer — the ONLY way to read the amplitude of
+         audio this app is itself playing — is gated behind RECORD_AUDIO; without
+         it the voice still speaks and the orb animates itself. And voice mode's
+         hands-free mic (data/VoiceInput.kt) listens through the in-app
+         SpeechRecognizer, only while the owner has switched it on and only
+         while the app is in the foreground. Composer dictation outside voice
+         mode still goes through the system dialog. Nothing is stored. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Opt-in location awareness (Settings toggle). FINE for exact position;
          COARSE declared too so the OS can honour an approximate-only grant. -->
@@ -44,6 +45,12 @@
              amplitude of our OWN playback, and is unrelated to this. -->
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <!-- Voice mode's hands-free mic binds the recognition SERVICE directly;
+             without this SpeechRecognizer.isRecognitionAvailable() is false on
+             Android 11+ and the MIC control never appears. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 

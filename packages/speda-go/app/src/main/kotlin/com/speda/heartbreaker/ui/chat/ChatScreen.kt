@@ -35,6 +35,17 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.speda.heartbreaker.data.CanvasSettings
 import com.speda.heartbreaker.ui.voice.VoiceModeScreen
 import com.speda.heartbreaker.AppGraph
+import com.speda.heartbreaker.data.DocBlock
+import com.speda.heartbreaker.data.ImageBlock
+import com.speda.heartbreaker.data.VoiceInput
+import com.speda.heartbreaker.data.VoiceSpeaker
+import com.speda.heartbreaker.domain.MicState
+import com.speda.heartbreaker.domain.orbCornerFromWire
+import com.speda.heartbreaker.domain.promptBefore
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.speda.heartbreaker.data.Health
 import com.speda.heartbreaker.data.HbSettings
 import com.speda.heartbreaker.data.IgorApi
@@ -187,11 +198,17 @@ fun ChatScreen(
 
     LaunchedEffect(voiceOn, config) {
         if (!voiceOn) return@LaunchedEffect
-        canvas = graph.api.fetchCanvasSettings(config)
+        graph.api.fetchVoiceStatus(config).let {
+            canvas = it.canvas
+            voiceConfigured = it.configured
+        }
         if (!graph.voiceLevels.hasPermission()) {
             micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
     }
+    // Assumed configured until /voice/status says otherwise, so the red line
+    // never flashes on a backend that is fine.
+    var voiceConfigured by remember { mutableStateOf(true) }
 
     var drawerOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -200,6 +217,49 @@ fun ChatScreen(
     // through onArmSkyfall. One piece of state, one screen — so neither route
     // can reach a launch without the clock and its abort.
     var skyfallArm by remember { mutableStateOf<SkyfallArm?>(null) }
+    // ── The hands-free mic ──────────────────────────────────────────────────
+    // Voice mode's own microphone (data/VoiceInput): an utterance IS the turn,
+    // and speaking over the agent cuts it off. Outside voice mode the composer
+    // keeps the system dictation dialog, which fills the draft instead.
+    val appContext = LocalContext.current.applicationContext
+    val voiceInput = remember { VoiceInput(appContext) }
+    val micAvailable = remember { voiceInput.available() }
+    val micState by voiceInput.state.collectAsStateWithLifecycle()
+    val voiceState by vm.voiceState.collectAsStateWithLifecycle()
+    val locale by rememberUpdatedState(settings.locale)
+    // A mic is never left open behind the owner's back: leaving the app or the
+    // screen closes it, and so does leaving voice mode.
+    LifecycleStartEffect(voiceInput) { onStopOrDispose { voiceInput.stop() } }
+    LaunchedEffect(voiceOn) { if (!voiceOn) voiceInput.stop() }
+    LaunchedEffect(voiceState) { voiceInput.setAgentSpeaking(voiceState == VoiceSpeaker.State.SPEAKING) }
+    LaunchedEffect(settings.locale) { voiceInput.setLanguage(settings.locale) }
+    val handsFreePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) voiceInput.start(locale) }
+    val toggleMic: () -> Unit = {
+        when {
+            voiceInput.isOpen -> voiceInput.stop()
+            graph.voiceLevels.hasPermission() -> voiceInput.start(locale)
+            else -> handsFreePermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    /** What the owner said that has not been sent yet. Held rather than sent on
+     *  arrival because a turn may still be streaming: after a barge-in the
+     *  cancel lands a moment later, and an utterance spoken while the agent is
+     *  still working waits for it rather than being dropped. */
+    var heard by remember { mutableStateOf<String?>(null) }
+    val streamingNow by rememberUpdatedState(state.isStreaming)
+    SideEffect {
+        voiceInput.onTranscript = { said -> heard = heard?.let { "$it $said" } ?: said }
+        // Barge-in. Fires on ONSET while the agent is speaking: it stops the
+        // voice AND the turn, since silencing playback alone leaves the backend
+        // generating an answer nobody is listening to any more.
+        voiceInput.onSpeechStart = {
+            vm.stopSpeaking()
+            if (streamingNow) vm.stop()
+        }
+    }
+
     val armedBySpeda by vm.skyfallArm.collectAsStateWithLifecycle()
     LaunchedEffect(armedBySpeda) {
         armedBySpeda?.let { skyfallArm = it; vm.clearSkyfall() }
@@ -254,6 +314,46 @@ fun ChatScreen(
                 agentName = brand.name,
                 model = settings.model,
                 sessionCount = state.sessions.size,
+    /** One turn, from the composer or from the hands-free mic. */
+    val sendTurn: (String, List<ImageBlock>, List<DocBlock>) -> Boolean = { text, images, docs ->
+        val contextualText = if (replyQuotes.isEmpty()) text else
+            "Reply context (selected chat excerpts):\n" + replyQuotes.joinToString("\n\n") { quote -> quote.lines().joinToString("\n") { "> $it" } } + "\n\n" + text
+        val accepted = vm.send(
+            contextualText,
+            IgorApi.StreamOpts(
+                model = settings.model.ifEmpty { null },
+                systemPrompt = settings.systemPrompt.ifBlank { null },
+                images = images,
+                documents = docs,
+                addressedAgentId = addressedAgent ?: replyTarget?.speaker,
+                replyTo = replyTarget?.roomSequence,
+            ),
+        )
+        if (accepted) { replyQuotes = emptyList(); replyTarget = null }
+        accepted
+    }
+    /** The master language switch — the composer's "+" menu and voice mode's
+     *  chips throw the same one. */
+    val changeLanguage: (String) -> Unit = { next ->
+        scope.launch {
+            // Local half first, so the interface has already changed
+            // language before the request lands.
+            graph.settings.setLocale(next)
+            // Stage the backend preference; Configuration provides the
+            // explicit restart action. Local speech uses its own locale.
+            graph.api.saveConfigPreferences(config, mapOf("agent_language" to JsonPrimitive(next)))
+        }
+    }
+    // A heard utterance goes out as soon as no turn is in the way. Leaving
+    // voice mode drops it: it was spoken to a mode that is no longer listening.
+    LaunchedEffect(heard, state.isStreaming, voiceOn) {
+        val said = heard ?: return@LaunchedEffect
+        if (!voiceOn) { heard = null; return@LaunchedEffect }
+        if (state.isStreaming) return@LaunchedEffect
+        heard = null
+        sendTurn(said, emptyList(), emptyList())
+    }
+
                 apiBase = config.apiBase,
                 onAgentClick = { switcherOpen = true },
             )
@@ -277,7 +377,6 @@ fun ChatScreen(
                         val answers = remember(state.messages) {
                             state.messages.filter { it.role == com.speda.heartbreaker.domain.Role.Assistant && it.roomNotice == null && !it.isWorkerAnchor }
                         }
-                        val voiceState by vm.voiceState.collectAsStateWithLifecycle()
                         // null pins to the NEWEST, and that is the default rather
                         // than a stored index: a live turn has to keep arriving on
                         // screen, and an index would have to be chased forward
@@ -315,6 +414,23 @@ fun ChatScreen(
                                     error = live.errorNote?.takeIf { it.isNotBlank() }
                                         ?: LocalStrings.current.message.somethingWentWrong,
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                onExit = { vm.setVoice(false) },
+                                prompt = remember(state.messages, live?.id) {
+                                    promptBefore(
+                                        state.messages.map { (it.role == com.speda.heartbreaker.domain.Role.User) to it.content },
+                                        state.messages.indexOfFirst { it.id == live?.id },
+                                    )
+                                },
+                                agentName = brand.name,
+                                language = settings.locale,
+                                onLanguage = changeLanguage,
+                                configured = voiceConfigured,
+                                micState = micState,
+                                micLevel = voiceInput.level,
+                                micAvailable = micAvailable,
+                                onMic = toggleMic,
+                                orbCorner = orbCornerFromWire(settings.voiceOrbCorner),
+                                onOrbCorner = { corner -> scope.launch { graph.settings.setVoiceOrbCorner(corner.wire) } },
                                     onRetry = if (!state.isStreaming && idx == answers.lastIndex) {
                                         { vm.regenerate(live.id, turnOpts(settings)) }
                                     } else null,
@@ -412,33 +528,10 @@ fun ChatScreen(
                     saved
                 },
                 language = settings.locale,
-                onLanguageChange = { next ->
-                    scope.launch {
-                        // Local half first, so the interface has already changed
-                        // language before the request lands.
-                        graph.settings.setLocale(next)
-                        // Stage the backend preference; Configuration provides the
-                        // explicit restart action. Local speech uses its own locale.
-                        graph.api.saveConfigPreferences(config, mapOf("agent_language" to JsonPrimitive(next)))
-                    }
-                },
-                onSend = { text, images, docs ->
-                    val contextualText = if (replyQuotes.isEmpty()) text else
-                        "Reply context (selected chat excerpts):\n" + replyQuotes.joinToString("\n\n") { quote -> quote.lines().joinToString("\n") { "> $it" } } + "\n\n" + text
-                    val accepted = vm.send(
-                        contextualText,
-                        IgorApi.StreamOpts(
-                            model = settings.model.ifEmpty { null },
-                            systemPrompt = settings.systemPrompt.ifBlank { null },
-                            images = images,
-                            documents = docs,
-                            addressedAgentId = addressedAgent ?: replyTarget?.speaker,
-                            replyTo = replyTarget?.roomSequence,
-                        ),
-                    )
-                    if (accepted) { replyQuotes = emptyList(); replyTarget = null }
-                    accepted
-                },
+                onLanguageChange = changeLanguage,
+                onHandsFree = if (voiceOn && micAvailable && voiceConfigured) toggleMic else null,
+                handsFreeOn = micState != MicState.OFF,
+                onSend = sendTurn,
                 onStop = { vm.stop() },
                 modifier = Modifier.navigationBarsPadding(),
             )

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.Attachments
 import com.speda.heartbreaker.data.DocBlock
 import com.speda.heartbreaker.data.ImageBlock
+import com.speda.heartbreaker.data.speechTag
 import com.speda.heartbreaker.data.ModelInfo
 import kotlinx.coroutines.launch
 import com.speda.heartbreaker.designsystem.glass.HbGlassShape
@@ -113,6 +114,11 @@ fun Composer(
     onRemoveQuote: (Int) -> Unit = {},
     onSteer: (suspend (String) -> Boolean)? = null,
     draftScope: Any? = null,
+    /** Voice mode's hands-free mic. When set, the "+" menu's voice input opens
+     *  or closes it instead of launching the system dictation dialog: in voice
+     *  mode an utterance is the turn, not text for the draft. */
+    onHandsFree: (() -> Unit)? = null,
+    handsFreeOn: Boolean = false,
 ) {
     val palette = LocalHbPalette.current
     val t = LocalStrings.current
@@ -347,9 +353,13 @@ fun Composer(
                                 pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             }
                             AttachItem(t.composer.files) { plusOpen = false; pickFiles.launch(arrayOf("*/*")) }
-                            AttachItem(t.composer.voiceInput) {
+                            AttachItem(
+                                label = t.composer.voiceInput,
+                                tint = if (onHandsFree != null && handsFreeOn) palette.accentBright else null,
+                            ) {
                                 plusOpen = false
-                                runCatching { dictate.launch(speechIntent(language)) }
+                                if (onHandsFree != null) onHandsFree()
+                                else runCatching { dictate.launch(speechIntent(language)) }
                             }
                             AttachItem(
                                 label = if (voiceOn) t.composer.voiceRepliesOn else t.composer.voiceRepliesOff,
@@ -495,11 +505,6 @@ fun Composer(
  *  is the whole of the toggle's logic. */
 private fun otherLocale(current: String): AppLocale =
     AppLocale.entries.firstOrNull { it.wire != localeFromWire(current).wire } ?: AppLocale.EN
-
-/** The BCP-47 tag each language dictates in. Same pair as the backend derives
- *  from `agent_language` (app/services/language.py) — the phone's recognizer
- *  has to be told the same thing Azure is. */
-private fun speechTag(wire: String): String = if (localeFromWire(wire) == AppLocale.EN) "en-US" else "tr-TR"
 
 /**
  * The dictation intent. `FREE_FORM` because the owner is talking to an

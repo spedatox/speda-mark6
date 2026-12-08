@@ -135,6 +135,20 @@ windows** with the same order, titles and framing rules, plus Expand.
 
 ### Phase C — Voice-mode chrome, orb and hands-free (C6, C9, C10, C15) · size M–L
 
+> **Status (9 Dec 2026): implemented as designed, including the movable orb.** The
+> rules (status precedence, orb sizes, corners, prompt line) live in
+> `domain/VoiceChrome.kt` and are covered by `VoiceChromeTest`. The mic is
+> `data/VoiceInput.kt`, and the manifest now declares the `RecognitionService`
+> query. Two behaviours go beyond the desktop:
+> - An utterance heard while a turn is still streaming is held and sent when the
+>   turn ends. The desktop drops it.
+> - The mic closes whenever the app leaves the foreground.
+>
+> Not verified: the hands-free loop and barge-in need a device. Some phones play
+> a tone each time the recognizer re-arms. Phones without echo cancellation on
+> the recognizer may hear the agent's own voice through the speaker and barge
+> in on it.
+
 1. **Orb geometry** (C6): wrap the screen in `BoxWithConstraints`. `room = min(maxWidth, maxHeight)`. Centred: `clamp(room × 0.92, 220.dp, 520.dp)`. Docked: `clamp(room × 0.34, 96.dp, 200.dp)` with the same corner bleed. The board's `contentPadding.bottom` comes from the docked orb's visible height, so the padding stops being a constant. At width ≥ 600dp the orb gets a right-hand strip and the board's width excludes it (desktop `reserveX ≥ 600` rule).
 2. **Top bar** (C9): EN/TR chips bound to the existing master-language switch the composer uses, the answer stepper (already present), and an **Exit** control. Below it sits a one-line, ellipsized **prompt line**: the user message that precedes the selected answer, so it follows the stepper exactly as on desktop.
 3. **Status line and configured state** (C9): port the `label` precedence (`hearing > recognizing > speaking > thinking > micOpen > standingBy`, `!configured` first). Read `configured` from `/voice/status`, which `ChatScreen` already fetches for canvas settings. When `!configured`, show the red "voice not enabled" line instead of silently never speaking.

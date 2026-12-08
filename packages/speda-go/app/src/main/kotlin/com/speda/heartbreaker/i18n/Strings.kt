@@ -105,6 +105,28 @@ data class AppStrings(
         /** Stepping between windows in the Expand view. */
         val previousWindow: String,
         val nextWindow: String,
+        /* ── Chrome — ported from the desktop's voiceMode strings ───────────── */
+        val exit: String,
+        val exitLabel: String,
+        /** Puts the moved orb back on its corner. */
+        val reflow: String,
+        val reflowLabel: String,
+        /** The language chips: the master switch, not just a speech locale. */
+        val languageLabel: (String) -> String,
+        /** The hands-free mic control. */
+        val mic: String,
+        val micOnLabel: String,
+        val micOffLabel: String,
+        val notConfigured: String,
+        val listening: String,
+        val transcribing: String,
+        val speaking: String,
+        val thinking: String,
+        val micOpen: String,
+        val standingBy: String,
+        val typeOrTalk: (String) -> String,
+        val voiceNotEnabled: String,
+        val dragToPlace: String,
     )
 
     data class Composer(
@@ -769,6 +791,9 @@ data class AppStrings(
         val statusConnecting: String,
         val statusThinking: String,
         val statusReconnecting: String,
+        /** A turn whose stream dropped while the app was away. The work is
+         *  still running on the backend; the answer is fetched on return. */
+        val statusBackground: String,
         val turnFailed: String,
         val timedOutFallback: String,
         val networkError: String,

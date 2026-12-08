@@ -277,7 +277,7 @@ fun CanvasBoard(
             Row(
                 Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 12.dp, top = 6.dp)
+                    .padding(start = 12.dp, top = contentPadding.calculateTopPadding())
                     .clip(RoundedCornerShape(50))
                     .background(palette.glassFill)
                     .border(1.dp, palette.accent.copy(alpha = 0.25f), RoundedCornerShape(50))
@@ -305,7 +305,7 @@ fun CanvasBoard(
                 AnnotatedString("${strings.voiceMode.newWindows(unseen)}  ↓"),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 20.dp)
+                    .padding(bottom = contentPadding.calculateBottomPadding() + 4.dp)
                     .clip(RoundedCornerShape(50))
                     .background(palette.glassFill)
                     .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(50))

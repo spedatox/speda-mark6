@@ -109,12 +109,11 @@ photo, a person as a file, a sequence as a timeline. Each is a fenced block whos
 info line is `kind | SCREEN TITLE`; the vocabulary and the brief that produces it
 live in Igor (`core/surface.py` `_VOICE_BRIEF`).
 
-The desktop floats these on a board beside a docked voice orb. **There is no
-voice mode on this client yet**, and floating, hand-resized windows are a mouse
-gesture anyway — so here the board IS the message flow: the windows render
-full-width, in the order the agent staged them, each under the same panel header
-every other rich block wears. Same content, same order, laid out the way a phone
-reads.
+The desktop floats these on a board beside a docked voice orb. Floating,
+hand-resized windows are a mouse gesture, so in chat the windows render inline in
+the order the agent staged them, each under the same panel header every other rich
+block wears. Voice mode lays the same windows out as a board (see *Voice* below).
+Same content, same order, laid out the way a phone reads.
 
 | Piece | Where |
 |---|---|
@@ -229,10 +228,30 @@ The narration is a `NARRATION_` card at the head of the column, not a strip alon
 the bottom — a caption only works if the words track the voice, and they trail
 it. The bottom strip survives only when there is no board at all.
 
-A stepper in the top-right corner walks the session's answers. The position is
+A stepper in the top bar walks the session's answers. The position is
 held as *null = follow the newest* rather than as an index, so a live turn keeps
 arriving; only a deliberate step back pins it. An older answer is never rendered
 as streaming, or its activity card would spin for ever.
+
+### The chrome and the hands-free mic
+
+The chrome is the desktop's. Along the top are the EN/TR chips, which are the
+same master language switch the composer throws. Next to them sit the answer
+stepper and Exit. Below them is the owner's own question on one line; it follows
+the stepper, so an older board shows the question it answered. Along the bottom
+are a status line and the MIC, REPLAY and STOP controls. The status line uses the
+desktop's precedence (`domain/VoiceChrome.kt` `voiceStatus`), so an open mic
+reads differently from one that is actually hearing. A backend with no speech
+provider shows a red "not configured" line instead of silently never speaking.
+
+MIC opens `data/VoiceInput.kt`, an in-app `SpeechRecognizer` that loops one
+utterance at a time until it is closed. The "+" menu's voice input does the same
+thing while voice mode is on. Each finished utterance is sent as a turn. If a turn
+is still streaming, the utterance waits for it to end rather than being dropped.
+Speech that starts while the agent is talking is **barge-in**: it stops the voice
+and cancels the turn, as on the desktop. The mic closes when voice mode is left
+and whenever the app leaves the foreground. Outside voice mode, composer dictation
+still uses the system dialog and fills the draft.
 
 ### The orb, and what it honestly is not
 
@@ -243,17 +262,20 @@ that deforms with the voice). It keeps the two behaviours that mean something �
 it reacts while speaking, and it shrinks aside when there is something to present
 — and gives up the ones that are only spectacle.
 
-The orb is sized by a **width fraction**, not `Modifier.scale`. Scale is a
-draw-time transform: it shrinks the pixels and leaves the layout box alone, so a
-docked orb scaled to a third still occupied most of the width and was drawn small
-in the middle of that box — nowhere near the corner, and sitting on top of the
-board. Sizing the box is what makes `align(BottomEnd)` mean the corner.
+The orb is sized off the **shorter side** of the screen (`orbSizes`): about 92%
+of it when centred, and 34% when docked, each clamped. That keeps it inside the
+pane in landscape and on a tablet. The box itself is sized, not `Modifier.scale`,
+which only shrinks the pixels and leaves the layout box where it was. The board's
+padding comes from the docked orb's visible size, so windows scroll clear of it.
+At 600dp or wider the orb gets a strip down one side instead of a band. The owner
+can drag the docked orb to any corner, where it snaps and stays
+(`voiceOrbCorner`); REFLOW puts it back. It reacts to both voices: the agent's
+playback and the owner's mic.
 
 **It needs a microphone permission to react, for playback.** Android exposes no
 "what am I playing" meter; the only route to the samples is `Visualizer`, which
-is gated behind `RECORD_AUDIO`. So the app now declares it — not to record
-anything (dictation still goes through the system recognizer, which carries its
-own permission) but to read the amplitude of its own output. It is requested the
+is gated behind `RECORD_AUDIO`. The same permission serves the hands-free
+mic, which only listens while the owner has it switched on. It is requested the
 first time voice is switched on, never at launch, and **declining costs nothing
 but the reactivity**: `VoiceLevels` simply never emits, and the orb falls back to
 its idle breath.

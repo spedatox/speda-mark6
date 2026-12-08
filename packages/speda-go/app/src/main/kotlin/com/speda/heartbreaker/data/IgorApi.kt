@@ -1609,16 +1609,20 @@ class IgorApi(
         }.getOrNull()
     }
 
-    /** The board's settings (GET /voice/status → canvas). Falls back to the
-     *  DTO's own defaults when voice is unconfigured or the call fails, so the
-     *  surface still renders rather than waiting on a number. */
-    suspend fun fetchCanvasSettings(config: AppConfig): CanvasSettings = withContext(Dispatchers.IO) {
+    /** GET /voice/status — whether voice is configured, and the board's
+     *  settings. The canvas falls back to the DTO's own defaults when the call
+     *  fails or carries none, so the surface still renders rather than waiting
+     *  on a number; a failed call reads as unconfigured, as on the desktop. */
+    suspend fun fetchVoiceStatus(config: AppConfig): VoiceStatusInfo = withContext(Dispatchers.IO) {
         runCatching {
             getString(config, "/voice/status")?.let {
-                json.parseToJsonElement(it).jsonObject["canvas"]
-                    ?.let { c -> json.decodeFromJsonElement<CanvasSettings>(c) }
+                val body = json.parseToJsonElement(it).jsonObject
+                VoiceStatusInfo(
+                    configured = body["configured"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    canvas = body["canvas"]?.let { c -> json.decodeFromJsonElement<CanvasSettings>(c) } ?: CanvasSettings(),
+                )
             }
-        }.getOrNull() ?: CanvasSettings()
+        }.getOrNull() ?: VoiceStatusInfo(configured = false, canvas = CanvasSettings())
     }
 
     /**
