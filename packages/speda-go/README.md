@@ -118,12 +118,15 @@ reads.
 
 | Piece | Where |
 |---|---|
-| Parsing — kinds, titles, the small forgiving body formats | `domain/BoardPanels.kt` |
+| Cutting a reply into windows and narration — a line-for-line port of the desktop's `lib/voicePanels.ts` | `domain/CanvasPanels.kt` |
+| The small forgiving body formats (stat, card, timeline, quote) | `domain/BoardPanels.kt` |
+| Parity contract: both clients split `fixtures/canvas_v1.json` identically | `CanvasSplitTest` + heartbreaker `tests/canvas-split.test.cjs` (regenerate with `heartbreaker/scripts/gen-canvas-fixture.cjs`) |
 | Rendering — stat, image, article, card, timeline, quote | `ui/prose/BoardBlocks.kt` |
 | Pictures | `ui/prose/BoardImage.kt` + `IgorApi.fetchBoardImage` |
 
-`chart`, `map`, `calendar`, `svg`, `html`, `code` and `math` were already
-renderers here and are unchanged; the fence dispatch in `ui/prose/Prose.kt` now
+`chart`, `map`, `calendar`, `svg`, `html` (also `htm`/`widget`), `code` and
+`math` (a ` ```math ` fence is LaTeX and reaches KaTeX as display math) are the
+same renderers chat uses; the fence dispatch in `ui/prose/Prose.kt` now
 splits the title off the info line before matching, so a titled chart is still a
 chart.
 

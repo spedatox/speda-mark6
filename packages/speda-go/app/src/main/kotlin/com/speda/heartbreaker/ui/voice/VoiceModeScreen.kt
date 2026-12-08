@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,7 +38,8 @@ import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.ToolBadge
 import com.speda.heartbreaker.domain.captionOf
-import com.speda.heartbreaker.domain.splitBoardPanels
+import com.speda.heartbreaker.domain.renderableReply
+import com.speda.heartbreaker.domain.splitCanvasPanels
 import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.prose.ChartPanel
 import com.speda.heartbreaker.ui.prose.FenceBlock
@@ -122,8 +124,15 @@ fun VoiceModeScreen(
     // The staged windows and the narration, cut from the same text. Recomputed as
     // it streams, which is what makes a window appear at the point in the
     // narration the agent placed it — writing order is the cue track.
-    val panels = remember(reply, maxPanels, canvasEnabled) { if (canvasEnabled) splitBoardPanels(reply).take(maxPanels) else emptyList() }
-    val caption = remember(reply) { captionOf(reply) }
+    //
+    // Cut from what is safe to RENDER, not the raw reply: an open chart or HTML
+    // fence is held back at its opening line until it closes, exactly as the
+    // desktop does, so the silence timer and the narration see the same text.
+    val visible = remember(reply, streaming) { renderableReply(reply, streaming) }
+    val panels = remember(visible, maxPanels, canvasEnabled) {
+        if (canvasEnabled) splitCanvasPanels(visible).take(maxPanels) else emptyList()
+    }
+    val caption = remember(visible) { captionOf(visible) }
 
     /* The activity card leads the column, because while a turn is working it is
      * the only thing on it worth looking at — and because "nothing is happening"
@@ -135,8 +144,11 @@ fun VoiceModeScreen(
      * past the owner's patience setting. */
     // Called unconditionally: a composable behind && is a conditional call, and
     // its remembered state would be thrown away every time the condition flips.
-    val slow = slowSince(streaming, caption.isBlank(), activityAfterMs)
-    val showActivity = tools.isNotEmpty() || (streaming && slow)
+    // Silent means NOTHING visible yet — a turn that has staged a window but not
+    // narrated it is not silent. And with the canvas off there is no board to
+    // open: the orb keeps the screen no matter how busy the turn is.
+    val slow = slowSince(streaming, visible.isBlank(), activityAfterMs)
+    val showActivity = canvasEnabled && (tools.isNotEmpty() || (streaming && slow))
     val docked = panels.isNotEmpty() || showActivity
 
     val boardScroll = rememberScrollState()
@@ -185,7 +197,9 @@ fun VoiceModeScreen(
                     )
                 }
             }
-            panels.forEach { p -> FenceBlock(language = p.info, code = p.body) }
+            // Keyed by the window's id so a window keeps its own state (a map's
+            // camera, a widget's WebView) as the board re-parses on every delta.
+            panels.forEach { p -> key(p.id) { FenceBlock(language = p.info, code = p.body) } }
         }
 
         // ── The orb ─────────────────────────────────────────────────────────

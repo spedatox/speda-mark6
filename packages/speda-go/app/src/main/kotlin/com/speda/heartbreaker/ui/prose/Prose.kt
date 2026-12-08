@@ -272,8 +272,13 @@ fun FenceBlock(language: String, code: String) {
         lang == "map" -> MapBlock(code)
         lang == "aircraft" -> AircraftBlock(code)
         lang == "bus" -> BusBlock(code)
+        // A math window is LaTeX, not a language. It used to fall through to the
+        // code block and arrive as raw TeX with a Copy button; handed to the
+        // prose pipeline as display math it reaches KaTeX like any `$$` block.
+        lang == "math" -> ProseText(MarkdownPrep.prepareMath(displayMath(code)))
         lang == "svg" -> SvgBlock(code)
-        lang == "html" -> HtmlBlock(code)
+        // `htm` and `widget` are the same window as `html` on the desktop board.
+        lang == "html" || lang == "htm" || lang == "widget" -> HtmlBlock(code)
         lang == "artifact" -> NativeArtifact(code, info.title)
         // The protocol is desktop-only, but the model can still write one of
         // these cards — it is answering, not checking which client asked. Say
@@ -283,6 +288,15 @@ fun FenceBlock(language: String, code: String) {
         isHppWarning(lang, code) -> DesktopOnlyNotice()
         else -> CodeBlockView(language = language.substringBefore('|').trim(), code = code)
     }
+}
+
+/**
+ * A math body as display math. A ```math fence holds bare LaTeX and needs the
+ * delimiters; a board window lifted from `$$…$$` or `\[…\]` already has them.
+ */
+internal fun displayMath(body: String): String {
+    val t = body.trim()
+    return if (t.startsWith("$$") || t.startsWith("""\[""")) t else "$$\n$t\n$$"
 }
 
 /**

@@ -24,9 +24,9 @@ class ResearchImageTest {
         assertEquals(SourceImage(imageUrl, "A telescope"), parseImageFence("$imageUrl\nA telescope"))
         val body = "$imageUrl\nA telescope\nSource: $sourceUrl"
         val partial = "```image | Telescope\n$body"
-        assertTrue(splitBoardPanels(partial).isEmpty())
+        assertTrue(splitCanvasPanels(partial).isEmpty())
         assertTrue(MarkdownPrep.prepare(partial).isEmpty())
-        val completed = splitBoardPanels("$partial\n```").single()
+        val completed = splitCanvasPanels("$partial\n```").single()
         assertEquals(SourceImage(imageUrl, "A telescope", sourceUrl), parseImageFence(completed.body))
     }
 }

@@ -76,10 +76,13 @@ fun boardKindOf(lang: String): BoardKind? = KIND_BY_NAME[lang]
  * upper-cased and its first separator becomes that underscore, so
  * `REVENUE / MONTHLY` reads as `REVENUE` + `_MONTHLY`.
  */
+private val BOARD_TITLE_SEPARATOR = Regex("""\s*[/|·—–-]\s*""")
+private val BOARD_TITLE_SPACE = Regex("""\s+""")
+
 fun boardTitle(raw: String, kind: BoardKind): String {
     val t = raw.trim().uppercase()
-        .replace(Regex("""\s*[/|·—–-]\s*"""), "_")
-        .replace(Regex("""\s+"""), " ")
+        .replace(BOARD_TITLE_SEPARATOR, "_")
+        .replace(BOARD_TITLE_SPACE, " ")
     if (t.isBlank()) return "${LABEL[kind]}_"
     // A title with no separator still needs one, or the whole header renders in
     // the sub colour.
@@ -121,9 +124,12 @@ fun boardFields(src: String): BoardFields {
  *  figure green has told the owner something untrue. */
 enum class StatDir { UP, DOWN, FLAT }
 
+private val STAT_DOWN = Regex("""^[-−↓]|\bdown\b|\bdüş""", RegexOption.IGNORE_CASE)
+private val STAT_UP = Regex("""^[+↑]|\bup\b|\bart""", RegexOption.IGNORE_CASE)
+
 fun statDirection(delta: String): StatDir = when {
-    Regex("""^[-−↓]|\bdown\b|\bdüş""", RegexOption.IGNORE_CASE).containsMatchIn(delta) -> StatDir.DOWN
-    Regex("""^[+↑]|\bup\b|\bart""", RegexOption.IGNORE_CASE).containsMatchIn(delta) -> StatDir.UP
+    STAT_DOWN.containsMatchIn(delta) -> StatDir.DOWN
+    STAT_UP.containsMatchIn(delta) -> StatDir.UP
     else -> StatDir.FLAT
 }
 
@@ -142,101 +148,12 @@ fun timelineRows(src: String): List<TimelineRow> = boardRows(src).map { line ->
 /** A quote and its attribution — the `— someone` line, wherever it sits. */
 data class QuoteBody(val text: String, val attribution: String)
 
+private val QUOTE_ATTRIBUTION = Regex("""^[—–-]\s+""")
+
 fun quoteBody(src: String): QuoteBody {
     val lines = boardRows(src)
-    val at = lines.indexOfFirst { Regex("""^[—–-]\s+""").containsMatchIn(it) }
+    val at = lines.indexOfFirst { QUOTE_ATTRIBUTION.containsMatchIn(it) }
     val body = (if (at < 0) lines else lines.take(at)).joinToString(" ")
-    val attr = if (at < 0) "" else lines[at].replace(Regex("""^[—–-]\s+"""), "")
+    val attr = if (at < 0) "" else lines[at].replace(QUOTE_ATTRIBUTION, "")
     return QuoteBody(body, attr)
-}
-
-/* ── Reading a presentation ──────────────────────────────────────────────────
- * Voice mode's surface needs the reply cut two ways: the windows the agent
- * staged, in the order it staged them, and the narration it said around them.
- *
- * Order is the whole point. A window's position in the reply is the moment it
- * appears on screen — the stream arrives token by token, so a block written
- * between two spoken sentences materialises between those two being heard.
- * Nothing here has to sync against audio; writing order IS the cue track. */
-
-/** One staged window, still in its raw fenced form. The `info` line is kept
- *  whole rather than pre-parsed so the existing fence dispatcher can render it —
- *  a chart on the board is then literally the same chart it is in chat, not a
- *  second implementation of one. */
-data class StagedWindow(val info: String, val body: String)
-
-/** The windows an agent staged, in order. */
-fun splitBoardPanels(text: String): List<StagedWindow> {
-    val out = ArrayList<StagedWindow>()
-    val lines = text.split('\n')
-    var i = 0
-    while (i < lines.size) {
-        val open = Regex("""^[ \t]*```[ \t]*(.*)$""").find(lines[i])
-        if (open == null) { i++; continue }
-        val info = open.groupValues[1].trim()
-        val body = ArrayList<String>()
-        i++
-        while (i < lines.size && !lines[i].trimStart().startsWith("```")) body.add(lines[i++])
-        // An UNCLOSED fence is the one still being written, and whether it can be
-        // shown depends on WHAT it is.
-        //
-        // Dropping every one of them made the board pop into existence rather
-        // than assemble: a dossier card the model spends eight seconds writing
-        // was eight seconds of nothing, then a card. The presentation parsers
-        // were built forgiving precisely so a window can be shown while it is
-        // still being typed and simply grow.
-        //
-        // The rest still waits, and must: a chart spec or an HTML widget cut in
-        // half is not a partial render, it is a syntax error.
-        if (i >= lines.size) {
-            val kind = boardKindOf(parseFenceInfo(info).lang)
-            if ((kind != null && kind != BoardKind.IMAGE) || parseFenceInfo(info).lang == "table") {
-                out.add(StagedWindow(info, body.joinToString("\n")))
-            }
-            break
-        }
-        i++
-        out.add(StagedWindow(info, body.joinToString("\n")))
-    }
-    return out
-}
-
-/**
- * The narration alone — everything outside a staged window, as one running
- * string for the caption.
- *
- * This is the same cut the speech path makes ([SpeakableFilter]), and
- * deliberately so: a subtitle has to say what is being SAID. It is a second
- * implementation rather than a shared one because the two run on different
- * material — the filter judges a live delta stream line by line and carries
- * fence state between calls, while this re-reads the whole visible text each
- * time it is asked. Sharing the traversal would mean giving the streaming path
- * state it does not need, or this one state it should not have.
- */
-fun captionOf(text: String): String {
-    val out = ArrayList<String>()
-    var inFence = false
-    var inMath = false
-    for (line in text.split('\n')) {
-        val t = line.trim()
-        if (inFence) { if (t.startsWith("```")) inFence = false; continue }
-        if (t.startsWith("```")) { inFence = true; continue }
-        if (inMath) { if (t.contains("$$") || t.contains("""\]""")) inMath = false; continue }
-        if (t.startsWith("$$") || t.startsWith("""\[""")) {
-            inMath = !(t.length > 2 && (t.endsWith("$$") || t.endsWith("""\]""")))
-            continue
-        }
-        if (t.startsWith("|") && t.endsWith("|") && t.length > 1) continue
-        out.add(
-            line
-                .replace(Regex("""^\s{0,3}#{1,6}\s+"""), "")
-                .replace(Regex("""^\s*[-*+]\s+"""), "")
-                .replace(Regex("""^\s*\d+\.\s+"""), "")
-                .replace(Regex("""^\s*>\s?"""), "")
-                .replace(Regex("""\*\*([^*]+)\*\*"""), "$1")
-                .replace(Regex("""(^|\W)\*([^*\n]+)\*"""), "$1$2")
-                .replace(Regex("""`([^`\n]+)`"""), "$1"),
-        )
-    }
-    return out.joinToString("\n").replace(Regex("""\n{3,}"""), "\n\n").trim()
 }

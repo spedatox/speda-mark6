@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "generated_from": "packages/heartbreaker/src/renderer/src/lib/voicePanels.ts",
+  "cases": [
+    {
+      "name": "staged windows keep order, authored titles and numbered fallbacks",
+      "streaming": false,
+      "text": "Here is the picture.\n\n```stat | Revenue\n$4.2M\n+12% QoQ\nTrailing quarter\n```\n\nIt keeps climbing.\n\n```chart | Revenue / Monthly / 2026\n{\"type\":\"line\",\"data\":[1,2,3]}\n```\n```chart\n{\"type\":\"bar\",\"data\":[3,2]}\n```\n```card | Vanko\nIvan Vanko\nBorn: 1968\nRole: Engineer\n```\nThat is the file.",
+      "panels": [
+        {
+          "id": "stat-1",
+          "kind": "stat",
+          "title": "REVENUE_",
+          "source": "$4.2M\n+12% QoQ\nTrailing quarter"
+        },
+        {
+          "id": "chart-1",
+          "kind": "chart",
+          "title": "REVENUE_MONTHLY / 2026",
+          "source": "```chart\n{\"type\":\"line\",\"data\":[1,2,3]}\n```"
+        },
+        {
+          "id": "chart-2",
+          "kind": "chart",
+          "title": "CHART_02",
+          "source": "```chart\n{\"type\":\"bar\",\"data\":[3,2]}\n```"
+        },
+        {
+          "id": "card-1",
+          "kind": "card",
+          "title": "VANKO_",
+          "source": "Ivan Vanko\nBorn: 1968\nRole: Engineer"
+        }
+      ],
+      "caption": "Here is the picture.\n\nIt keeps climbing.\n\nThat is the file."
+    },
+    {
+      "name": "display math outside a fence becomes a window and leaves the narration",
+      "streaming": false,
+      "text": "The energy is:\n$$\nE = mc^2\n$$\nand the square:\n$$x^2 + y^2 = r^2$$\nand bracketed:\n\\[\n\\int_0^1 x\\,dx\n\\]\nDone.",
+      "panels": [
+        {
+          "id": "math-1",
+          "kind": "math",
+          "title": "SOLUTION_01",
+          "source": "$$\nE = mc^2\n$$"
+        },
+        {
+          "id": "math-2",
+          "kind": "math",
+          "title": "SOLUTION_02",
+          "source": "$$x^2 + y^2 = r^2$$"
+        },
+        {
+          "id": "math-3",
+          "kind": "math",
+          "title": "SOLUTION_03",
+          "source": "\\[\n\\int_0^1 x\\,dx\n\\]"
+        }
+      ],
+      "caption": "The energy is:\nand the square:\nand bracketed:\nDone."
+    },
+    {
+      "name": "a bare pipe table becomes a table window",
+      "streaming": false,
+      "text": "Schedule below.\n| Day | Plan |\n|---|---|\n| Mon | Study |\n| Tue | Rest |\nThat is all.",
+      "panels": [
+        {
+          "id": "table-1",
+          "kind": "table",
+          "title": "TABLE_01",
+          "source": "| Day | Plan |\n|---|---|\n| Mon | Study |\n| Tue | Rest |"
+        }
+      ],
+      "caption": "Schedule below.\nThat is all."
+    },
+    {
+      "name": "math, table and artifact fences hand over their bodies the way their renderers expect",
+      "streaming": false,
+      "text": "```math | Solution\n\\frac{a}{b} = c\n```\n```table | Plan\nDAY | PLAN\nMON | Study\n```\n```artifact | Practice\n{\"kind\":\"practice\"}\n```",
+      "panels": [
+        {
+          "id": "math-1",
+          "kind": "math",
+          "title": "SOLUTION_",
+          "source": "$$\n\\frac{a}{b} = c\n$$"
+        },
+        {
+          "id": "table-1",
+          "kind": "table",
+          "title": "PLAN_",
+          "source": "DAY | PLAN\nMON | Study"
+        },
+        {
+          "id": "artifact-1",
+          "kind": "artifact",
+          "title": "PRACTICE_",
+          "source": "```artifact\n{\"kind\":\"practice\"}\n```"
+        }
+      ],
+      "caption": ""
+    },
+    {
+      "name": "widget aliases and unknown languages",
+      "streaming": false,
+      "text": "```html\n<b>a</b>\n```\n```htm | Old page\n<i>b</i>\n```\n```widget | Calculator\n<input>\n```\n```svg\n<svg></svg>\n```\n```python\nprint(1)\n```\n```\nbare\n```",
+      "panels": [
+        {
+          "id": "widget-1",
+          "kind": "widget",
+          "title": "RENDER_01",
+          "source": "```html\n<b>a</b>\n```"
+        },
+        {
+          "id": "widget-2",
+          "kind": "widget",
+          "title": "OLD PAGE_",
+          "source": "```htm\n<i>b</i>\n```"
+        },
+        {
+          "id": "widget-3",
+          "kind": "widget",
+          "title": "CALCULATOR_",
+          "source": "```widget\n<input>\n```"
+        },
+        {
+          "id": "widget-4",
+          "kind": "widget",
+          "title": "RENDER_04",
+          "source": "```svg\n<svg></svg>\n```"
+        },
+        {
+          "id": "code-1",
+          "kind": "code",
+          "title": "SOURCE_01",
+          "source": "```python\nprint(1)\n```"
+        },
+        {
+          "id": "code-2",
+          "kind": "code",
+          "title": "SOURCE_02",
+          "source": "```\nbare\n```"
+        }
+      ],
+      "caption": ""
+    },
+    {
+      "name": "Turkish titles upper-case the same way on both clients",
+      "streaming": false,
+      "text": "```stat | İstanbul / nüfus\n15.7M\n-0.3% yıllık düşüş\n```\n```timeline | Çağ - olaylar\n1453 — Fetih\n1923 — Cumhuriyet\n```\n```quote\nYurtta sulh, cihanda sulh.\n— Atatürk\n```",
+      "panels": [
+        {
+          "id": "stat-1",
+          "kind": "stat",
+          "title": "İSTANBUL_NÜFUS",
+          "source": "15.7M\n-0.3% yıllık düşüş"
+        },
+        {
+          "id": "timeline-1",
+          "kind": "timeline",
+          "title": "ÇAĞ_OLAYLAR",
+          "source": "1453 — Fetih\n1923 — Cumhuriyet"
+        },
+        {
+          "id": "quote-1",
+          "kind": "quote",
+          "title": "QUOTE_01",
+          "source": "Yurtta sulh, cihanda sulh.\n— Atatürk"
+        }
+      ],
+      "caption": ""
+    },
+    {
+      "name": "while streaming, an open chart is held back at its fence",
+      "streaming": true,
+      "text": "Looking at the trend.\n```stat | Peak\n91\n```\nNow the chart:\n```chart | Trend\n{\"type\":\"line\",\"da",
+      "panels": [
+        {
+          "id": "stat-1",
+          "kind": "stat",
+          "title": "PEAK_",
+          "source": "91"
+        }
+      ],
+      "caption": "Looking at the trend.\nNow the chart:"
+    },
+    {
+      "name": "while streaming, an open card shows and grows",
+      "streaming": true,
+      "text": "Here is who he is.\n```card | Subject\nIvan Vanko\nBorn: 1968\nRo",
+      "panels": [
+        {
+          "id": "card-1",
+          "kind": "card",
+          "title": "SUBJECT_",
+          "source": "Ivan Vanko\nBorn: 1968\nRo"
+        }
+      ],
+      "caption": "Here is who he is."
+    },
+    {
+      "name": "while streaming, an open image waits for its whole URL",
+      "streaming": true,
+      "text": "The photo:\n```image | Telescope\nhttps://archive.example/telesc",
+      "panels": [],
+      "caption": "The photo:"
+    },
+    {
+      "name": "a finished reply with an unclosed fence still shows the window",
+      "streaming": false,
+      "text": "Last one.\n```chart | Cut off\n{\"type\":\"bar\"}",
+      "panels": [
+        {
+          "id": "chart-1",
+          "kind": "chart",
+          "title": "CUT OFF_",
+          "source": "```chart\n{\"type\":\"bar\"}\n```"
+        }
+      ],
+      "caption": "Last one."
+    },
+    {
+      "name": "narration strips markdown furniture",
+      "streaming": false,
+      "text": "# Summary\n- **Bold** point\n- *soft* point\n1. First `code` step\n> quoted line\n\n\n\nTail.",
+      "panels": [],
+      "caption": "Summary\nBold point\nsoft point\nFirst code step\nquoted line\n\nTail."
+    },
+    {
+      "name": "a yes-or-no answer stages nothing",
+      "streaming": false,
+      "text": "Yes — it is 14:05 in Istanbul.",
+      "panels": [],
+      "caption": "Yes — it is 14:05 in Istanbul."
+    }
+  ]
+}

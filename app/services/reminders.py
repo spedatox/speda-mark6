@@ -60,7 +60,12 @@ class Reminders:
     async def open(self,db,owner,identity,spec,now,timezone_name):
         day=datetime.fromtimestamp(now,ZoneInfo(timezone_name)).date().isoformat()
         prior=await db.scalar(select(ReminderCycle).where(ReminderCycle.user_id==owner,ReminderCycle.reminder_id==identity,ReminderCycle.status=='open'))
-        if prior: return prior,False
+        if prior and prior.day==day: return prior,False
+        if prior:
+            # A question belongs to its own day. An unanswered or unconfirmed cycle
+            # from an earlier day expires so it can never silence later days.
+            prior.status='expired'; prior.closed_at=now; prior.version+=1
+            await db.flush()
         row=await db.scalar(select(ReminderCycle).where(ReminderCycle.user_id==owner,ReminderCycle.reminder_id==identity,ReminderCycle.day==day))
         if row: return row,False
         row=ReminderCycle(user_id=owner,reminder_id=identity,agent_id=spec['agent'],day=day,spec=spec,

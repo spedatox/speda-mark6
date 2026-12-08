@@ -312,6 +312,46 @@ export function captionOf(text: string): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
+/**
+ * How much of `text` is safe to render right now.
+ *
+ * While a turn is streaming, an odd number of ``` fences means the last one is
+ * still open — its body is half-written. Rendering that would mount a widget
+ * iframe (or a chart parser) against a truncated document on every chunk. So
+ * the reveal holds at the start of the open fence; everything before it, and
+ * every CLOSED block, still streams. This mirrors `safeTarget` in Message.tsx.
+ *
+ * Lives here rather than in VoiceMode.tsx so it can be exercised without React,
+ * and so SPEDA Go's port (`renderableReply`) is held to it by the shared
+ * `canvas_v1.json` fixture.
+ */
+export function renderable(text: string, streaming: boolean): string {
+  if (!streaming) return text
+  let idx = -1
+  let count = 0
+  for (let i = text.indexOf('```'); i !== -1; i = text.indexOf('```', i + 3)) {
+    count++
+    idx = i
+  }
+  if (count % 2 === 0) return text          // nothing is half-written
+
+  // An open fence. Whether to hold it back depends on WHAT is being written.
+  //
+  // Holding everything is what made the board pop into existence rather than
+  // assemble: a dossier card the model spends eight seconds writing was eight
+  // seconds of nothing, then a card. The presentation parsers were built
+  // forgiving exactly so that a window can be shown while it is still being
+  // typed and simply grow — which is the whole point of a board that is
+  // supposed to keep pace with a voice.
+  //
+  // The rest still waits, and has to: a chart spec or an HTML widget cut in
+  // half is not a partial render, it is a syntax error, and that is what a
+  // mounted iframe or a chart parser would be handed on every single chunk.
+  const nl = text.indexOf('\n', idx)
+  const info = text.slice(idx + 3, nl === -1 ? undefined : nl)
+  return STREAMS_LIVE.has(fenceKindOf(info)) ? text : text.slice(0, idx)
+}
+
 /** Does this reply want the workspace? A spoken answer with nothing staged does
  *  not — a yes, a no, the time. The orb keeps the screen and the words run
  *  along the bottom. One staged window and the board opens. */

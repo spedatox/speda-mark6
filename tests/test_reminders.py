@@ -35,7 +35,7 @@ async def test_tick_owner_clock_buttons_and_bound_answer_stop_pending_reasks(mem
     await bits.coordinator.shutdown()
 
 
-async def test_unknown_reminder_send_holds_across_next_day_and_other_owner(memory):
+async def test_unknown_reminder_send_holds_same_day_and_rejects_other_owner(memory):
     bits,gateway,delivery,calls=await channel(memory)
     reminders=Reminders(bits.coordinator,delivery); bits.coordinator.reminders=reminders
     await pair(gateway)
@@ -48,12 +48,35 @@ async def test_unknown_reminder_send_holds_across_next_day_and_other_owner(memor
         raise ProviderError('unknown','Lost acknowledgement')
     delivery.telegram=lost
     await delivery.drain(1)
-    assert (await reminders.ask(1,'sentinel','question',{'text':'Different wording'},now=now+86400))['status']=='already_open'
-    assert not (await reminders.tick(1,'sentinel',now=now+86400))['queued']
+    assert (await reminders.ask(1,'sentinel','question',{'text':'Different wording'},now=now+600))['status']=='already_open'
+    assert not (await reminders.tick(1,'sentinel',now=now+600))['queued']
     assert len(await reminders.list(1))==1 and sends==1
     with pytest.raises(CoordinationError): await reminders.answer(2,first['cycle_id'],'done','owner_api')
     await reminders.answer(1,first['cycle_id'],'done','owner_api',expected_version=1)
     assert (await reminders.list(1,history=True))[0]['via']=='owner_api'
+    await bits.coordinator.shutdown()
+
+
+async def test_unanswered_or_unconfirmed_cycle_never_silences_later_days(memory):
+    bits,gateway,delivery,calls=await channel(memory)
+    reminders=Reminders(bits.coordinator,delivery); bits.coordinator.reminders=reminders
+    await pair(gateway)
+    await reminders.save(1,'evening',{'text':'Did you train?','agent':'sentinel','max_asks':50,'every_minutes':5})
+    now=datetime(2026,10,26,18,tzinfo=timezone.utc).timestamp()
+    assert len((await reminders.tick(1,'sentinel',now=now))['queued'])==1
+    async def lost(*args): raise ProviderError('unknown','Lost acknowledgement')
+    real,delivery.telegram=delivery.telegram,lost
+    await delivery.drain(1)
+    assert (await delivery.list(1))[-1]['status']=='unknown'
+    delivery.telegram=real
+    for day in range(1,4):
+        result=await reminders.tick(1,'sentinel',now=now+day*86400)
+        assert len(result['queued'])==1, day
+        await delivery.drain(1)
+    history=await reminders.list(1,history=True,reminder_id='evening')
+    assert [r['status'] for r in history]==['expired']*3
+    assert len(await reminders.list(1))==1
+    assert len([c for c in calls if c[1]=='sendMessage'])==3
     await bits.coordinator.shutdown()
 
 
