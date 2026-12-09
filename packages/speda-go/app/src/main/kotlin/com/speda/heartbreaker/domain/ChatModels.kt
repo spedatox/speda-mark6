@@ -30,6 +30,8 @@ data class ToolBadge(
      * messages) is treated as 0, reproducing the stacked-on-top behaviour.
      */
     val afterChars: Int? = null,
+    /** Human label from the backend (app/core/tool_labels.py); null on older messages. */
+    val displayName: String? = null,
 )
 
 /** One step a delegated agent took, for the subagent panel (mirror of

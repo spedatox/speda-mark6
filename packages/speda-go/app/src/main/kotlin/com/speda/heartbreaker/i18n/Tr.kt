@@ -714,7 +714,7 @@ val Tr = AppStrings(
             "graph_path" to "Kod tabanı grafiği izleniyor",
             "graph_overview" to "Kod tabanı grafiği haritalanıyor",
         ),
-        usingTool = { toolName -> "${toolName.replace('_', ' ')} kullanılıyor" },
+        usingTool = { label -> "$label…" },
     ),
     hud = AppStrings.Hud(
         diag = "TANI",

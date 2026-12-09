@@ -11,26 +11,38 @@ import org.junit.Test
 class ToolStatusTest {
 
     @Test
-    fun formatToolName_strips_mcp_framing_and_adjacent_duplicates() {
-        assertEquals("google tasks list", ToolStatus.formatToolName("mcp_google_tasks_tasks_list_1e78403006"))
-        assertEquals("Google tasks list", ToolStatus.displayName("mcp_google_tasks_tasks_list_1e78403006"))
-        assertEquals("google gmail search", ToolStatus.formatToolName("mcp_google_gmail_gmail_search_abcdef1234"))
-        assertEquals("microsoft outlook search", ToolStatus.formatToolName("mcp_microsoft_outlook_outlook_search_0123456789"))
-        assertEquals("tavily search", ToolStatus.formatToolName("mcp_tavily_tavily-search_deadbeef01"))
-        assertEquals("github list issues", ToolStatus.formatToolName("mcp__github__list_issues"))
-        assertEquals("memory lookup", ToolStatus.formatToolName("memory_lookup"))
-        assertEquals("my tool deadbeef01", ToolStatus.formatToolName("my_tool_deadbeef01"))
+    fun humanizeToolName_matches_backend_phrasing() {
+        // Same cases as tests/test_tool_labels.py — the three ports must agree.
+        assertEquals("List task lists", ToolStatus.humanizeToolName("tasks_list_lists"))
+        assertEquals("Create task", ToolStatus.humanizeToolName("tasks_create"))
+        assertEquals("List tasks", ToolStatus.humanizeToolName("tasks_list"))
+        assertEquals("Clear completed tasks", ToolStatus.humanizeToolName("tasks_clear_completed"))
+        assertEquals("Respond to event", ToolStatus.humanizeToolName("calendar_respond_to_event"))
+        assertEquals("Search repositories", ToolStatus.humanizeToolName("searchRepositories"))
+        assertEquals("Calendar freebusy", ToolStatus.humanizeToolName("calendar_freebusy"))
     }
 
     @Test
-    fun statusLabel_uses_formatted_name_for_mcp_tools() {
-        assertEquals(
-            "Using google tasks list",
-            ToolStatus.statusLabel("mcp_google_tasks_tasks_list_1e78403006", En),
-        )
-        assertEquals(
-            "google tasks list kullanılıyor",
-            ToolStatus.statusLabel("mcp_google_tasks_tasks_list_1e78403006", Tr),
-        )
+    fun formatToolName_strips_mcp_framing_and_phrases_verb_first() {
+        assertEquals("List task lists", ToolStatus.formatToolName("mcp_google_tasks_tasks_list_lists_0a2cf2f17a"))
+        assertEquals("List tasks", ToolStatus.formatToolName("mcp_google_tasks_tasks_list_1e78403006"))
+        assertEquals("Search gmail", ToolStatus.formatToolName("mcp_google_gmail_gmail_search_abcdef1234"))
+        assertEquals("Brave web search", ToolStatus.formatToolName("mcp_brave_search_brave_web_search_abcdef0123"))
+        assertEquals("List issues", ToolStatus.formatToolName("mcp__github__list_issues"))
+        assertEquals("Memory lookup", ToolStatus.formatToolName("memory_lookup"))
+    }
+
+    @Test
+    fun displayName_prefers_backend_label() {
+        val wire = "mcp_google_tasks_tasks_create_0a2cf2f17a"
+        assertEquals("Add a task", ToolStatus.displayName(ToolBadge(id = "1", name = wire, displayName = "Add a task")))
+        assertEquals("Create task", ToolStatus.displayName(ToolBadge(id = "1", name = wire)))
+    }
+
+    @Test
+    fun statusLabel_uses_display_name_for_mcp_tools() {
+        val tool = ToolBadge(id = "1", name = "mcp_google_tasks_tasks_list_1e78403006", displayName = "List tasks")
+        assertEquals("List tasks…", ToolStatus.statusLabel(tool, En))
+        assertEquals("List tasks…", ToolStatus.statusLabel(tool, Tr))
     }
 }

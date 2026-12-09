@@ -8,6 +8,7 @@ export interface ToolBadge {
   name: string
   input?: unknown    // arguments the model passed (what it searched/added/ran)
   result?: string    // truncated tool output
+  display_name?: string  // human label from the backend (app/core/tool_labels.py)
   // How many characters of `content` had streamed when this tool fired — lets
   // the renderer interleave it at the point it actually happened instead of
   // always stacking every tool before the text. Undefined (older stored

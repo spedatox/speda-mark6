@@ -157,6 +157,7 @@ object MessageJson {
         input = o["input"]?.takeUnless { it is JsonNull },
         result = o["result"].asStringOrNull(),
         afterChars = o["afterChars"].asIntOrNull(),
+        displayName = o["display_name"].asStringOrNull(),
     )
 
     private fun parseFile(o: JsonObject): FileMeta = FileMeta(
@@ -198,6 +199,7 @@ object MessageJson {
                 t.input?.let { put("input", it) }
                 t.result?.let { put("result", it) }
                 t.afterChars?.let { put("afterChars", it) }
+                t.displayName?.let { put("display_name", it) }
             })
         })
         m.subagents?.let { runs -> put("subagents", buildJsonArray {

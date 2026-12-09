@@ -886,7 +886,8 @@ class AgentOrchestrator:
                             if not any(t['id'] == tool_block.id for t in context.extra.get('display_tools', [])):
                                 yield SSEEvent(
                                     type=SSEEventType.TOOL,
-                                    data={"name": tool_block.name, "id": tool_block.id, 'input': tool_block.input},
+                                    data={"name": tool_block.name, "id": tool_block.id, 'input': tool_block.input,
+                                          "display_name": self._registry.display_name(tool_block.name)},
                                     session_id=context.session_id,
                                     request_id=context.request_id,
                                 )
@@ -935,7 +936,8 @@ class AgentOrchestrator:
                         if not any(t['id'] == tool_block.id for t in context.extra.get('display_tools', [])):
                             yield SSEEvent(
                                 type=SSEEventType.TOOL,
-                                data={"name": tool_block.name, "id": tool_block.id, 'input':tool_block.input},
+                                data={"name": tool_block.name, "id": tool_block.id, 'input':tool_block.input,
+                                      "display_name": self._registry.display_name(tool_block.name)},
                                 session_id=context.session_id,
                                 request_id=context.request_id,
                             )

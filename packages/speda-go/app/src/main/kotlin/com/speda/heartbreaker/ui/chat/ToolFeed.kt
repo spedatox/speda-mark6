@@ -166,7 +166,7 @@ private fun ToolRow(tool: ToolBadge, live: Boolean) {
             }
 
             // Humanized tool name — strips internal MCP prefix & hash suffix.
-            HbText(ToolStatus.displayName(tool.name), style = HbType.read.copy(fontSize = 13.5.sp), color = palette.text, maxLines = 1)
+            HbText(ToolStatus.displayName(tool), style = HbType.read.copy(fontSize = 13.5.sp), color = palette.text, maxLines = 1)
             if (arg != null) {
                 HbText(
                     arg,

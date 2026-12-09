@@ -330,6 +330,14 @@ class CapabilityRegistry:
                 ranked.append((-score, name))
         context.extra.setdefault('loaded_tools', set()).update(name for _, name in sorted(ranked)[:4])
 
+    def display_name(self, name: str) -> str:
+        """Human label for a tool call in client step cards, never the wire identity."""
+        from app.core.tool_labels import humanize_tool_name, mcp_display_name
+        original = self._mcp_original_names.get(name)
+        if original is not None:
+            return mcp_display_name(original, self._mcp_definitions.get(name))
+        return humanize_tool_name(name)
+
     def call_is_read_only(self, name, args):
         skill = self._skills.get(name)
         if skill is not None:

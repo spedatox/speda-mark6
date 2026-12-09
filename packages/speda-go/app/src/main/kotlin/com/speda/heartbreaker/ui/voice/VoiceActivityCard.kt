@@ -171,7 +171,7 @@ fun VoiceActivityCard(
                             ToolStepState.Done -> Mark(palette.green)
                         }
                         BasicText(
-                            AnnotatedString(ToolStatus.statusLabel(tool.name, t)),
+                            AnnotatedString(ToolStatus.statusLabel(tool, t)),
                             style = HbType.read.copy(fontSize = 13.sp, color = palette.text),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

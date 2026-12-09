@@ -714,7 +714,7 @@ val En = AppStrings(
             "graph_path" to "Tracing the codebase graph",
             "graph_overview" to "Mapping the codebase graph",
         ),
-        usingTool = { toolName -> "Using ${toolName.replace('_', ' ')}" },
+        usingTool = { label -> "$label…" },
     ),
     hud = AppStrings.Hud(
         diag = "DIAG",

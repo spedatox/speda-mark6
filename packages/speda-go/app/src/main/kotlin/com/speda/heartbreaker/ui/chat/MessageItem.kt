@@ -72,6 +72,7 @@ import com.speda.heartbreaker.domain.ChatMessage
 import com.speda.heartbreaker.domain.MarkdownPrep
 import com.speda.heartbreaker.domain.Role
 import com.speda.heartbreaker.domain.Segment
+import com.speda.heartbreaker.domain.ToolBadge
 import com.speda.heartbreaker.domain.ToolStatus
 import com.speda.heartbreaker.domain.buildSegments
 import com.speda.heartbreaker.domain.showTurnProgress
@@ -346,7 +347,7 @@ private fun AssistantRow(
                 // Suppressed while thinking panel above is already open and showing
                 // the live thinking text.
                 if (!showThinking || message.thinking.isNullOrEmpty()) {
-                    WorkingStatus(lastToolName = message.tools.lastOrNull()?.name, status = message.status)
+                    WorkingStatus(lastTool = message.tools.lastOrNull(), status = message.status)
                 }
             }
 
@@ -555,7 +556,7 @@ private fun rememberWaitingLine(phases: List<List<String>>): String {
  *  No orb: this is a text indicator, and an icon next to it just competed with
  *  the sweep for attention. The shimmer is the whole animation. */
 @Composable
-private fun WorkingStatus(lastToolName: String?, status: String?) {
+private fun WorkingStatus(lastTool: ToolBadge?, status: String?) {
     val palette = LocalHbPalette.current
     val t = LocalStrings.current
     val phases = t.message.thinkingPhases
@@ -569,7 +570,7 @@ private fun WorkingStatus(lastToolName: String?, status: String?) {
         status == "Thinking" ||
         status == "Düşünüyor" ||
         status.contains("token")
-    val real = if (!isGenericOrStall) status else if (lastToolName != null) ToolStatus.statusLabel(lastToolName, t) else null
+    val real = if (!isGenericOrStall) status else if (lastTool != null) ToolStatus.statusLabel(lastTool, t) else null
     val label = if (real != null) "$real…" else waiting
 
     // The sweep: a bright band riding a muted base, clipped to the glyphs.

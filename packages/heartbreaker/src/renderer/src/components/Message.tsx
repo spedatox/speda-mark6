@@ -9,7 +9,7 @@ import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import type { ChatMessage, FileMeta, ToolBadge, SubagentRun, ReportMeta } from '../lib/types'
 import { stepState } from '../lib/types'
-import { formatToolName } from '../lib/toolName'
+import { toolLabel } from '../lib/toolName'
 import { TurnError } from './TurnError'
 import { SubagentPanel } from './SubagentPanel'
 import { useSidePane } from './SidePane'
@@ -95,7 +95,7 @@ function isSearchTool(name: string): boolean {
 /* ── Tool disclosure — "Searched the web ▸" collapsible ─────────────────── */
 /* Per-tool detail: friendly name + what it did (input) + what came back (result). */
 function ToolDetail({ tool }: { tool: ToolBadge }) {
-  const name = formatToolName(tool.name)
+  const name = toolLabel(tool)
 
   // Pull the most meaningful fields out of the tool input.
   const inputRows: [string, string][] = []
@@ -180,9 +180,8 @@ export function toolSummary(tool: ToolBadge, t: Dict, running: boolean): { verb:
     case 'graph_overview': return { verb: running ? t.message.verbMappingGraph : t.message.verbMappedGraph }
     case 'Task':           return { verb: running ? t.message.verbDeploying : t.message.verbDeployed, target: str('description') || str('legionnaire') }
     default: {
-      const friendly = formatToolName(tool.name)
       if (isSearchTool(tool.name)) return { verb: running ? t.message.verbSearching : t.message.verbSearched, target: str('query') || str('question') }
-      return { verb: friendly.charAt(0).toUpperCase() + friendly.slice(1) }
+      return { verb: toolLabel(tool) }
     }
   }
 }
@@ -596,8 +595,8 @@ function buildSegments(fullText: string, tools: ToolBadge[], revealedLen: number
   return segments
 }
 
-function statusLabel(toolName: string, t: Dict): string {
-  return (t.message.toolStatus as Record<string, string>)[toolName] ?? t.message.usingTool(toolName)
+function statusLabel(tool: ToolBadge, t: Dict): string {
+  return (t.message.toolStatus as Record<string, string>)[tool.name] ?? t.message.usingTool(toolLabel(tool))
 }
 
 // How long one escalation band of `t.message.thinkingPhases` lasts, and how
@@ -638,7 +637,7 @@ function useWaitingLine(phases: string[][]): string {
 
 function WorkingStatus({ tools, status }: { tools: { id: string; name: string }[]; status?: string }) {
   const t = useT()
-  const lastTool = tools.length ? tools[tools.length - 1].name : null
+  const lastTool = tools.length ? tools[tools.length - 1] : null
   const waiting = useWaitingLine(t.message.thinkingPhases)
 
   // Real status only when an active tool is executing or reconnecting.
