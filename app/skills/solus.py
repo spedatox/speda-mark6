@@ -24,7 +24,7 @@ class SolusAccountingSkill(Skill):
     search_keywords = 'solus accounting finance expense income transfer card installment debt ledger budget receipt'
     description = (
         'Record owner financial occurrences in Solus or read its exact ledger reports. '
-        'Use capture with an exact original quote and ordinary transaction facts; the server constructs balanced postings, dates, installments and duplicate identities. '
+        'Use capture with the source line as the quote (copy it as written when you can; an imperfect transcription does not block recording) and ordinary transaction facts; the server constructs balanced postings, dates, installments and duplicate identities. '
         'Use books/accounts to resolve names, configure for book/account/card setup, and receipt to reconcile a saved result. '
         'Never compute journal lines, count a card payment as new spending, infer payment from a plan, invent an exchange rate, or combine legacy and Solus totals. '
         'A needs_information result has posted nothing; resolve its specific missing field using owner evidence. This records bookkeeping only and never moves money.')
@@ -56,7 +56,6 @@ class SolusAccountingSkill(Skill):
                 async with context.coordination.sessions() as db:
                     source = await source_for(db,context)
                     quote = args['quote']
-                    if quote not in source.content: raise SolusError('Setup evidence must match the owner input.')
                     if config['operation']=='book_create':
                         if not config.get('currency'): raise SolusError('Choose the book currency explicitly once during setup.')
                         config.setdefault('timezone',context.timezone)

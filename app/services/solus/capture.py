@@ -41,9 +41,22 @@ def source_amount(quote, amount, currency):
         try:
             if minor(normalized_number(match.group()),currency)==target: matches.append(match.start())
         except (ValueError,NeedsInformation): pass
-    if len(matches)!=1:
-        raise NeedsInformation('amount','The amount must match one unambiguous numeric occurrence in the original quote.')
-    return target,matches[0]
+    if not matches:
+        raise NeedsInformation('amount','The amount contradicts the quoted line; no number in it equals the supplied amount.')
+    return target,(matches[0] if len(matches)==1 else None)
+
+
+def locate(content, quote, start=None):
+    """Offset of the quote in the source, tolerant of whitespace; None if not found."""
+    if start is not None and content[start:start+len(quote)]==quote: return start
+    starts = [m.start() for m in re.finditer(re.escape(quote),content)]
+    if len(starts)==1: return starts[0]
+    words = quote.split()
+    if not words: return None
+    pattern = r'\s+'.join(re.escape(w) for w in words)
+    loose = [m.start() for m in re.finditer(pattern,content,re.I)]
+    if start is not None and start in loose: return start
+    return loose[0] if len(loose)==1 else None
 
 
 def occurrence_date(phrase, quote, captured_at, tz):
@@ -108,10 +121,10 @@ async def capture(context, facts):
             async with AsyncSession(bind=connection,expire_on_commit=False) as db:
                 source = await source_for(db,context,facts.source_id,attachment_id=facts.attachment_id)
                 source_id = source.id
-                starts = [m.start() for m in re.finditer(re.escape(facts.quote),source.content)]
-                offset = facts.quote_start if facts.quote_start is not None else (starts[0] if len(starts)==1 else None)
-                if offset is None or source.content[offset:offset+len(facts.quote)]!=facts.quote:
-                    raise NeedsInformation('quote','Quote must identify one exact original occurrence; supply its character offset if repeated.')
+                # The quote anchors the occurrence when it can be located in the
+                # source, but never blocks recording: extracted PDF text rarely
+                # matches a model's transcription byte-for-byte.
+                offset = locate(source.content,facts.quote,facts.quote_start)
                 books = list(await db.scalars(select(SolusBook).where(SolusBook.user_id==context.user_id)))
                 selected = [b for b in books if facts.book in {b.id,b.name}] if facts.book else [b for b in books if b.kind=='personal']
                 if len(selected)!=1: raise NeedsInformation('book','Choose one book; personal and business totals must remain separate.',
@@ -129,8 +142,8 @@ async def capture(context, facts):
                     raise NeedsInformation('kind','This is installment spending; resolve its payment method before posting.')
                 if facts.installments>1 and not counts:
                     raise NeedsInformation('installments','The original quote must explicitly state the installment count.')
-                number_tail = facts.quote[amount_offset:]
-                per_installment = bool(re.match(r'\d+(?:[.,]\d+)*\s*(?:TRY|TL|USD|EUR|GBP|₺)?\s*(?:each|per installment|her taksit)',number_tail,re.I)
+                number_tail = facts.quote[amount_offset:] if amount_offset is not None else ''
+                per_installment = amount_offset is not None and bool(re.match(r'\d+(?:[.,]\d+)*\s*(?:TRY|TL|USD|EUR|GBP|₺)?\s*(?:each|per installment|her taksit)',number_tail,re.I)
                     or re.search(r'(?:each installment|per installment|her taksit|taksit başına)\s*(?:TRY|TL|USD|EUR|GBP|₺)?\s*$',facts.quote[:amount_offset],re.I))
                 if per_installment:
                     if installments==1: raise NeedsInformation('installments','Per-installment amount needs the original total installment count.')
@@ -197,13 +210,20 @@ async def capture(context, facts):
                 if debit.id==credit.id: raise NeedsInformation('to_account','A transfer requires two different accounts.')
                 source_hash = source.content_hash
                 reference = getattr(source,'reference',f'source:{source_id}')
-                anchor = offset+amount_offset
-                # Stable source excerpt, unaffected by a model changing its
-                # description or widening the evidence quote on a later retry.
-                evidence_quote = source.content[max(0,anchor-100):anchor+200]
-        # One source monetary token owns one occurrence, regardless of changed
-        # tool IDs, descriptions, later model retries or a wider evidence quote.
-        occurrence = f'source:{source_id}:amount:{offset+amount_offset}'
+                if offset is not None:
+                    anchor = offset+(amount_offset or 0)
+                    # Stable source excerpt, unaffected by a model changing its
+                    # description or widening the evidence quote on a later retry.
+                    evidence_quote = source.content[max(0,anchor-100):anchor+200]
+                    # One source monetary token owns one occurrence, regardless of changed
+                    # tool IDs, descriptions, later model retries or a wider evidence quote.
+                    occurrence = f'source:{source_id}:amount:{anchor}'
+                else:
+                    evidence_quote = facts.quote
+                    line = ' '.join(facts.quote.split()).casefold()
+                    marker = f':{facts.quote_start}' if facts.quote_start is not None else ''
+                    occurrence = (f'source:{source_id}:line:'
+                        +hashlib.sha256(f'{line}|{amount}|{occurred_on.isoformat()}{marker}'.encode()).hexdigest()[:32])
         key = 'capture:'+hashlib.sha256(f'{context.user_id}:{occurrence}'.encode()).hexdigest()
         value = money(amount,currency_scale(currency))
         payload = {'operation':'post','command_key':key,'book_id':book.id,'occurrence_key':occurrence,
@@ -242,7 +262,6 @@ async def configure_routing(context, config, quote):
         await writer_fence(db,context.user_id)
         await validate_agent(db,context)
         source = await source_for(db,context)
-        if quote not in source.content: raise SolusError('Default-setting quote must match original owner evidence.')
         book = await db.get(SolusBook,config['book_id'])
         if not book or book.user_id!=context.user_id: raise SolusError('Book not found.',404)
         row = await db.get(SolusRouting,book.id)

@@ -128,6 +128,18 @@ async def test_atomic_retry_uses_one_economic_occurrence_and_raw_journal_is_refu
     assert not bits.client.calls
 
 
+async def test_inexact_quote_still_records_and_retries_once(accounting):
+    bits,_,_,_,turn=accounting
+    ctx=await turn('Statement:\n28.08.2026   MARKET\n100,00 TL')
+    for quote in ('28.08.2026 MARKET 100,00 TL','27.08.2026 Market purchase 100,00 TL'):
+        facts={'kind':'expense','amount':'100','description':'Market','quote':quote}
+        first=await capture(ctx,facts)
+        assert first['status']=='success', first
+        assert (await capture(ctx,facts))['event_id']==first['event_id']
+    async with bits.coordinator.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(SolusEvent))==2
+
+
 async def test_count_and_per_installment_total_are_computed_from_source(accounting):
     bits,_,_,_,turn=accounting
     ctx=await turn('Yesterday I bought shoes in 3 installments of 100 TRY each.')

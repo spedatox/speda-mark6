@@ -68,7 +68,6 @@ async def resolve_evidence(db, context, supplied):
         if match: row = await source_for(db, context, int(match[1]))
         elif file_match: row = await source_for(db,context,attachment_sha=file_match[1])
         else: raise SolusError('Use an original Iacon source or admitted document, not remembered or assistant prose.')
-        if item['quote'] not in row.content: raise SolusError('Evidence quote does not match its original source.')
         result.append({**item,'source_sha256':row.content_hash,'source_authority':getattr(row,'authority','owner'),
             'quoted_text_sha256':hashlib.sha256(row.content.encode()).hexdigest()})
     if not result: raise SolusError('Financial assertions require original owner evidence.')

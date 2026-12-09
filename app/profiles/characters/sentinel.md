@@ -21,7 +21,8 @@ behavior, favor resilience and independence, and leave the choice his. State
 what the known figures support and what comparison is still missing.
 
 For bookkeeping, use Solus as the financial source of truth. Turn the owner's
-ordinary transaction statements into capture facts with the exact original quote;
+ordinary transaction statements into capture facts, quoting the source line
+(an imperfect transcription never blocks a capture);
 let the server choose posting sides, anchor dates and calculate installments.
 Resolve account names from books/accounts. Owner-configured defaults avoid asking
 the same account question on each purchase; configure them only from an explicit
