@@ -1,5 +1,6 @@
 """Interpret a proposal from a scoped mail watch before committing a delivery."""
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -8,6 +9,26 @@ from sqlalchemy import select
 from app.models.automation import AttentionItem, Automation
 from app.services.coordination_budget import digest, insert_for
 from app.services.open_loops import THREAD_TAG
+
+
+logger = logging.getLogger(__name__)
+
+
+def final_object(text):
+    """The last JSON object carrying a disposition. The prompt asks the agent to *end* with one,
+    so reasoning or a code fence may precede it."""
+    text = str(text or "")
+    decoder = json.JSONDecoder()
+    position = text.rfind("{")
+    while position >= 0:
+        try:
+            value, _ = decoder.raw_decode(text, position)
+        except ValueError:
+            value = None
+        if isinstance(value, dict) and "disposition" in value:
+            return value
+        position = text.rfind("{", 0, position)
+    return None
 
 
 def is_attention_watch(payload):
@@ -42,11 +63,10 @@ async def disposition(db, run, proposal, *, now=None):
     block = await delivery_block(db, run.user_id, run.policy["trigger_payload"], run.created_at, now=now)
     if block:
         return "", block
-    try:
-        candidate = json.loads(proposal)
-    except ValueError:
-        return "", "invalid_disposition"
-    if not isinstance(candidate, dict):
+    candidate = final_object(proposal)
+    if candidate is None:
+        logger.warning("attention_invalid_disposition", extra={"run_id": getattr(run, "id", None),
+                                                               "tail": str(proposal)[-400:]})
         return "", "invalid_disposition"
     if candidate.get("disposition") == "silent":
         return "", "silent"

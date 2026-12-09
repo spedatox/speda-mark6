@@ -243,3 +243,12 @@ async def test_inbox_run_posts_the_alive_notice_into_the_loop_conversation(memor
             ['attention_disposition', 'run_stopped'])))]
     assert texts == ['Doomlid II is on its way.'], events  # tag removed, posted where the lid was discussed
     await bits.coordinator.shutdown()
+
+
+def test_disposition_is_read_from_the_end_of_reasoning_or_a_fence():
+    from app.services.watch_attention import final_object
+    text = ('I checked the calendar {no conflicts}.\n```json\n{"disposition": "notify", "notice": "Lid shipped", '
+            '"source_ids": ["m1"], "meta": {"x": 1}}\n```')
+    assert final_object(text)["notice"] == "Lid shipped"
+    assert final_object('{"disposition":"silent"}') == {"disposition": "silent"}
+    assert final_object('No JSON at all') is None
