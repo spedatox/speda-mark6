@@ -229,6 +229,8 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     from app.services.projects import Projects
     projects = Projects(AsyncSessionLocal, coordinator, settings)
     coordinator.projects = projects
+    from app.services.github_access import GitHubAccess
+    coordinator.github = GitHubAccess(settings)
     await projects.cloud.recover()
     from app.services.project_release import ProjectRelease
     await ProjectRelease(projects).recover()

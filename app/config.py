@@ -151,6 +151,10 @@ class Settings(BaseSettings):
     optimus_github_commit_email: str = ""
     optimus_github_share_with: str = ""
     optimus_github_public_forks_in_chat: bool = False
+    optimus_github_app_id: str = Field(default='', description='App ID or client ID of the Optimus GitHub App. With its private key, Optimus reads through short-lived installation tokens instead of the personal token.')
+    optimus_github_app_private_key: SecretStr = Field(default=SecretStr(''), description='PEM private key of the Optimus GitHub App. Escaped \\n line breaks are accepted.')
+    optimus_github_mirror_root: str = Field(default='', description='Directory for Optimus repository mirrors. Empty uses github-mirrors under the project state root.')
+    optimus_github_mirror_fetch_seconds: int = Field(default=60, description='Minimum seconds between automatic mirror fetches of one repository; a read can still ask for a refresh.')
 
     # Auth
     speda_api_key: str = "dev-key"

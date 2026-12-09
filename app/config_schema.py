@@ -31,7 +31,7 @@ def group_for(key):
 
 
 def secret_field(key):
-    return key=='database_url' or any(word in key for word in ('api_key','secret','password','passphrase','token'))
+    return key=='database_url' or any(word in key for word in ('api_key','secret','password','passphrase','token','private_key'))
 
 
 def catalog():
