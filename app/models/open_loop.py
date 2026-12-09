@@ -32,6 +32,26 @@ class OpenLoop(Base):
     updated_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
 
 
+class MailFollowUp(Base):
+    """A check-back the agent asked for on important mail. Fired by the inbox watch's own n8n poll
+    (no internal scheduler): when due, it returns to the agent with the thread's current history."""
+    __tablename__ = "native_mail_followups"
+    __table_args__ = (UniqueConstraint("user_id", "source_key"), Index("ix_mail_followups_due", "user_id", "state", "due_at"))
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    automation_id: Mapped[int] = mapped_column(ForeignKey("native_automations.id"))
+    source_key: Mapped[str] = mapped_column(String(160))         # thread:<hash> or message:<hash>
+    thread_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    session_id: Mapped[int | None] = mapped_column(ForeignKey("sessions.id"), nullable=True)
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    about: Mapped[str] = mapped_column(Text, default="")
+    due_at: Mapped[datetime] = mapped_column()
+    state: Mapped[str] = mapped_column(String(16), default="pending")  # pending | fired
+    fired_count: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+
+
 class MailTriage(Base):
     """Why an inbox message was escalated or dropped. Kept for measuring recall and noise."""
     __tablename__ = "native_mail_triage"

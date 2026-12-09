@@ -187,12 +187,21 @@ class MailWatches:
                     if len(found)>=body.max_results:
                         page_complete=index==len(items)-1; partial=partial or not page_complete; break
         decisions={}
+        if inbox:
+            # Due follow-ups ride this poll as pseudo-messages: n8n stays the only clock.
+            async with self.sessions() as db:
+                found.extend(await self.open_loops.due_follow_ups(db,owner,row.id))
         if inbox and found:
             # Model failure raises: nothing is seen or acknowledged, the next poll retries.
             try: decisions=await self.open_loops.triage(owner,row.agent_id,row.timezone,found)
             except CoordinationError: raise
             except Exception as exc:
                 raise CoordinationError('inbox_triage','Inbox triage did not finish; nothing was marked seen',503) from exc
+            if provider=='google':
+                kept=[m for m in found if (decisions.get(m['id']) or {}).get('relevant')]
+                histories=await self.histories(read,kept)
+                for m in kept:
+                    if histories.get(m['id']): decisions[m['id']]['history']=histories[m['id']]
         # Recheck account and grants after network reads, before admitting data.
         current=await self.binding(owner,row.agent_id,provider)
         if current!=binding: raise CoordinationError('mail_account_changed','Mailbox changed during scan; nothing was acknowledged',409)
@@ -237,6 +246,47 @@ class MailWatches:
                          'to':header.get('to',''),'snippet':str(data.get('snippet',''))})
         return sent
 
+    async def histories(self,read,kept,*,per_message=5,budget=5000):
+        """Earlier mail around each kept message, read or unread: its thread and recent mail from the
+        same sender. Best effort and bounded; a failed read only means less history."""
+        result={}; used=0
+        async def meta(identity):
+            data=await read('/messages/'+identity,params={'format':'metadata','metadataHeaders':['From','Subject','Date']})
+            return data
+        def item(data):
+            header={str(v.get('name','')).lower():str(v.get('value','')) for v in data.get('payload',{}).get('headers',[]) if isinstance(v,dict)}
+            return {'from':header.get('from','')[:80],'subject':header.get('subject','')[:140],'date':header.get('date','')[:40],
+                    'snippet':' '.join(str(data.get('snippet','')).split())[:160],'_at':int(data.get('internalDate') or 0)}
+        try:
+            async with asyncio.timeout(20):
+                for m in kept[:5]:
+                    items={}
+                    thread=m.get('thread_id')
+                    if thread and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',thread):
+                        data=await read('/threads/'+thread,params={'format':'metadata','metadataHeaders':['From','Subject','Date']})
+                        for msg in data.get('messages',[])[-8:]:
+                            if isinstance(msg,dict) and msg.get('id')!=m['id']: items[msg.get('id')]=item(msg)
+                    sender=m.get('from_email','')
+                    if re.fullmatch(r'[A-Za-z0-9.!#$%&*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}',sender):
+                        listing=await read('/messages',params={'q':'from:'+sender+' newer_than:90d','maxResults':6})
+                        for ref in listing.get('messages',[])[:6]:
+                            identity=ref.get('id') if isinstance(ref,dict) else None
+                            if (not isinstance(identity,str) or identity==m['id'] or identity in items
+                                    or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',identity) or len(items)>=per_message+3): continue
+                            items[identity]=item(await meta(identity))
+                    # Newest first, then fit the shared budget so the mail bodies keep their room.
+                    chosen=[]
+                    for entry in sorted(items.values(),key=lambda e:e['_at'],reverse=True)[:per_message]:
+                        entry.pop('_at',None)
+                        cost=len(json.dumps(entry,ensure_ascii=False).encode())
+                        if used+cost>budget: break
+                        used+=cost; chosen.append(entry)
+                    if chosen: result[m['id']]=chosen
+        except Exception:
+            # Keep what was gathered; history is context, not a condition for delivery.
+            pass
+        return result
+
     async def apply_triage(self,db,owner,row,provider,binding,messages,decisions,sent):
         """Keep relevant mail for the attention run; record dropped mail as seen with its reason."""
         from app.models.open_loop import MailTriage
@@ -255,6 +305,8 @@ class MailWatches:
                     generation=binding['generation'],message_id=m['id']).on_conflict_do_nothing())
                 continue
             m=dict(m,triage_reason=d['reason'])
+            if d.get('history'): m['history']=d['history']
+            if m.get('kind')=='follow_up': await self.open_loops.mark_fired(db,[m['follow_up_id']])
             if loop:
                 m['open_loop']={'id':loop.id,'title':loop.title,'waiting_on':loop.waiting_on,'detail':loop.detail,
                     'agent':loop.agent_id,'session_id':loop.session_id,'since':loop.created_at.date().isoformat()}

@@ -1039,9 +1039,21 @@ class Coordinator:
                         raise CoordinationError("inactive_run", "Run stopped before final delivery")
                     from app.services.watch_attention import disposition, is_attention_watch
                     if step.operation_id == "owner" and context.triggered_by == "n8n" and is_attention_watch(trigger):
+                        raw_proposal = text
                         text, decision = await disposition(db, active, text)
                         await self.event(db, room, "attention_disposition", "system",
                                          {"disposition": decision}, run_id, step.id)
+                        if (trigger.get("inbox") is True and decision in {"notify", "ask", "digest", "would_notify",
+                                "would_ask", "would_digest"} and getattr(self, "open_loops", None)):
+                            # Important mail gets a check-back the agent asked for; the inbox poll fires it.
+                            from app.services.watch_attention import final_object
+                            proposal = final_object(raw_proposal) or {}
+                            sources = proposal.get("source_ids") if isinstance(proposal.get("source_ids"), list) else []
+                            due = await self.open_loops.schedule_follow_up(db, run.user_id, trigger,
+                                                                           proposal.get("follow_up"), sources)
+                            if due:
+                                await self.event(db, room, "follow_up_scheduled", "system",
+                                                 {"due_at": due.isoformat(timespec="minutes")}, run_id, step.id)
                     if (step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip()
                             and trigger.get("include_attention_digest") and context.output_mode == "push"):
                         from app.services.watch_attention import active_items

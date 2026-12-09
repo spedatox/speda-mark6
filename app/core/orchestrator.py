@@ -521,7 +521,16 @@ class AgentOrchestrator:
                             "Your notice is posted into that conversation, so write it as the natural next message there: "
                             "connect the mail to what was discussed, using the owner's own names for things, without "
                             "re-introducing the topic or quoting the loop record. Say what changed and what, if anything, "
-                            "the owner should do next. A message triage kept that does not need the owner soon is silent."
+                            "the owner should do next. A message triage kept that does not need the owner soon is silent. "
+                            "A message's history lists earlier mail in its thread and recent mail from the same sender, "
+                            "read or unread. Use it the way someone who remembers those emails would: connect the new "
+                            "message to what was said before, and cite earlier mail by date when it matters. "
+                            "For something important that can still slip (a deadline, a reply or document the owner "
+                            "owes, a payment, a renewal), add \"follow_up\": {\"after_hours\": <1-720>, \"about\": "
+                            "\"<what to check>\"} to the JSON so you check back. An item with kind follow_up is that "
+                            "check: read its history (the owner's own replies appear there) and stay silent if it is "
+                            "done; otherwise nudge briefly in the same conversation and schedule another follow_up if "
+                            "it still matters."
                         )
                 elif context.output_mode == 'push':
                     stable += (

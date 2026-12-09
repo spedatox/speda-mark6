@@ -252,3 +252,85 @@ def test_disposition_is_read_from_the_end_of_reasoning_or_a_fence():
     assert final_object(text)["notice"] == "Lid shipped"
     assert final_object('{"disposition":"silent"}') == {"disposition": "silent"}
     assert final_object('No JSON at all') is None
+
+
+async def test_kept_mail_carries_thread_and_sender_history_read_or_unread(memory):
+    bits, manager, service, loops, row, body = await inbox_watcher(memory)
+
+    def meta(identity, subject, date, at):
+        return {'id': identity, 'snippet': subject + ' text', 'internalDate': str(at), 'payload': {'headers': [
+            {'name': 'From', 'value': 'Prof <prof@uni.example>'}, {'name': 'Subject', 'value': subject},
+            {'name': 'Date', 'value': date}]}}
+
+    async def get(provider, path, token, **kwargs):
+        q = kwargs.get('params', {}).get('q', '')
+        if path == '/messages':
+            if 'in:sent' in q:
+                return {'messages': []}
+            if q.startswith('from:prof@uni.example'):
+                return {'messages': [{'id': 'new'}, {'id': 'old2'}]}
+            return {'messages': [{'id': 'new'}]}
+        if path == '/threads/t1':
+            return {'messages': [meta('old1', 'Bonus announcement', 'Nov 11', 1), meta('new', 'Reminder', 'Dec 1', 3)]}
+        if path == '/messages/old2':
+            return meta('old2', 'Coursera assignment', 'Nov 5', 0)
+        return gmail_message('new', 't1', 'Prof <prof@uni.example>', 'Reminder', 'Send the certificate')
+
+    async def ask(*args, **kwargs):
+        return {'decisions': [{'id': 'new', 'relevant': True, 'loop_id': None, 'reason': 'Course bonus'}]}
+
+    service.get, loops._ask = get, ask
+    observed = await service.scan(1, 'google', body)
+    history = observed['messages'][0]['history']
+    assert [h['subject'] for h in history] == ['Bonus announcement', 'Coursera assignment']  # newest first
+    assert all('_at' not in h for h in history)
+    await bits.coordinator.shutdown()
+
+
+async def test_important_mail_schedules_a_follow_up_that_the_next_poll_fires(memory):
+    from sqlalchemy import update as sql_update
+    from app.models.open_loop import MailFollowUp
+    from app.schemas.mail import MailSeenRequest
+    from app.schemas.trigger import TriggerRequest
+    bits, manager, service, loops, row, body = await inbox_watcher(memory)
+    state = {'thread': []}
+
+    async def get(provider, path, token, **kwargs):
+        q = kwargs.get('params', {}).get('q', '')
+        if path == '/messages':
+            if 'in:sent' in q or q.startswith('from:'):
+                return {'messages': []}
+            return {'messages': [] if state.get('drained') else [{'id': 'cert'}]}
+        if path.startswith('/threads/'):
+            return {'messages': state['thread']}
+        return gmail_message('cert', 'thread-cert', 'Prof <prof@uni.example>', 'Send your certificate', 'Email it to me')
+
+    async def ask(*args, **kwargs):
+        return {'decisions': [{'id': 'cert', 'relevant': True, 'loop_id': None, 'reason': 'Bonus points need the certificate'}]}
+
+    service.get, loops._ask = get, ask
+    observed = await service.scan(1, 'google', body)
+    bits.client.script = [reply('Checked.\n{"disposition":"notify","notice":"Send Prof the certificate for the 10 points.",'
+                                '"source_ids":["cert"],"follow_up":{"after_hours":48,"about":"Did Ahmet email the certificate?"}}')]
+    accepted = await bits.coordinator.automations.admissions.start(1, 'sentinel', TriggerRequest(payload={
+        'automation_key': row.public_key, 'automation_revision': 1, 'data': {'fingerprint': observed['fingerprint']}},
+        output_mode='push', idempotency_key='cert-firing'))
+    await bits.coordinator.live[accepted['run_id']]
+    await service.acknowledge(1, 'google', MailSeenRequest(automation_key=row.public_key, automation_revision=1,
+                                                           fingerprint=observed['fingerprint'], message_ids=['cert']))
+    async with memory.sessions() as db:
+        follow = await db.scalar(select(MailFollowUp))
+    assert follow.state == 'pending' and follow.thread_id == 'thread-cert' and 'certificate' in follow.about
+
+    state['drained'] = True
+    assert (await service.scan(1, 'google', body))['count'] == 0  # not due yet
+    async with memory.sessions() as db, db.begin():
+        await db.execute(sql_update(MailFollowUp).values(due_at=datetime.utcnow() - timedelta(minutes=1)))
+    state['thread'] = [{'id': 'mine', 'snippet': 'Attached is my certificate', 'internalDate': '9', 'payload': {
+        'headers': [{'name': 'From', 'value': 'Ahmet <me@example>'}, {'name': 'Subject', 'value': 'Re: Send your certificate'}]}}]
+    due = await service.scan(1, 'google', body)
+    item = due['messages'][0]
+    assert item['kind'] == 'follow_up' and item['history'][0]['snippet'] == 'Attached is my certificate'
+    async with memory.sessions() as db:
+        assert (await db.get(MailFollowUp, follow.id)).state == 'fired'
+    await bits.coordinator.shutdown()

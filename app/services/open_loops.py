@@ -19,7 +19,7 @@ from sqlalchemy import select, update
 
 from app.models.client_compat import HiddenMessage
 from app.models.message import Message
-from app.models.open_loop import OpenLoop
+from app.models.open_loop import MailFollowUp, OpenLoop
 from app.services.coordination_budget import digest, insert_for
 from app.services.memory_store import source_text
 
@@ -219,6 +219,10 @@ class OpenLoops:
         by_thread = {l.thread_id: l for l in loops if l.thread_id}
         decisions, ask = {}, []
         for m in messages:
+            if m.get("kind") == "follow_up":
+                decisions[m["id"]] = {"relevant": True, "loop": None, "basis": "followup",
+                                      "reason": "Scheduled follow-up is due"}
+                continue
             loop = by_thread.get(m.get("thread_id"))
             if loop:
                 decisions[m["id"]] = {"relevant": True, "loop": loop, "basis": "thread",
@@ -273,6 +277,9 @@ class OpenLoops:
             loop = m.get("open_loop") if isinstance(m, dict) else None
             if isinstance(loop, dict) and type(loop.get("session_id")) is int and loop["session_id"] not in sessions:
                 sessions.append(loop["session_id"])
+            hint = m.get("session_id_hint") if isinstance(m, dict) else None
+            if type(hint) is int and hint not in sessions:
+                sessions.append(hint)
         posted = []
         for session_id in sessions[:2]:
             room_id = await self.post_into_session(coordinator, db, owner, session_id, text, agent_id, step_id,
@@ -285,3 +292,53 @@ class OpenLoops:
             await db.execute(update(OpenLoop).where(OpenLoop.user_id == owner, OpenLoop.id.in_(loop_ids))
                              .values(last_mail_at=datetime.utcnow()))
         return posted
+
+    # ---- follow-ups ----------------------------------------------------------------
+
+    async def due_follow_ups(self, db, owner, automation_id, *, now=None, limit=3):
+        """Due check-backs as pseudo-messages; the inbox watch's own poll is the clock."""
+        now = now or datetime.utcnow()
+        rows = list(await db.scalars(select(MailFollowUp).where(MailFollowUp.user_id == owner,
+            MailFollowUp.automation_id == automation_id, MailFollowUp.state == "pending",
+            MailFollowUp.due_at <= now).order_by(MailFollowUp.due_at).limit(limit)))
+        return [{"id": f"followup:{r.id}:{r.fired_count + 1}", "kind": "follow_up", "follow_up_id": r.id,
+                 "thread_id": r.thread_id or "", "from": "Scheduled follow-up", "from_email": "",
+                 "subject": r.subject, "date": r.created_at.isoformat(timespec="minutes"),
+                 "snippet": r.about[:500], "body": "Follow-up you scheduled: " + r.about,
+                 "session_id_hint": r.session_id} for r in rows]
+
+    async def mark_fired(self, db, ids):
+        if ids:
+            await db.execute(update(MailFollowUp).where(MailFollowUp.id.in_(ids)).values(
+                state="fired", fired_count=MailFollowUp.fired_count + 1, updated_at=datetime.utcnow()))
+
+    async def schedule_follow_up(self, db, owner, trigger, request, source_ids, session_id=None):
+        """Store the agent's request to check back. One pending follow-up per thread; a newer request
+        replaces the earlier one."""
+        if not isinstance(request, dict):
+            return None
+        hours, about = request.get("after_hours"), clip(request.get("about"), 1000)
+        if type(hours) is not int or not 1 <= hours <= 24 * 30 or not about:
+            return None
+        from app.models.automation import Automation
+        watch = await db.scalar(select(Automation).where(Automation.user_id == owner,
+                                                         Automation.public_key == trigger.get("automation_key")))
+        messages = {m.get("id"): m for m in (trigger.get("event_data") or {}).get("messages", []) if isinstance(m, dict)}
+        source = next((messages[i] for i in source_ids if i in messages), None)
+        if watch is None or source is None:
+            return None
+        thread = source.get("thread_id") or None
+        key = "thread:" + digest(thread)[:40] if thread else "message:" + digest(source["id"])[:40]
+        loop = source.get("open_loop") or {}
+        session = session_id or (loop.get("session_id") if type(loop.get("session_id")) is int else None)             or (source.get("session_id_hint") if type(source.get("session_id_hint")) is int else None)
+        now = datetime.utcnow()
+        values = dict(automation_id=watch.id, thread_id=thread, session_id=session,
+                      subject=clip(source.get("subject"), 300), about=about, due_at=now + timedelta(hours=hours),
+                      state="pending", updated_at=now)
+        existing = await db.scalar(select(MailFollowUp).where(MailFollowUp.user_id == owner, MailFollowUp.source_key == key))
+        if existing:
+            for field, value in values.items():
+                setattr(existing, field, value)
+        else:
+            db.add(MailFollowUp(user_id=owner, source_key=key, created_at=now, **values))
+        return values["due_at"]
