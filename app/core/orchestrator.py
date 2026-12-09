@@ -388,7 +388,9 @@ class AgentOrchestrator:
                 cues = "calendar events booking schedule " + cues
             self._registry.preload_reads(context, cues)
             if (context.triggered_by in ("user", "n8n") and getattr(context, "task_role", None) != "worker"
-                    and not getattr(context, "parent_step_id", None)):
+                    and not getattr(context, "parent_step_id", None)
+                    # A calendar-writing mail run must ground creation in its own explicit lookup.
+                    and context.trigger_payload.get("mail_calendar_create") is not True):
                 # Know the situation before speaking: calendar and body, through normal authorization.
                 if getattr(self, "_situation", None) is None:
                     from app.services.situation import Situation
