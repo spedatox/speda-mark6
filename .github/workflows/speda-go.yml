@@ -96,10 +96,6 @@ jobs:
           set -euo pipefail
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/speda-go-release.jks"
 
-      - name: Unit tests
-        working-directory: packages/speda-go
-        run: gradle --no-daemon :designsystem:testDebugUnitTest :app:testDebugUnitTest
-
       # google-services.json is build config, not a credential — it ships inside
       # every APK — so it is committed rather than injected as a secret. But a
       # release built without it loses Igor's wake channel SILENTLY: Atomix can

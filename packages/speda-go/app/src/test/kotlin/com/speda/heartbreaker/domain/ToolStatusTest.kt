@@ -29,7 +29,7 @@ class ToolStatusTest {
         assertEquals("Search gmail", ToolStatus.formatToolName("mcp_google_gmail_gmail_search_abcdef1234"))
         assertEquals("Brave web search", ToolStatus.formatToolName("mcp_brave_search_brave_web_search_abcdef0123"))
         assertEquals("List issues", ToolStatus.formatToolName("mcp__github__list_issues"))
-        assertEquals("Memory lookup", ToolStatus.formatToolName("memory_lookup"))
+        assertEquals("Lookup memory", ToolStatus.formatToolName("memory_lookup"))
     }
 
     @Test

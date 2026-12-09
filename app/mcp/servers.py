@@ -20,6 +20,7 @@ Startup registration order (Entry 005 priority):
   12. Playwright     — NightCrawler browser automation (MUST run in isolated container)
 """
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -33,7 +34,8 @@ logger = logging.getLogger(__name__)
 
 # npx/uvx fetch the pinned package on the first spawn in a fresh container;
 # Notion took ~11s and Tavily ~20s cold on production, past the 15s default.
-STDIO_COLD_START_TIMEOUT = 90
+# Servers connect concurrently; 45s keeps boot inside the 75s release readiness window.
+STDIO_COLD_START_TIMEOUT = 45
 
 # Rule 9: retrieval tools are declared read-only so workers can use them in
 # parallel and turn preloading can surface them. Names verified against each
@@ -232,6 +234,7 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
     all_agents = frozenset({'speda', 'ultron', 'optimus', 'friday', 'atomix', 'scourge', 'sentinel', 'orion'})
     registry._configured_mcp = {server.server_name: server for server in servers}
     registry._mcp_startup_errors = {}
+    starting = []
     for server in servers:
         server.allowed_agents = all_agents if server.server_name != 'filesystem' else frozenset({'speda','optimus','scourge','orion'})
         server.allowed_users = frozenset({1})
@@ -239,11 +242,18 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
             continue
         if not (active or {}).get(server.server_name, True):
             continue
+        if server.transport == 'stdio':
+            server.connect_timeout = max(server.connect_timeout, STDIO_COLD_START_TIMEOUT)
+        if server.transport == 'stdio' and not isinstance(server, NotionMCPClient):
+            server.command = pin_builtin_command(server.command)
+        starting.append(server)
+    # Each client owns its lifetime task, so cold starts overlap: boot waits for the
+    # slowest server, not the sum of all of them (the release readiness window is 75s).
+    outcomes = await asyncio.gather(*(server.connect() for server in starting), return_exceptions=True)
+    for server, outcome in zip(starting, outcomes):
         try:
-            if server.transport == 'stdio':
-                server.connect_timeout = max(server.connect_timeout, STDIO_COLD_START_TIMEOUT)
-            if server.transport == 'stdio' and not isinstance(server, NotionMCPClient):
-                server.command = pin_builtin_command(server.command)
+            if isinstance(outcome, BaseException):
+                raise outcome
             await registry.register_mcp(server)
         except Exception as exc:
             registry._mcp_startup_errors[server.server_name] = 'Connection unavailable; verify credentials, exact package pin and isolated runtime'
