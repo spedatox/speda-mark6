@@ -152,7 +152,8 @@ jobs:
           if-no-files-found: error
   deploy:
     name: Deploy Renovated production
-    needs: [backend, clients, heartbreaker]
+    # Deploy as soon as the backend image exists; client builds don't gate it.
+    needs: backend
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
