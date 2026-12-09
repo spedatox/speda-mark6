@@ -31,6 +31,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# npx/uvx fetch the pinned package on the first spawn in a fresh container;
+# Notion took ~11s and Tavily ~20s cold on production, past the 15s default.
+STDIO_COLD_START_TIMEOUT = 90
+
+# Rule 9: retrieval tools are declared read-only so workers can use them in
+# parallel and turn preloading can surface them. Names verified against each
+# pinned server's live catalogue (notion-mcp-server 2.6.1, tavily-mcp 0.2.22).
+NOTION_READ_ONLY_TOOLS = frozenset({
+    'API-get-user', 'API-get-users', 'API-get-self', 'API-post-search',
+    'API-get-block-children', 'API-retrieve-a-block', 'API-retrieve-a-page',
+    'API-retrieve-a-page-property', 'API-retrieve-a-comment', 'API-query-data-source',
+    'API-retrieve-a-data-source', 'API-list-data-source-templates', 'API-retrieve-a-database',
+    'API-retrieve-page-markdown',
+})
+TAVILY_READ_ONLY_TOOLS = frozenset({'tavily_search', 'tavily_extract', 'tavily_crawl', 'tavily_map', 'tavily_research'})
+
 
 def pin_builtin_command(command):
     import json
@@ -49,7 +65,8 @@ def pin_builtin_command(command):
 class NotionMCPClient(MCPClient):
     def __init__(self, token_provider):
         self.token_provider = token_provider
-        super().__init__('notion', command=['npx','-y','@notionhq/notion-mcp-server'])
+        super().__init__('notion', command=['npx','-y','@notionhq/notion-mcp-server'],
+                         read_only_tools=NOTION_READ_ONLY_TOOLS, connect_timeout=STDIO_COLD_START_TIMEOUT)
         self.allowed_users = frozenset({1})
 
     async def connect(self):
@@ -87,7 +104,7 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
     if get_notion_credentials().get('access_token'):
         servers.append(build_notion_client((tokens or {}).get('notion')))
     else:
-        logger.warning("mcp_skip", extra={"server": "notion", "reason": "NOTION_API_KEY not set"})
+        logger.warning("mcp_skip", extra={"server": "notion", "reason": "Notion is not connected (no OAuth token or NOTION_API_KEY)"})
 
     if settings.brave_search_api_key:
         servers.append(
@@ -128,6 +145,7 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
                 transport="stdio",
                 command=["npx", "-y", "tavily-mcp"],
                 env={"TAVILY_API_KEY": settings.tavily_api_key},
+                read_only_tools=TAVILY_READ_ONLY_TOOLS,
             )
         )
     else:
@@ -222,12 +240,15 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
         if not (active or {}).get(server.server_name, True):
             continue
         try:
+            if server.transport == 'stdio':
+                server.connect_timeout = max(server.connect_timeout, STDIO_COLD_START_TIMEOUT)
             if server.transport == 'stdio' and not isinstance(server, NotionMCPClient):
                 server.command = pin_builtin_command(server.command)
             await registry.register_mcp(server)
         except Exception as exc:
             registry._mcp_startup_errors[server.server_name] = 'Connection unavailable; verify credentials, exact package pin and isolated runtime'
-            logger.warning('mcp_unavailable', extra={'server': server.server_name, 'error_type': type(exc).__name__})
+            logger.warning('mcp_unavailable', extra={'server': server.server_name, 'error_type': type(exc).__name__,
+                                                     'reason': str(exc)[:200]})
     if settings.mcp_connections_file:
         from app.mcp.configuration import load_connections
         for server in load_connections(settings.mcp_connections_file):
