@@ -2,6 +2,7 @@
 
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -46,7 +47,11 @@ DIAGNOSTICS = {
         "--grep=Accepted password for root ",
     ],
 }
-ACTIONS = HOST_COMMANDS | {"diagnostics", "service_logs", "restart_service", "security_response"}
+ACTIONS = HOST_COMMANDS | {"diagnostics", "service_logs", "restart_service", "security_response", "block_source"}
+IPTABLES = {4: "/usr/sbin/iptables", 6: "/usr/sbin/ip6tables"}
+BLOCK_CHAIN = "SPEDA-BANS"
+BLOCK_LIMIT = 512
+BLOCK_SECONDS = 86400
 ID = re.compile(r"[a-f0-9]{32}")
 
 # Run inside the live application container. The API credential stays there.
@@ -238,34 +243,45 @@ def canonical_hash(value):
                                     separators=(",", ":")).encode()).hexdigest()
 
 
-def protection_ports():
+def security_policy():
     policy_path = ROOT / 'security-policy.json'
     metadata = policy_path.lstat()
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_mode & 0o022 or metadata.st_size > 4096:
         raise ValueError('Automatic protection policy must be a root-owned private regular file.')
     policy = json.loads(policy_path.read_text())
     if not isinstance(policy, dict):
-        raise ValueError('Invalid bounded unused-port policy.')
+        raise ValueError('Invalid automatic protection policy.')
+    return policy
+
+
+def protection_ports():
+    policy = security_policy()
     ports = policy.get('unused_udp_ports', [])
     if not isinstance(ports, list) or len(ports) > 16 or any(type(p) is not int or not 1 <= p <= 65535 for p in ports):
         raise ValueError('Invalid bounded unused-port policy.')
     return sorted(set(ports))
 
 
+def maintenance_conflict(lock):
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 'Deployment or maintenance is in progress; no rules changed.'
+    if (DEPLOY / 'orion-spark.inhibit').exists():
+        return 'Production maintenance is in progress; no rules changed.'
+    return None
+
+
 def security_response(identity):
     """Enforce the root-owned list of explicitly unused UDP ports.
 
-    The automatic path accepts no model-selected commands, source-IP bans,
-    SSH changes, service shutdowns or global firewall enablement.
+    The automatic path accepts no model-selected commands, SSH changes,
+    service shutdowns or global firewall enablement.
     """
     protections = []
     with (DEPLOY / 'deployment.lock').open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return result('busy', reason='Deployment or maintenance is in progress; no rules changed.')
-        if (DEPLOY / 'orion-spark.inhibit').exists():
-            return result('busy', reason='Production maintenance is in progress; no rules changed.')
+        if conflict := maintenance_conflict(lock):
+            return result('busy', reason=conflict)
         try:
             ports = protection_ports()
         except (OSError, ValueError):
@@ -301,6 +317,138 @@ def security_response(identity):
         limitation='Host rules cannot prevent upstream link saturation. Provider mitigation must be verified separately.')
 
 
+def source_address(value):
+    """A canonical address string, so the broker never acts on an alias of what was admitted."""
+    if not isinstance(value, str) or len(value) > 45 or '%' in value:
+        return None
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    address = getattr(address, 'ipv4_mapped', None) or address
+    return address if str(address) == value else None
+
+
+def block_policy():
+    policy = security_policy()
+    allowed = policy.get('never_block', [])
+    seconds = policy.get('block_seconds', BLOCK_SECONDS)
+    if (not isinstance(allowed, list) or len(allowed) > 64 or any(not isinstance(n, str) for n in allowed)
+            or type(seconds) is not int or not 3600 <= seconds <= 7 * 86400):
+        raise ValueError('Invalid source-block policy.')
+    return [ipaddress.ip_network(network, strict=False) for network in allowed], seconds
+
+
+def ssh_peer(address):
+    """True when the address holds a live SSH session; None when that cannot be ruled out."""
+    sessions = run(['/usr/bin/ss', '-Htnp', 'state', 'established'], 5)
+    if sessions['status'] != 'ok' or sessions.get('truncated'):
+        return None
+    for line in sessions.get('stdout', '').splitlines():
+        # The peer precedes the users:(...) process column; the State column varies by ss version.
+        fields = line.split()
+        if len(fields) < 3 or '"sshd' not in fields[-1]:
+            continue
+        peer = fields[-2].rpartition(':')[0].strip('[]')
+        if source_address(peer) == address or source_address(peer.removeprefix('::ffff:')) == address:
+            return True
+    return False
+
+
+def recent_login(address):
+    """True when the address logged in over SSH in the last week; None when unknown."""
+    found = run(['/usr/bin/journalctl', '--no-pager', '--quiet', '--output=cat', '--since=7 days ago',
+                 '--identifier=sshd', '--identifier=sshd-session', '--lines=1',
+                 f'--grep=^Accepted [^ ]+ for [^ ]+ from {re.escape(str(address))} port '], 10)
+    if found['status'] == 'ok' and found.get('stdout', '').strip():
+        return True
+    # journalctl --grep exits 1 for a successful query with no matches.
+    if found['status'] == 'failed' and found.get('exit_code') == 1 and not found.get('stderr', '').strip():
+        return False
+    return None
+
+
+def iptables(binary, *argv):
+    return run([binary, '-w', '5', *argv], 10)['status'] == 'ok'
+
+
+def block_chain(binary):
+    """Create SPEDA-BANS and hook it ahead of UFW and Docker-published ports."""
+    if not iptables(binary, '-n', '-L', BLOCK_CHAIN) and not iptables(binary, '-N', BLOCK_CHAIN):
+        return None
+    hooked = []
+    for parent in ('INPUT', 'DOCKER-USER'):
+        if parent == 'DOCKER-USER' and not iptables(binary, '-n', '-L', parent):
+            continue
+        if not iptables(binary, '-C', parent, '-j', BLOCK_CHAIN) and not iptables(binary, '-I', parent, '1', '-j', BLOCK_CHAIN):
+            return None
+        hooked.append(parent)
+    return hooked
+
+
+def block_source(identity, value):
+    """Drop one public source that crossed a watchdog brute-force threshold, for a bounded time.
+
+    Never blocks private or reserved addresses, the owner's allowlist, a live SSH
+    peer, or a source with a successful SSH login in the last week. Rules live in
+    a dedicated chain outside UFW and expire by a transient timer; a reboot
+    clears both, so a mistaken block cannot outlive the host's uptime.
+    """
+    address = source_address(value)
+    if address is None:
+        return result('denied', reason='Invalid source address.')
+    if not address.is_global:
+        return result('skipped', address=value, reason='The address is not public; it was not blocked.')
+    try:
+        allowed, seconds = block_policy()
+    except (OSError, ValueError, TypeError):
+        return result('denied', address=value, reason='A valid root-owned automatic protection policy is required.')
+    if any(address in network for network in allowed):
+        return result('skipped', address=value, reason='The address is on the never-block list.')
+    peer, login = ssh_peer(address), recent_login(address)
+    if peer or login:
+        return result('skipped', address=value, owner_risk=True,
+            reason='It has a live SSH session.' if peer else 'It logged in over SSH successfully in the last 7 days.')
+    if peer is None or login is None:
+        return result('failed', address=value, reason='Owner SSH access from this address could not be ruled out.')
+    binary = IPTABLES[address.version]
+    with (DEPLOY / 'deployment.lock').open('a') as lock:
+        if conflict := maintenance_conflict(lock):
+            return result('busy', address=value, reason=conflict)
+        hooked = block_chain(binary)
+        if not hooked:
+            return result('failed', address=value, reason='The host block chain could not be installed.')
+        rule = ('-s', str(address), '-j', 'DROP')
+        changed = not iptables(binary, '-C', BLOCK_CHAIN, *rule)
+        if changed:
+            listing = run([binary, '-w', '5', '-S', BLOCK_CHAIN], 10)
+            if listing['status'] != 'ok' or len(listing.get('stdout', '').splitlines()) > BLOCK_LIMIT:
+                return result('failed', address=value, reason='The host block list is full; no rule added.')
+            if not iptables(binary, '-I', BLOCK_CHAIN, '1', *rule):
+                return result('failed', address=value, reason='The firewall rejected the block rule.')
+        if not iptables(binary, '-C', BLOCK_CHAIN, *rule):
+            return result('unconfirmed', address=value, reason='The block rule could not be verified.')
+        expiry = run(['/usr/bin/systemd-run', '--quiet', '--collect', f'--on-active={seconds}s',
+                      f'--unit=speda-unblock-{identity}', '/usr/bin/python3', SCRIPT, 'unblock', str(address)], 10)
+        if expiry['status'] != 'ok':
+            if changed:
+                iptables(binary, '-D', BLOCK_CHAIN, *rule)
+            return result('failed', address=value, reason='The block could not be given an expiry, so it was removed.')
+    return result('ok', address=value, state='blocked', changed=changed, chains=hooked,
+                  until=int(time.time()) + seconds)
+
+
+def unblock(value):
+    address = source_address(value)
+    if address is None:
+        raise SystemExit('Invalid source address.')
+    binary = IPTABLES[address.version]
+    rule = ('-s', str(address), '-j', 'DROP')
+    for _ in range(16):
+        if not iptables(binary, '-C', BLOCK_CHAIN, *rule) or not iptables(binary, '-D', BLOCK_CHAIN, *rule):
+            break
+
+
 def save(identity, reply):
     with closing(sqlite3.connect(ROOT / "receipts.sqlite3", timeout=30)) as db, db:
         row = db.execute("SELECT fingerprint FROM operations WHERE id=?", (identity,)).fetchone()
@@ -331,6 +479,8 @@ def supervised_operation(identity):
             reply = service_logs(request['service'])
         elif action == 'security_response':
             reply = security_response(identity)
+        elif action == 'block_source':
+            reply = block_source(identity, request['address'])
         else:
             reply = run(DIAGNOSTICS[request['diagnostic']], 10)
     except Exception:
@@ -418,6 +568,8 @@ def admit(request):
     diagnostic = request.get("diagnostic")
     if action == "diagnostics" and diagnostic not in DIAGNOSTICS:
         return result("denied", reason="Unknown host diagnostic.")
+    if action == "block_source" and source_address(request.get("address")) is None:
+        return result("denied", reason="Invalid source address.")
     if "timeout" in request and (type(request["timeout"]) is not int or request["timeout"] < 1):
         return result("denied", reason="Timeout must be a positive number of seconds.")
     for key in ("command", "path", "content"):
@@ -497,6 +649,8 @@ if __name__ == "__main__":
         worker()
     elif len(sys.argv) == 3 and sys.argv[1] == "operation" and ID.fullmatch(sys.argv[2]):
         supervised_operation(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "unblock":
+        unblock(sys.argv[2])
     elif sys.argv[1:] == ["serve"]:
         serve()
     else:

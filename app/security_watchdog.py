@@ -22,6 +22,9 @@ LOG_BYTES = 1024 * 1024
 JOURNAL_LINES = 4096
 INBOX_SIZE = 512
 MAX_OBSERVATION_BYTES = 1024
+# Attributable signals: Igor blocks the named source at the host before reporting.
+BLOCKABLE = {"ssh_brute_force", "http_brute_force"}
+MAX_OFFENDERS = 8
 SSH_PATTERN = r"^(Failed (password|publickey|keyboard-interactive(/pam)?|none) for |Invalid user )"
 SSH_SOURCE = re.compile(r"([0-9a-fA-F:.]+) port [0-9]+(?: ssh2(?:: [^\n]*)?| \[preauth\])?")
 DEFAULTS = {
@@ -196,6 +199,13 @@ def burst(signal, counts, now, per_ip, total):
     return None
 
 
+def offenders(signal, counts, now, per_ip, total):
+    """Name every source over its own limit; only a leaderless burst is reported as a total."""
+    named = [Observation(signal, now, count, per_ip, WINDOW, address)
+             for address, count in counts.most_common(MAX_OFFENDERS) if count >= per_ip]
+    return named or [item for item in (burst(signal, counts, now, per_ip, total),) if item]
+
+
 def ingress_sample(interface):
     device = Path("/sys/class/net") / interface
     return (time.monotonic(), int((device / "ifindex").read_text()),
@@ -256,15 +266,18 @@ class Outbox:
 
     def publish(self, observation):
         signal, now = observation.signal, observation.observed_at
-        if now - self.last.get(signal, 0) < self.cooldown:
+        # Each blockable source has its own cooldown, so a second attacker is not masked by the first.
+        key = f"{signal}/{observation.address}" if observation.address and signal in BLOCKABLE else signal
+        if now - self.last.get(key, 0) < self.cooldown:
             return
-        identity = uuid5(NAMESPACE_URL, f"speda/watchdog/{signal}/{now // self.cooldown}").hex
+        identity = uuid5(NAMESPACE_URL, f"speda/watchdog/{key}/{now // self.cooldown}").hex
         path = self.inbox / f"{identity}.json"
         if not path.exists():
             if sum(1 for _ in self.inbox.glob("*.json")) >= INBOX_SIZE:
                 raise OSError("Security inbox is full")
             atomic_write(path, asdict(observation))
-        updated = {**self.last, signal: now}
+        updated = {name: last for name, last in self.last.items() if now - last < self.cooldown}
+        updated[key] = now
         atomic_write(self.checkpoint, updated)
         self.last = updated
         logger.info("Queued %s (%s)", signal, identity)
@@ -273,7 +286,7 @@ class Outbox:
 def collect(args, limits, ingress, now):
     try:
         ssh, clipped = ssh_counts(args.ssh_unit, now)
-        yield burst("ssh_brute_force", ssh, now, limits["ssh_per_ip"], limits["ssh_total"])
+        yield from offenders("ssh_brute_force", ssh, now, limits["ssh_per_ip"], limits["ssh_total"])
     except (OSError, subprocess.SubprocessError):
         clipped = True
     if clipped:
@@ -282,7 +295,7 @@ def collect(args, limits, ingress, now):
     try:
         http, denied, clipped = http_counts(args.caddy_log, now)
         yield burst("http_flood", http, now, limits["http_per_ip"], limits["http_total"])
-        yield burst("http_brute_force", denied, now, limits["http_auth_per_ip"], limits["http_auth_total"])
+        yield from offenders("http_brute_force", denied, now, limits["http_auth_per_ip"], limits["http_auth_total"])
     except OSError:
         clipped = True
     if clipped:

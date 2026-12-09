@@ -156,3 +156,54 @@ async def test_watchdog_replaces_per_request_api_key_incidents_only_when_enabled
     enabled = DamageControl(path)
     enabled.handle(logging.LogRecord("app.middleware.auth", logging.WARNING, __file__, 1, "auth_rejected", (), None))
     assert enabled.journal.next() is None
+
+
+def test_brute_force_names_every_source_with_its_own_cooldown(tmp_path):
+    now = int(time.time())
+    counts = Counter({"203.0.113.1": 30, "203.0.113.2": 13, "203.0.113.3": 2})
+    named = watchdog.offenders("ssh_brute_force", counts, now, per_ip=12, total=40)
+    assert [(item.address, item.count) for item in named] == [("203.0.113.1", 30), ("203.0.113.2", 13)]
+    leaderless = watchdog.offenders("ssh_brute_force", Counter({f"203.0.113.{i}": 5 for i in range(10)}), now, 12, 40)
+    assert [(item.address, item.count) for item in leaderless] == [(None, 50)]
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    outbox = watchdog.Outbox(inbox, tmp_path / "cooldown.json", 900)
+    for item in named + named:
+        outbox.publish(item)
+    assert len(list(inbox.glob("*.json"))) == 2
+
+
+async def test_brute_force_is_blocked_before_the_owner_hears_about_it(tmp_path, memory):
+    protocol = DamageControl(tmp_path / "incidents.sqlite3")
+    protocol.security_inbox.mkdir()
+    observation = watchdog.Observation("ssh_brute_force", int(time.time()), 40, 12, 60, "203.0.113.9")
+    watchdog.Outbox(protocol.security_inbox, tmp_path / "cooldown.json", 900).publish(observation)
+    protocol.import_security_incidents()
+    async with memory.sessions() as db, db.begin():
+        db.add(TelegramOwner(user_id=1, sender_id=99))
+        db.add(TelegramLink(user_id=1, agent_id="speda", chat_id=99))
+    order = []
+    async def responder(facts):
+        order.append("blocked")
+        from app.services.security_response import block_report
+        return block_report(facts, {"status": "ok", "changed": True, "until": 1_800_000_000})
+    async def telegram(*args):
+        order.append("reported")
+        return {"message_id": 5}
+    model = AsyncMock(side_effect=AssertionError("Containment needs no model"))
+    orchestrator = AgentOrchestrator(None, SimpleNamespace(create_message=model), None)
+    orchestrator.security_response = responder
+    deliveries = SimpleNamespace(sessions=memory.sessions, config=SimpleNamespace(telegram_owner_id=99),
+                                 telegram=AsyncMock(side_effect=telegram), token=lambda _: "test")
+    task = asyncio.create_task(protocol.run(orchestrator.analyse_incident, deliveries))
+    try:
+        async with asyncio.timeout(3):
+            while "reported" not in order:
+                await asyncio.sleep(0.01)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert order == ["blocked", "reported"]
+    text = deliveries.telegram.await_args.args[2]["text"]
+    assert text.splitlines()[1].startswith("Blocked 203.0.113.9 at the host firewall until")
+    assert "40 failed SSH logins in 60s" in text and deliveries.telegram.await_count == 1

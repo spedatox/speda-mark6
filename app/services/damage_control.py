@@ -20,6 +20,7 @@ from app.models.delivery import TelegramLink, TelegramOwner
 from app.schemas.llm import ProviderError
 from app.security_watchdog import MAX_OBSERVATION_BYTES, Observation
 from app.services.incident_details import clean_message, explain, log_details, stack_locations
+from app.services.security_response import handled_first
 
 logger = logging.getLogger(__name__)
 _reporting = ContextVar("damage_control_reporting", default=False)
@@ -346,12 +347,37 @@ class DamageControl(logging.Handler):
         finally:
             _reporting.reset(token)
 
+    async def contain_then_report(self, identity, facts, analyse, deliveries):
+        """Act on an attributable brute force first; the owner hears what was done, not a raw count."""
+        if not self.journal.transition(identity, 'pending', 'analysing'):
+            return
+        try:
+            async with asyncio.timeout(60):
+                outcome = await analyse(explain(facts))
+        except Exception as exc:
+            logger.warning('security_containment_unconfirmed', extra={'incident_id': identity,
+                           'error_type': type(exc).__name__})
+            outcome = (f"Automatic block unconfirmed ({type(exc).__name__}); {facts['source_ip']} may not "
+                       f"be blocked. {facts['summary']}")
+        self.journal.transition(identity, 'analysing', 'ready', analysis=outcome)
+        with self.journal.connect() as db:
+            ready = db.execute('SELECT * FROM incidents WHERE id=?', (identity,)).fetchone()
+        await self.process(ready, analyse, deliveries)
+        if hasattr(deliveries, 'security_fallback'):
+            try:
+                await deliveries.security_fallback(identity, {**facts, 'summary': outcome})
+            except Exception:
+                logger.warning('security_push_unconfirmed', extra={'incident_id': identity})
+
     async def process(self, row, analyse, deliveries):
         identity = row["id"]
         facts = {"incident_id": identity,
                  "observed_at": datetime.fromtimestamp(row["timestamp"], timezone.utc).isoformat(timespec="seconds"),
                  **json.loads(row["facts"])}
         security = facts.get("component") == "security_watchdog"
+        if security and row['status'] == 'pending' and handled_first(facts):
+            await self.contain_then_report(identity, facts, analyse, deliveries)
+            return
         if security and row['status'] == 'pending':
             # Dispatch protection/assessment and the factual warning independently.
             # Model latency or an unavailable provider cannot delay the warning.
@@ -426,7 +452,8 @@ class DamageControl(logging.Handler):
             return
         try:
             if security:
-                text = f"Mark VI Security Watchdog\n{facts['summary']}\n{facts['observed_at']}\nIncident {identity}"
+                handled = handled_first(facts) and analysis and not analysis.startswith('Model analysis')
+                text = f"Mark VI Security Watchdog\n{analysis if handled else facts['summary']}\n{facts['observed_at']}\nIncident {identity}"
                 result = await deliveries.telegram("speda", "sendMessage", {"chat_id": link.chat_id, "text": text})
             else:
                 title = "Damage Control Protocol"

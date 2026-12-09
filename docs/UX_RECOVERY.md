@@ -63,6 +63,22 @@ rules, inserts the narrow UDP deny when necessary and verifies it. It respects
 the deployment lock and maintenance inhibit. It does not enable a disabled
 firewall, change SSH, ban arbitrary IPs or stop services.
 
+Brute force from a named source is contained before the owner hears about it.
+The watchdog names each SSH or HTTP-401 source over its per-IP threshold, with
+its own cooldown. Damage Control asks the broker's fixed `block_source`
+operation to drop that one address, then sends a single Telegram line that leads
+with the outcome ("Blocked ... until ...") instead of a raw attempt count, with
+no model call. The broker refuses non-public addresses, the policy's
+`never_block` CIDRs, any address with a live SSH session, and any address with
+a successful SSH login in the last seven days. It fails closed when those checks
+cannot run. The address goes into a dedicated `SPEDA-BANS` chain hooked from
+`INPUT` and `DOCKER-USER`, which covers SSH and the Docker-published Caddy
+ports that UFW rules miss. A transient systemd timer removes it after
+`block_seconds` (default 24 hours). The rule and timer do not persist, so a
+reboot clears every automatic block. A leaderless, distributed burst still
+gets the factual warning and model assessment, because no single address can
+be blocked.
+
 Host firewall rules cannot prevent upstream link saturation or establish the
 provider's suspension reason. The owner-facing result preserves that unresolved
 provider requirement instead of claiming a complete DDoS fix.

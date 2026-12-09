@@ -14,6 +14,7 @@ from app.profiles.base import AgentProfile
 from app.schemas.sse import SSEEvent, SSEEventType
 from app.services.damage_control import exception_facts, tool_error_details, turn_facts
 from app.services.llm_client import LLMClient
+from app.services.security_response import handled_first
 from app.schemas.tool_outcome import CompletedToolResult, PendingOperation, StepSuspended
 from app.schemas.llm import ProviderError
 
@@ -156,6 +157,11 @@ class AgentOrchestrator:
         security = facts.get("component") == "security_watchdog"
         protection = None
         if security:
+            if handled_first(facts):
+                # Containment is the report: deterministic, fast, and needs no model judgement.
+                if not self.security_response:
+                    return f"Automatic blocking is not configured; {facts['source_ip']} was not blocked."
+                return await self.security_response(facts)
             if self.security_response:
                 protection = await self.security_response(facts)
             system = ("You are Orion, the Mark VI maintenance custodian. Assess the supplied security watchdog "

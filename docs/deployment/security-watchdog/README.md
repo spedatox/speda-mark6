@@ -3,9 +3,12 @@
 A systemd service reads the host SSH journal, Caddy access logs for the Mark VI
 site, and receive counters for the public interface. It runs independently of
 Igor. The service writes bounded, structured observations to a local inbox.
-Igor's Damage Control worker imports them into the Incident Journal, requests
-a tool-free Orion assessment under the existing background model and spending
-policy, and sends a short message through SPEDA's paired private Telegram chat.
+Igor's Damage Control worker imports them into the Incident Journal.
+Brute force from a named source is blocked at the host first. The owner then
+gets one Telegram line saying what was done (see "Automatic blocking" below).
+Other signals get a tool-free Orion assessment under the existing background
+model and spending policy, and a short message through SPEDA's paired private
+Telegram chat.
 An unavailable model still allows the factual warning to be sent. Orion can
 retrieve recent entries with `system_ops` and `action=security_incidents`.
 
@@ -25,8 +28,36 @@ Damage Control records uncertain sends for inspection.
 These thresholds indicate possible abuse. Confirm impact against service
 health, login successes, and provider traffic metrics. Network counters cover
 traffic that reaches the host. Caddy counts completed requests and attributes
-them to its immediate peer, which may be a proxy. The watchdog only observes
-and reports.
+them to its immediate peer, which may be a proxy. The watchdog only observes;
+the host broker acts.
+
+## Automatic blocking
+
+Each SSH or HTTP-401 source over its per-IP threshold is reported separately
+with its own cooldown. Igor asks the root-owned broker (`block_source`) to drop
+that address, then reports the outcome. A burst spread across many addresses
+cannot be blocked and is reported as before.
+
+The broker never blocks:
+- non-public addresses
+- addresses in the policy's `never_block` list
+- an address with a live SSH session
+- an address with a successful SSH login in the last 7 days
+
+If it cannot rule those out, it does nothing. Blocks go into a dedicated
+`SPEDA-BANS` iptables chain, hooked ahead of UFW in `INPUT` and in
+`DOCKER-USER`, so they cover Caddy's Docker-published ports too. A transient
+systemd timer lifts each block after `block_seconds`. Nothing persists, so a
+reboot clears every automatic block. To lift one early, run
+`python3 /usr/local/libexec/speda-orion-host-ops unblock <address>` as root.
+Optional keys in `/opt/speda-operations/orion-host-ops/security-policy.json`:
+
+```json
+{"unused_udp_ports": [47584], "never_block": ["198.51.100.0/24"], "block_seconds": 86400}
+```
+
+`block_seconds` must be between 3600 and 604800. If Caddy sits behind a CDN or
+proxy, list its ranges in `never_block`, because Caddy logs the proxy as the peer.
 
 ## Install on the host
 
