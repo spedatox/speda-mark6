@@ -31,3 +31,11 @@ async def seen(request:Request,body:MailSeenRequest):
 async def outlook_seen(request:Request,body:MailSeenRequest):
     validate_n8n_secret(request)
     return await request.app.state.mail_watches.acknowledge(1,'microsoft',body)
+
+
+@router.post('/mail/inbox/backfill')
+async def inbox_backfill(request:Request,body:dict):
+    """One-time silent catch-up for an inbox watch (owner API key)."""
+    days=body.get('days',30)
+    if type(days) is not int or not 3<=days<=60: days=30
+    return await request.app.state.mail_watches.backfill(1,str(body.get('automation_key','')),days=days)

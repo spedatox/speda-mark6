@@ -233,11 +233,11 @@ class MailWatches:
                 original=await db.get(MailBatch,(owner,fingerprint)); payload=original.payload
         return payload
 
-    async def sent_threads(self,read,days):
+    async def sent_threads(self,read,days,limit=10):
         """The owner's recent sent mail, as reply expectations on those threads."""
-        listing=await read('/messages',params={'q':'in:sent newer_than:'+str(days)+'d','maxResults':10})
+        listing=await read('/messages',params={'q':'in:sent newer_than:'+str(days)+'d','maxResults':limit})
         sent=[]
-        for item in listing.get('messages',[])[:10]:
+        for item in listing.get('messages',[])[:limit]:
             identity=item.get('id') if isinstance(item,dict) else None
             if not isinstance(identity,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',identity): continue
             data=await read('/messages/'+identity,params={'format':'metadata','metadataHeaders':['Subject','To']})
@@ -246,7 +246,7 @@ class MailWatches:
                          'to':header.get('to',''),'snippet':str(data.get('snippet',''))})
         return sent
 
-    async def histories(self,read,kept,*,per_message=5,budget=5000):
+    async def histories(self,read,kept,*,per_message=5,budget=5000,max_messages=5,seconds=20):
         """Earlier mail around each kept message, read or unread: its thread and recent mail from the
         same sender. Best effort and bounded; a failed read only means less history."""
         result={}; used=0
@@ -258,8 +258,8 @@ class MailWatches:
             return {'from':header.get('from','')[:80],'subject':header.get('subject','')[:140],'date':header.get('date','')[:40],
                     'snippet':' '.join(str(data.get('snippet','')).split())[:160],'_at':int(data.get('internalDate') or 0)}
         try:
-            async with asyncio.timeout(20):
-                for m in kept[:5]:
+            async with asyncio.timeout(seconds):
+                for m in kept[:max_messages]:
                     items={}
                     thread=m.get('thread_id')
                     if thread and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',thread):
@@ -286,6 +286,62 @@ class MailWatches:
             # Keep what was gathered; history is context, not a condition for delivery.
             pass
         return result
+
+    async def backfill(self,owner,key,*,days=30,limit=300):
+        """One-time catch-up for an inbox watch: triage older mail SPEDA never handled and record what is still
+        open as loops and follow-ups. Nothing is delivered. The newest two days belong to the live poll."""
+        from app.models.open_loop import MailTriage
+        async with self.sessions() as db:
+            row=await db.scalar(select(Automation).where(Automation.user_id==owner,Automation.public_key==key))
+        if not row or row.spec.get('inbox') is not True or row.spec.get('mail_provider','google')!='google':
+            raise CoordinationError('inbox_backfill','Backfill needs an active Gmail inbox watch',409)
+        row,binding=await self.definition(owner,key,row.content_version,'google')
+        token=await self.oauth.tokens['google'].get()
+        if not token: raise CoordinationError('mail_disconnected','Mailbox access is unavailable. Reconnect it first.',503)
+        async def read(path,**kwargs): return await self.get('google',path,token,**kwargs)
+        ids=[]; page=None
+        query=f'newer_than:{days}d older_than:2d in:inbox -category:promotions -category:social -category:forums'
+        while len(ids)<limit:
+            params={'q':query,'maxResults':100}
+            if page: params['pageToken']=page
+            listing=await read('/messages',params=params)
+            ids+=[m['id'] for m in listing.get('messages',[]) if isinstance(m,dict) and isinstance(m.get('id'),str)
+                  and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',m['id'])]
+            page=listing.get('nextPageToken')
+            if not page: break
+        ids=ids[:limit]
+        known=await self.known(owner,row,'google',binding,ids)
+        todo=[i for i in ids if i not in known]
+        gate=asyncio.Semaphore(6)
+        async def fetch(identity):
+            async with gate: data=await read('/messages/'+identity,params={'format':'full'})
+            payload=data.get('payload',{})
+            header={str(v.get('name','')).lower():str(v.get('value','')) for v in payload.get('headers',[]) if isinstance(v,dict)}
+            return {'id':identity,'thread_id':str(data.get('threadId','')),'from':header.get('from','')[:500],
+                    'from_email':next(iter(sorted(addresses([header.get('from','')]))),''),'subject':header.get('subject','')[:500],
+                    'date':header.get('date','')[:100],'snippet':str(data.get('snippet',''))[:500],
+                    'body':text_body(payload,800) or text_body(payload,800,mime='text/html')}
+        messages=list(await asyncio.gather(*(fetch(i) for i in todo)))
+        sent=await self.sent_threads(read,days,limit=50)
+        decisions={}
+        for start in range(0,len(messages),20):
+            decisions.update(await self.open_loops.triage(owner,row.agent_id,row.timezone,messages[start:start+20]))
+        relevant=[m for m in messages if decisions.get(m['id'],{}).get('relevant')]
+        histories=await self.histories(read,relevant,per_message=4,budget=60000,max_messages=60,seconds=120)
+        for m in relevant:
+            if histories.get(m['id']): m['history']=histories[m['id']]
+        review=await self.open_loops.review_backfill(owner,row.agent_id,row.id,relevant) if relevant else {'loops':0,'follow_ups':0}
+        async with self.sessions() as db,db.begin():
+            await self.open_loops.record_sent(db,owner,row.agent_id,sent)
+            for m in messages:
+                d=decisions.get(m['id']) or {'relevant':False,'loop':None,'basis':'fallback','reason':''}
+                await db.execute(insert_for(db,MailTriage).values(user_id=owner,automation_id=row.id,message_id=m['id'],
+                    relevant=d['relevant'],loop_id=d['loop'].id if d.get('loop') else None,basis='backfill',
+                    reason=d['reason'][:300],subject=str(m.get('subject',''))[:300]).on_conflict_do_nothing())
+                await db.execute(insert_for(db,MailSeen).values(user_id=owner,automation_id=row.id,provider='google',
+                    generation=binding['generation'],message_id=m['id']).on_conflict_do_nothing())
+        return {'status':'ok','scanned':len(ids),'already_seen':len(ids)-len(todo),'triaged':len(messages),
+                'relevant':len(relevant),'sent_threads':len(sent),**review}
 
     async def apply_triage(self,db,owner,row,provider,binding,messages,decisions,sent):
         """Keep relevant mail for the attention run; record dropped mail as seen with its reason."""

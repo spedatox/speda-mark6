@@ -334,3 +334,41 @@ async def test_important_mail_schedules_a_follow_up_that_the_next_poll_fires(mem
     async with memory.sessions() as db:
         assert (await db.get(MailFollowUp, follow.id)).state == 'fired'
     await bits.coordinator.shutdown()
+
+
+async def test_backfill_is_silent_and_records_what_is_still_open(memory):
+    from app.models.open_loop import MailFollowUp
+    bits, manager, service, loops, row, body = await inbox_watcher(memory)
+    queries = []
+
+    async def get(provider, path, token, **kwargs):
+        q = kwargs.get('params', {}).get('q', '')
+        if path == '/messages':
+            queries.append(q)
+            if 'in:sent' in q or q.startswith('from:'):
+                return {'messages': []}
+            return {'messages': [{'id': 'old1'}, {'id': 'old2'}]}
+        if path.startswith('/threads/'):
+            return {'messages': []}
+        return {'old1': gmail_message('old1', 't1', 'Prof <p@uni.example>', 'Certificate for bonus', 'Email it to me'),
+                'old2': gmail_message('old2', 't2', 'News <n@news.example>', 'Weekly digest', 'Stories')}[path.rsplit('/', 1)[1]]
+
+    async def ask(owner, agent, system, content, **kwargs):
+        if 'past_mail' in content:
+            return {'loops': [{'source_id': 'old1', 'title': 'Stats I certificate bonus', 'waiting_on': 'Prof',
+                               'detail': '10 points', 'cues': ['certificate'], 'days': 30}],
+                    'follow_ups': [{'source_id': 'old1', 'after_hours': 12, 'about': 'Was the certificate sent?'}]}
+        return {'decisions': [{'id': 'old1', 'relevant': True, 'loop_id': None, 'reason': 'Bonus'},
+                              {'id': 'old2', 'relevant': False, 'loop_id': None, 'reason': 'Newsletter'}]}
+
+    service.get, loops._ask = get, ask
+    result = await service.backfill(1, row.public_key, days=30)
+    assert result['triaged'] == 2 and result['relevant'] == 1 and result['loops'] == 1 and result['follow_ups'] == 1
+    assert any('older_than:2d' in q for q in queries)  # the live poll owns the newest two days
+    async with memory.sessions() as db:
+        assert set(await db.scalars(select(MailSeen.message_id))) == {'old1', 'old2'}
+        assert (await db.scalar(select(MailFollowUp))).thread_id == 't1'
+    assert not bits.client.calls  # nothing was delivered
+    again = await service.backfill(1, row.public_key, days=30)
+    assert again['already_seen'] == 2 and again['triaged'] == 0
+    await bits.coordinator.shutdown()
