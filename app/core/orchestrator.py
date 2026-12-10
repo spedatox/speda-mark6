@@ -207,6 +207,8 @@ class AgentOrchestrator:
             "open_states lists every open one with record_id and expected_version. Keeping that list true is your "
             "main job: when the source shows an open item ended (found, done, sent, booked, cancelled, no longer "
             "needed), CLOSE that exact record: same record_id and expected_version, status completed or cancelled, "
+            "(never open a new record for an item that is already listed, and never invent a record_id; a new "
+            "item has record_id null and expected_version 0), "
             "closed_on the date it ended, summary saying what ended it. When it shows a new open item, open one; "
             "when an open item changed, update it. If two open states are the same item, update the one to keep "
             "and close the other with status superseded. Prefer updating a matching record to creating a duplicate. "

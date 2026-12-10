@@ -529,3 +529,18 @@ async def test_orion_strips_markdown_json_fences_and_aligns_verbatim_quote_offse
     }
     _align_evidence_spans(fabricated, 42, source_text, 0, len(source_text))
     assert fabricated["evidence"][0]["start"] == 0 and fabricated["evidence"][0]["end"] == 10
+
+
+def test_quotes_are_bound_to_real_spans_despite_whitespace_and_repeats():
+    from app.services.iacon_worker import _align_evidence_spans
+    text = "OWNER: ok send it\nAGENT: Sent.\nOWNER: ok send it\nTOOL gmail_send ->  id 18c2"
+    near_second = {"evidence": [{"source_id": 9, "start": 30, "end": 31, "quote": "ok send it"}]}
+    _align_evidence_spans(near_second, 9, text, 0, len(text))
+    assert near_second["evidence"][0]["start"] == text.rindex("ok send it")
+    spaced = {"evidence": [{"source_id": 9, "start": 0, "end": 1, "quote": "gmail_send -> id 18c2"}]}
+    _align_evidence_spans(spaced, 9, text, 0, len(text))
+    item = spaced["evidence"][0]
+    assert text[item["start"]:item["end"]] == item["quote"] == "gmail_send ->  id 18c2"
+    missing = {"evidence": [{"source_id": 9, "start": 0, "end": 3, "quote": "never said"}]}
+    _align_evidence_spans(missing, 9, text, 0, len(text))
+    assert missing["evidence"][0]["quote"] == "never said"

@@ -66,20 +66,25 @@ def _parse_json_response(text: str):
 
 
 def _align_evidence_spans(candidate: dict, source_id: int, source_text: str, slice_start: int, slice_end: int) -> None:
-    """Deterministically align verbatim quote offsets inside the current slice.
+    """Point each quote at a real span of the slice, and quote that span exactly.
 
-    Never relaxes the verbatim-quote requirement: a quote that does not appear
-    byte-for-byte inside the slice is left untouched so validation rejects it.
+    Offsets from a model are often wrong and its copy of a quote can differ in
+    whitespace. The stored quote is always the source's own text: an exact
+    match wins; otherwise the same words with any whitespace between them.
+    With several occurrences, the one nearest the model's offset is used. A
+    quote whose words are not in the slice is left alone so validation rejects it.
     """
+    import re
     evidence = candidate.get("evidence")
     if not isinstance(evidence, list):
         return
     slice_text = source_text[slice_start:slice_end]
     for item in evidence:
-        if not isinstance(item, dict) or item.get("source_id") != source_id:
+        if not isinstance(item, dict):
             continue
+        item["source_id"] = source_id
         quote = item.get("quote")
-        if not isinstance(quote, str) or not quote:
+        if not isinstance(quote, str) or not quote.strip():
             continue
         start = item.get("start")
         end = item.get("end")
@@ -87,17 +92,22 @@ def _align_evidence_spans(candidate: dict, source_id: int, source_text: str, sli
                 and slice_start <= start < end <= slice_end
                 and source_text[start:end] == quote):
             continue
-        # Correct a misplaced offset only when the span has one possible origin.
-        positions = []
+        spans = []
         pos = slice_text.find(quote)
         while pos != -1:
-            positions.append(slice_start + pos)
+            spans.append((pos, pos + len(quote)))
             pos = slice_text.find(quote, pos + 1)
-        if len(positions) == 1:
-            item["start"] = positions[0]
-            item["end"] = positions[0] + len(quote)
-        elif positions:
-            raise ValueError("Ambiguous evidence span requires exact source offsets")
+        if not spans:
+            words = quote.split()
+            if words:
+                pattern = r"\s+".join(re.escape(word) for word in words)
+                spans = [(m.start(), m.end()) for m in re.finditer(pattern, slice_text)]
+        if not spans:
+            continue
+        hint = (start - slice_start) if isinstance(start, int) else 0
+        first, last = min(spans, key=lambda span: abs(span[0] - hint))
+        item["start"], item["end"] = slice_start + first, slice_start + last
+        item["quote"] = slice_text[first:last]
 
 
 class Orion:
@@ -616,6 +626,7 @@ class Orion:
                 if not isinstance(candidate, dict):
                     raise ValueError("Proposal is not an object")
                 _align_evidence_spans(candidate, source.id, source.content, start, end)
+                await self._repair_target(context.user_id, candidate)
                 command = Command.model_validate({**candidate, "command_id": f"orion:{job.id}:{index}"})
                 if any(e.source_id != source.id or e.start < start or e.end > end for e in command.evidence):
                     raise ValueError("Evidence is outside this source slice")
@@ -635,6 +646,24 @@ class Orion:
                     outcome="iacon_pending" if end < len(source.content) else "iacon_interpreted"))
         return {"proposals": len(value), "applied": applied, "skipped": skipped}
 
+    async def _repair_target(self, user_id, candidate):
+        """Bind a proposal to the record it names at that record's current version.
+
+        A record_id that names no record of this kind is dropped, so the
+        proposal creates a new record instead of failing.
+        """
+        from app.models.iacon import IaconRecord
+        from app.schemas.iacon import is_record_id
+        record_id = candidate.get("record_id")
+        row = None
+        if record_id and is_record_id(str(record_id)):
+            async with self.sessions() as db:
+                row = await db.get(IaconRecord, record_id)
+        if row and row.user_id == user_id and row.kind == candidate.get("kind") and row.status == "accepted":
+            candidate["expected_version"] = row.version
+        else:
+            candidate["record_id"], candidate["expected_version"] = None, 0
+
     async def _settle_observed(self, user_id, command):
         """A canonical state write replaces the working-memory note of the same title."""
         if command.kind != "state":
@@ -649,7 +678,7 @@ class Orion:
                     IaconWork.status == "observed",
                 ).values(status="done", updated_at=datetime.now(timezone.utc)))
 
-    async def open_states(self, user_id, limit=80):
+    async def open_states(self, user_id, limit=250):
         """Every open tracked item, newest first, so a write can close the right one."""
         from app.models.iacon import IaconRecord
         async with self.sessions() as db:
@@ -659,7 +688,7 @@ class Orion:
                 IaconRecord.payload["closed_on"].as_string().is_(None),
             ).order_by(IaconRecord.updated_at.desc()).limit(limit))).scalars().all()
         return [{"record_id": r.id, "expected_version": r.version, "title": r.title,
-                 "status": r.payload.get("status"), "summary": str(r.payload.get("summary", ""))[:400],
+                 "status": r.payload.get("status"), "summary": str(r.payload.get("summary", ""))[:220],
                  "starts_on": r.payload.get("starts_on"), "ends_on": r.payload.get("ends_on"),
                  "verified_on": r.payload.get("verified_on"), "updated_at": r.updated_at.isoformat()}
                 for r in rows]
