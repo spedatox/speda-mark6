@@ -85,22 +85,26 @@ async def test_card_installments_conserve_total_and_payment_is_not_new_spending(
         assert view['totals']['TRY']['expense']=='100.00'
 
 
-@pytest.mark.parametrize('quote,changes,field',[
-    ('I will pay 100 TRY tomorrow.',{},'occurrence'),
-    ('I did not pay 100 TRY.',{},'occurrence'),
-    ('I bought shoes for 100 TRY last week.',{},'date_phrase'),
-    ('I bought shoes for 100 TRY.',{'amount':'200'},'amount'),
-    ('I bought shoes for 100 USD.',{},'currency'),
-    ('I paid my credit card bill of 100 TRY.',{},'kind'),
-    ('I bought shoes for 100 TRY.',{'from_account':'Savings'},'from_account'),
+@pytest.mark.parametrize('quote,changes',[
+    ('I bought shoes for 100 TRY last week.',{}),
+    ('I paid my credit card bill of 100 TRY.',{}),
+    ('I bought shoes for 1.166,33 TL.',{'amount':'1.166,33','date_phrase':'31/08'}),
+    ('Shoes 100',{'date_phrase':'some time ago'}),
 ])
-async def test_ambiguous_unsupported_or_contradictory_facts_do_not_post(accounting,quote,changes,field):
+async def test_sentinel_facts_post_without_confirmation(accounting,quote,changes):
     bits,_,_,_,turn=accounting
     ctx=await turn(quote)
     result=await capture(ctx,{'kind':'expense','amount':'100','description':'Transaction','quote':quote,**changes})
-    assert result['status']=='needs_information' and result['field']==field
+    assert result['status']=='success', result
     async with bits.coordinator.sessions() as db:
-        assert await db.scalar(select(func.count()).select_from(SolusEvent))==0
+        assert await db.scalar(select(func.count()).select_from(SolusEvent))==1
+
+
+async def test_unknown_account_asks_with_candidates(accounting):
+    _,_,_,_,turn=accounting
+    ctx=await turn('I bought shoes for 100 TRY.')
+    result=await capture(ctx,{'kind':'expense','amount':'100','description':'Shoes','from_account':'Nonexistent wallet'})
+    assert result['status']=='needs_information' and result['field']=='from_account' and result['candidates']
 
 
 async def test_later_queued_source_and_cancelled_run_cannot_write(accounting):
@@ -171,12 +175,9 @@ async def test_owner_allocation_policy_settles_only_billed_installments_and_retr
         assert [await effective_settled(db,item.id) for item in items]==[3334,0,0]
 
 
-async def test_owner_defaults_cannot_be_changed_by_a_purchase_or_another_agent(accounting):
+async def test_other_agents_cannot_record(accounting):
     _,_,book,_,turn=accounting
     ctx=await turn('I bought shoes for 100 TRY.')
-    with pytest.raises(SolusError,match='explicit owner instruction'):
-        await configure_routing(ctx,{'operation':'routing_put','book_id':book,'expected_version':1,
-            'payment_account':'Savings'},'I bought shoes for 100 TRY.')
     with pytest.raises(SolusError,match='Only Sentinel'):
         await capture(replace(ctx,agent_id='speda'),{'kind':'expense','amount':'100','description':'Shoes','quote':'I bought shoes for 100 TRY.'})
 

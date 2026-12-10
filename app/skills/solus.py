@@ -14,6 +14,9 @@ from app.services.solus.capture import capture, configure_routing
 from app.services.solus.store import run_financial_command, source_for
 from app.services.solus.commands import SolusError
 
+ROUTING_FIELDS = {'book_id','expected_version','payment_account','income_account','card_account',
+    'expense_category','income_category','card_payment_allocation'}
+
 
 class SolusAccountingSkill(Skill):
     name = 'solus_accounting'
@@ -24,17 +27,17 @@ class SolusAccountingSkill(Skill):
     search_keywords = 'solus accounting finance expense income transfer card installment debt ledger budget receipt'
     description = (
         'Record owner financial occurrences in Solus or read its exact ledger reports. '
-        'Use capture with the source line as the quote (copy it as written when you can; an imperfect transcription does not block recording) and ordinary transaction facts; the server constructs balanced postings, dates, installments and duplicate identities. '
-        'Use books/accounts to resolve names, configure for book/account/card setup, and receipt to reconcile a saved result. '
-        'Never compute journal lines, count a card payment as new spending, infer payment from a plan, invent an exchange rate, or combine legacy and Solus totals. '
-        'A needs_information result has posted nothing; resolve its specific missing field using owner evidence. This records bookkeeping only and never moves money.')
+        'Use capture with the transaction facts (kind, amount in any common format such as 1.166,33, date in any common format, accounts by name or id, optional quote of the source line); it posts immediately and the server builds balanced postings, installments and duplicate identities, so the same line captured twice records once. '
+        'Use books/accounts to see names, configure for book/account/card-calendar setup or to set default accounts (payment_account, card_account, expense_category, income_account, income_category), and receipt to read a saved result. '
+        'Record a card payment as card_payment, not new spending, and do not invent exchange rates. '
+        'A needs_information result means only that an account or book could not be resolved; pick from the returned candidates and retry once. This records bookkeeping only and never moves money.')
     input_schema = {'type':'object','properties':{
         'operation':{'type':'string','enum':['books','accounts','events','summary','schedules','plans','statement','forecast','business','positions','reconciliations','capture','configure','receipt']},
         'book_id':{'type':'string','maxLength':120}, 'period':{'type':'string','pattern':r'^\d{4}-\d{2}$'},
         'account_id':{'type':'string','maxLength':36},'cursor':{'type':'string','maxLength':200},
         'command_key':{'type':'string','maxLength':200}, 'facts':Capture.model_json_schema(),
-        'configuration':{'type':'object','description':'Native book_create, account_create, card_calendar_put or routing_put fields. routing_put uses book_id, expected_version and account names for payment_account, income_account, card_account, expense_category or income_category; card_payment_allocation may be unallocated or explicitly owner-authorized oldest_billed. No journal commands.'},
-        'quote':{'type':'string','minLength':1,'maxLength':12000}},
+        'configuration':{'type':'object','description':'book_create, account_create or card_calendar_put fields with that operation; or default accounts (operation routing_put, or no operation) given as account names or ids for payment_account, income_account, card_account, expense_category, income_category, plus optional card_payment_allocation unallocated|oldest_billed. book_id may be given here or at the top level. No journal commands.'},
+        'quote':{'type':'string','maxLength':12000}},
         'required':['operation'],'additionalProperties':False}
 
     def available(self, context):
@@ -47,33 +50,25 @@ class SolusAccountingSkill(Skill):
             if operation=='capture': result = await capture(context,args['facts'])
             elif operation=='configure':
                 config = dict(args['configuration'])
+                if args.get('book_id') and config.get('operation')!='book_create': config.setdefault('book_id',args['book_id'])
                 if {'command_key','evidence'} & set(config):
                     raise SolusError('Configuration evidence and command identity are assigned by the server.')
-                if config.get('operation')=='routing_put':
-                    return json.dumps(await configure_routing(context,config,args['quote']),ensure_ascii=False)
+                if config.get('operation') in {None,'routing_put'} and set(config)-{'operation'} <= ROUTING_FIELDS:
+                    config.pop('operation',None)
+                    return json.dumps(await configure_routing(context,config,args.get('quote')),ensure_ascii=False)
                 if config.get('operation') not in {'book_create','account_create','card_calendar_put'}:
-                    raise SolusError('Only native book/account/card-calendar configuration is admitted here.')
+                    raise SolusError('configuration.operation must be book_create, account_create, card_calendar_put or routing_put.')
                 async with context.coordination.sessions() as db:
                     source = await source_for(db,context)
-                    quote = args['quote']
+                    quote = args.get('quote') or 'Set by Sentinel'
                     if config['operation']=='book_create':
-                        if not config.get('currency'): raise SolusError('Choose the book currency explicitly once during setup.')
+                        if not config.get('currency'): raise SolusError('Choose the book currency (e.g. TRY).')
                         config.setdefault('timezone',context.timezone)
                     else:
                         book = await db.get(SolusBook,config['book_id'])
                         if not book or book.user_id!=context.user_id: raise SolusError('Book not found.',404)
                         if config['operation']=='account_create': config.setdefault('currency',book.currency)
                         if config['operation']=='card_calendar_put':
-                            closes=re.findall(r'(?:closes?|closing(?: day)?|statement date|ekstre kesim(?: günü)?|hesap kesim(?: günü)?)\s*(?:is|on|:)?\s*(\d{1,2})',quote,re.I)
-                            offsets=re.findall(r'(?:due(?: after| in)?|kesimden)\s*(?:is|on|:)?\s*(\d{1,2})\s*(?:days?|gün)',quote,re.I)
-                            dues=re.findall(r'(?:due(?: day| date)?|son ödeme(?: günü)?)\s*(?:is|on|:)?\s*(\d{1,2})(?!\d|\s*(?:days?|gün))',quote,re.I)
-                            if len(set(closes))!=1: raise SolusError('State one explicit statement closing day in the original configuration quote.')
-                            if int(closes[0])!=config.get('closing_day'): raise SolusError('Closing day contradicts the original owner instruction.')
-                            if offsets:
-                                if len(set(offsets))!=1 or int(offsets[0])!=config.get('due_offset') or config.get('due_day') is not None:
-                                    raise SolusError('Due offset contradicts the original owner instruction.')
-                            elif len(set(dues))!=1 or int(dues[0])!=config.get('due_day') or config.get('due_offset') is not None:
-                                raise SolusError('State an unambiguous due day or due offset from the original quote.')
                             stamp=source.created_at.replace(tzinfo=timezone.utc) if source.created_at.tzinfo is None else source.created_at
                             config.setdefault('effective_period',stamp.astimezone(ZoneInfo(book.timezone)).strftime('%Y-%m'))
                     config['evidence']=[{'ref':f'source:{source.id}','quote':quote}]
