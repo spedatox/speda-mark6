@@ -53,6 +53,13 @@ def projection_source_allowed(row, source):
         and not source.provenance.get("historical", False))
 
 
+# "orion" is the memory worker, "agent" an answering agent's own tracking call.
+# "orion_review" stays accepted for records written before the review gate was removed.
+MODEL_WRITERS = {"orion", "orion_review", "agent"}
+WRITERS = {"owner", "telegram_owner", "migration", *MODEL_WRITERS}
+STATE_EVIDENCE = {"owner", "action", "transcript"}
+
+
 class Catalogue:
     def __init__(self, store):
         self.store, self.sessions = store, store.sessions
@@ -75,8 +82,8 @@ class Catalogue:
         if db is None:
             async with write_session(self.sessions) as own:
                 return await self.apply(user_id, command, actor=actor, db=own)
-        if actor not in {"owner", "orion_review", "telegram_owner", "migration"}:
-            raise ValueError("Unreviewed proposals cannot write canonical records")
+        if actor not in WRITERS:
+            raise ValueError("Unknown canonical writer")
         fingerprint = digest(command.model_dump_json())
         receipt = (await db.execute(select(IaconWork).where(IaconWork.user_id == user_id,
             IaconWork.work_key == "command:" + command.command_id))).scalar_one_or_none()
@@ -92,7 +99,7 @@ class Catalogue:
             if (not source or evidence.end > len(source.content) or evidence.start >= evidence.end
                     or source.content[evidence.start:evidence.end] != evidence.quote):
                 raise ValueError("Evidence must be an exact, active owner-scoped source span")
-        if actor == "orion_review":
+        if actor in MODEL_WRITERS:
             retired = await db.scalar(select(IaconSourceRetirement.source_id).where(
                 IaconSourceRetirement.user_id == user_id,
                 IaconSourceRetirement.source_id.in_(sources)).limit(1))
@@ -103,10 +110,12 @@ class Catalogue:
         if command.kind in {"claim", "preference"} and command.payload["mode"] == "owner_report":
             if any(s.source_role != "owner" for s in sources.values()):
                 raise ValueError("Owner reports require owner evidence")
-        if command.kind == "document" and actor == "orion_review":
+        if command.kind == "document" and actor in MODEL_WRITERS:
             raise ValueError("Native documents require their owner's explicit writer")
-        if command.kind == "state" and actor != "migration" and any(s.source_role != "owner" for s in sources.values()):
-            raise ValueError("State transitions require owner evidence")
+        # Open items open and close on what the owner said or on what an agent verifiably did.
+        if command.kind == "state" and actor != "migration" and any(
+                s.source_role not in STATE_EVIDENCE for s in sources.values()):
+            raise ValueError("State transitions require owner, agent-action or transcript evidence")
         targets = {link.target_id for link in command.links}
         if targets:
             found = set((await db.execute(select(IaconRecord.id).where(
@@ -236,7 +245,8 @@ class Catalogue:
             original = sources[e["source_id"]]
             sections.append(EvidenceSection(source_id=e["source_id"], start=e["start"], end=e["end"],
                 text=e["quote"], attribution={"owner": "owner_statement", "quoted": "quoted_material",
-                                            "canonical": "canonical_record"}[original.source_role],
+                                            "canonical": "canonical_record", "action": "agent_action",
+                                            "transcript": "conversation_transcript"}[original.source_role],
                 historical=bool(original.provenance.get("historical")),
                 valid_from=(original.provenance.get("valid_from") or "")[:10] or None,
                 valid_until=(original.provenance.get("valid_until") or "")[:10] or None))

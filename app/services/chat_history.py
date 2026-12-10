@@ -108,6 +108,40 @@ def execution_receipts(content, *, budget: int = 1200, result_limit: int = 550) 
     return heading + "\n".join(reversed(lines)) + footer if lines else ""
 
 
+# Tools that already write the open-items list themselves; recording them again
+# as an action would only make Orion re-read its own write.
+_SELF_RECORDING_TOOLS = {"track_state", "refresh_memory", "iacon_propose", "memory_lookup", "search_history"}
+
+
+def action_record(agent_id: str, reply: str, tools, changes_something, *, budget: int = 6000) -> str:
+    """What an agent did in one turn, for the open-items interpreter.
+
+    Only turns with at least one call that can change something outside the
+    conversation are recorded. Each call keeps its name, its arguments and what
+    it returned, so the interpreter can tell a confirmed send from a failed one;
+    the reply follows as context. Read-only calls are left out.
+    """
+    lines = []
+    for tool in tools or []:
+        if not isinstance(tool, dict):
+            continue
+        name = str(tool.get("name") or "")
+        if not name or name in _SELF_RECORDING_TOOLS or not changes_something(name, tool.get("input") or {}):
+            continue
+        args = json.dumps(tool.get("input") or {}, ensure_ascii=False)[:1200]
+        result = tool.get("result")
+        outcome = ("no result recorded; outcome unknown" if result is None else
+                   (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))[:1500])
+        lines.append(f"TOOL {tool.get('display_name') or name} ({name})\n  arguments: {args}\n  returned: {outcome}")
+    if not lines:
+        return ""
+    body = f"{agent_id} acted in this turn.\n" + "\n".join(lines)
+    reply = (reply or "").strip()
+    if reply:
+        body += f"\nAGENT reply to the owner: {reply[:1500]}"
+    return body[:budget]
+
+
 async def debug_export(db, session_id: int) -> dict | None:
     """Export raw persisted records, bypassing UI folding and context compaction."""
     from datetime import datetime, timezone

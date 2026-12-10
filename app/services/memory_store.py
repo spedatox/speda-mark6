@@ -82,12 +82,14 @@ async def capture_source(db, *, user_id: int, source_key: str, content: str,
         if prior.content_hash != digest(content):
             raise ValueError("An immutable source key cannot acquire different content")
         return prior
-    if source_role not in {"owner", "canonical", "quoted"}:
+    # "action": what an agent actually did (tool calls with their returned results).
+    # "transcript": a day's conversation text read by the memory update pass.
+    if source_role not in {"owner", "canonical", "quoted", "action", "transcript"}:
         raise ValueError("Unsupported source authority")
     row = MemoryChange(user_id=user_id, source_key=source_key, content=content,
         content_hash=digest(content), source_role=source_role, session_id=session_id,
         message_id=message_id, routing_text=fold(content + "\n" + ((provenance or {}).get("prior_context") or {}).get("text", "")), provenance=provenance or {},
-        outcome="pending" if source_role == "owner" and content.strip() else "source_only")
+        outcome="pending" if source_role in {"owner", "action"} and content.strip() else "source_only")
     db.add(row)
     await db.flush()
     return row
@@ -205,7 +207,8 @@ class MemoryStore:
             if not source or source.content[section.start:section.end] != section.text:
                 raise ValueError("Serving text must be an exact owner-scoped source span")
             expected = {"owner": "owner_statement", "canonical": "canonical_record",
-                        "quoted": "quoted_material"}[source.source_role]
+                        "quoted": "quoted_material", "action": "agent_action",
+                        "transcript": "conversation_transcript"}[source.source_role]
             if section.attribution != expected:
                 raise ValueError("Source authority cannot be promoted by a projection")
             if not source.provenance.get("eligible_for_context", True) and not (

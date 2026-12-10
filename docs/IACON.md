@@ -50,9 +50,24 @@ IDs, and checks Hisar access before returning evidence.
   `_budget_bytes` (12,000), `_window_days`, `_max_items` (200).
   `GET /memory/continuity-log` feeds the "Lately" section of the Always
   known view.
-- **Write:** original owner messages are stored first. Orion interprets one
-  6,000-character slice, saves the response, then independently reviews each
-  proposal. Code verifies evidence, ownership, links and expected versions.
+- **Write:** original owner messages are stored first, and so is every agent
+  turn that called a tool able to change something (an `action` source: each
+  call with its arguments and what it returned). Orion interprets one
+  6,000-character slice with every open state in view and applies the result
+  directly; there is no second review call. Code verifies evidence, ownership,
+  links and expected versions, and one unusable proposal is skipped without
+  losing the others. Each unit has its own 90 s limit; a timeout or provider
+  error retries with backoff (2–32 min) before it is parked, and a lost answer
+  is asked for again. `POST /iacon/work/replay` requeues parked and
+  unparseable units (saved answers are re-read at no cost).
+- **Open items, both ways:** agents open, update and close states themselves
+  with `track_state` (`list` gives record IDs), on the owner's word or on a
+  tool result. States accept owner, agent-action and transcript evidence;
+  claims and preferences still need the owner's own words.
+- **Memory update pass:** `POST /iacon/reconcile?days=N` (n8n, daily) and the
+  agents' `refresh_memory` tool re-read each day's conversation across all
+  agents as OWNER / AGENT / TOOL lines, against the open-state list, and close,
+  update, open or de-duplicate states.
   Records, immutable revisions, projections and state follow-ups commit together.
   Native documents use the explicit owner writer; models cannot rewrite them.
   The full write schema is exposed only to Orion, keeping it out of ordinary

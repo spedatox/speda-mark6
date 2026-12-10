@@ -72,8 +72,7 @@ class ProfileRegistry:
                 'generate_document', 'send_push_notification','text_to_speech','speech_to_text'}
             if aid in {'speda', 'optimus', 'scourge', 'orion'}:
                 tools = tools | {'system_info'}
-            if aid in {'speda', 'ultron', 'friday', 'atomix', 'sentinel', 'orion'}:
-                tools = tools | {'declare_state'}
+            tools = tools | {'track_state', 'refresh_memory'}
             roles = worker_roles.get(aid, frozenset())
             theme = DOCUMENT_THEMES[aid]
             revision = hashlib.sha256(json.dumps([aid, reference, domain, character, sorted(tools), sorted(roles), theme, CANVAS_REVISION, ROOM_DIALOGUE_REVISION]).encode()).hexdigest()
@@ -124,6 +123,14 @@ class ProfileRegistry:
             "Use his findings in your follow-up. GitHub, CI runs and repository contents are not "
             "server evidence: Optimus owns those."
             if snapshot["agent_id"] != "orion" else ""
+        )
+        server_evidence += (
+            "\nYour own system: Mark VI is not an outside product, it is you. The GitHub repository "
+            "spedatox/speda-mark6 (also written speda-mark6, mark6, \"Mark VI repo\" or \"SPEDA Mark VI\") is the "
+            "code of this backend that runs you and every colleague, together with the owner's apps built from it: "
+            "Heartbreaker (desktop) and SPEDA Go (Android). Its CI runs, failed workflows, pull requests, commits "
+            "and deploys are about your own system; speak of them that way (\"our backend's CI failed\"), not as "
+            "news about a third-party project. Optimus does the engineering work on it; Orion runs the live server."
         )
         server_evidence += (
             "\nProtocols: Octavius (verified database backups in the owner's Drive), Lifeboat (host disk, "

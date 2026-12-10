@@ -19,6 +19,21 @@ from app.services.memory_store import bump_epoch, digest, fold
 
 logger = logging.getLogger(__name__)
 
+# Each unit's own time limit. A maintenance call takes ~5 s (p99 ~17 s on prod);
+# the old limit was whatever was left of the 30 s run, so late units got 0-4 s.
+JOB_SECONDS = 90
+# A transcript slice the update pass reads in one call (UTF-16 chars).
+RECONCILE_CHUNK = 40000
+# Transient failures retry with backoff (2, 4, 8, 16, 32 min) before parking.
+MAX_ATTEMPTS = 6
+
+
+def _retry(attempts: int):
+    """Back off a transient failure; park it only after MAX_ATTEMPTS tries."""
+    if attempts >= MAX_ATTEMPTS:
+        return "held", datetime.now(timezone.utc)
+    return "pending", datetime.now(timezone.utc) + timedelta(minutes=2 ** max(1, attempts))
+
 
 def _state_key(title: str) -> str:
     folded = fold(title)
@@ -26,16 +41,28 @@ def _state_key(title: str) -> str:
     return "_".join(words)[:80] or digest(title)
 
 def _parse_json_response(text: str):
-    """Parse JSON from an Orion response, stripping optional markdown code fences."""
+    """Parse the first JSON value in an Orion response.
+
+    Models wrap the answer in fences, lead with a sentence, or trail a remark.
+    None of that changes the answer, so read the first complete JSON array or
+    object wherever it starts and ignore the rest. An empty reply is "nothing
+    to record", not a broken contract.
+    """
     cleaned = text.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
-    return json.loads(cleaned)
+    if not cleaned:
+        return []
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(cleaned):
+        if char in "[{":
+            try:
+                return decoder.raw_decode(cleaned, index)[0]
+            except json.JSONDecodeError:
+                continue
+    raise ValueError("Response contains no JSON value")
 
 
 def _align_evidence_spans(candidate: dict, source_id: int, source_text: str, slice_start: int, slice_end: int) -> None:
@@ -80,6 +107,8 @@ class Orion:
         self.enabled = enabled
         self.lock = asyncio.Lock()
         self.library_indexer = None
+        # Set at startup from the capability registry: (tool name, args) -> True when the call can change something.
+        self.changes_something = None
         from app.services.iacon_dreaming import OrionDreamer
         self.dreamer = OrionDreamer(catalogue, budget, model_policy)
 
@@ -122,7 +151,7 @@ class Orion:
     async def intake(self, user_id, priority_source):
         async with write_session(self.sessions) as db:
             sources = (await db.execute(select(MemoryChange).where(MemoryChange.user_id == user_id,
-                MemoryChange.source_role == "owner", MemoryChange.revoked.is_(False),
+                MemoryChange.source_role.in_(("owner", "action")), MemoryChange.revoked.is_(False),
                 MemoryChange.id.not_in(select(IaconSourceRetirement.source_id).where(
                     IaconSourceRetirement.user_id == user_id)),
                 MemoryChange.outcome.in_(["pending", "iacon_pending"])
@@ -134,47 +163,70 @@ class Orion:
                 source.outcome = "iacon_queued"
 
     async def propose(self, context, command):
-        # Agents propose; only reviewed durable jobs can invoke the canonical writer.
+        # Evidence, ownership and version checks in Catalogue.apply are the gate; no second model reviews it.
         if command.kind == "document":
             raise ValueError("Use the owner's native document writer")
-        await self.enqueue(user_id=context.user_id, kind="review", unique_key="agent:" + command.command_id,
-                           payload={"command": command.model_dump(mode="json")})
-        return {"status": "pending_review", "command_id": command.command_id}
+        applied = await self.catalogue.apply(context.user_id, command, actor="agent")
+        return {"status": "applied", "record_id": applied["id"], "version": applied["version"]}
 
     async def declare_state(self, context, args: dict):
-        """Record a live situational state in working memory and queue canonical review when owner-evidenced.
+        """Open, update or close a tracked item on an agent's own account.
 
-        Canonical writes still go exclusively through Catalogue.apply() after Orion review.
-        Tool-observed states (e.g., from calendar/email during a briefing) are stored as
-        durable observed_state working-memory items awaiting owner confirmation.
+        The agent states what happened and on what basis (the owner said so, or
+        a tool result showed it). That account is stored as an immutable action
+        source and the state is written to the catalogue at once, so the next
+        turn of any agent sees it. A record_id targets a specific open item.
         """
         from datetime import date
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
         from app.models.iacon import IaconRecord
         from app.schemas.iacon import State
-        from app.services.memory_store import fold
+        from app.services.memory_store import capture_source, fold
         from app.services.memory_runtime import classify_state_phase
 
         title = str(args.get("title") or "").strip()[:256]
         summary = str(args.get("summary") or "").strip()[:4000]
-        if not title or not summary:
-            raise ValueError("title and summary are required")
+        record_id = str(args.get("record_id") or "").strip() or None
+        if not summary or not (title or record_id):
+            raise ValueError("summary and either title or record_id are required")
         status = str(args.get("status") or "active").strip()
-        salience = str(args.get("salience") or "high").strip()
+        salience = str(args.get("salience") or "normal").strip()
         basis = str(args.get("basis") or "owner_statement").strip()
-        if basis not in {"owner_statement", "tool_observation"}:
-            raise ValueError("basis must be 'owner_statement' or 'tool_observation'")
+        if basis not in {"owner_statement", "tool_result", "tool_observation"}:
+            raise ValueError("basis must be 'owner_statement' or 'tool_result'")
+        evidence_note = str(args.get("evidence_note") or "").strip()[:1000]
         try:
             today = datetime.now(ZoneInfo(context.timezone)).date()
         except (ValueError, ZoneInfoNotFoundError):
             today = datetime.now(timezone.utc).date()
 
-        starts_on = date.fromisoformat(args["starts_on"][:10]) if args.get("starts_on") else None
-        ends_on = date.fromisoformat(args["ends_on"][:10]) if args.get("ends_on") else None
+        async with self.sessions() as db:
+            existing = None
+            if record_id:
+                existing = await db.get(IaconRecord, record_id)
+                if (not existing or existing.user_id != context.user_id or existing.kind != "state"
+                        or existing.status != "accepted"):
+                    raise ValueError("record_id is not an open tracked item; list them with action='list'")
+            elif title:
+                folded = fold(title)
+                for row in (await db.execute(select(IaconRecord).where(
+                        IaconRecord.user_id == context.user_id, IaconRecord.kind == "state",
+                        IaconRecord.status == "accepted",
+                        IaconRecord.payload["closed_on"].as_string().is_(None)).limit(200))).scalars():
+                    if fold(row.title) == folded:
+                        existing = row
+                        break
+        prior = existing.payload if existing else {}
+        title = title or existing.title
+
+        def day(key):
+            value = args.get(key) or prior.get(key)
+            return date.fromisoformat(str(value)[:10]) if value else None
+
+        starts_on, ends_on = day("starts_on"), day("ends_on")
         if starts_on and ends_on and ends_on < starts_on:
             raise ValueError("ends_on cannot precede starts_on")
         terminal = status in {"completed", "cancelled", "superseded"}
-        closed_on = today if terminal else None
         if args.get("review_on"):
             review_on = max(today, date.fromisoformat(args["review_on"][:10]))
         elif ends_on and ends_on >= today:
@@ -183,119 +235,136 @@ class Orion:
             review_on = min(starts_on, today + timedelta(days=3))
         else:
             review_on = today + timedelta(days=3)
-        question = str(args.get("question") or "").strip()[:500] or f"Is '{title}' still accurate, and what are its exact dates or boundaries?"
-        state_obj = State(
-            summary=summary,
-            status=status,
-            review_on=review_on,
-            verified_on=today,
-            starts_on=starts_on,
-            ends_on=ends_on,
-            closed_on=closed_on,
-            question=question,
-            salience=salience,
-        )
-        state_payload = state_obj.model_dump(mode="json")
+        question = (str(args.get("question") or "").strip()[:500] or prior.get("question")
+                    or f"Is '{title}' still open?")
+        state_payload = State(summary=summary, status=status, review_on=review_on, verified_on=today,
+                              starts_on=starts_on, ends_on=ends_on, closed_on=today if terminal else None,
+                              question=question, salience=salience).model_dump(mode="json")
         phase, _ = classify_state_phase(state_payload, today)
-        folded_title = fold(title)
-        slug = _state_key(title)
-        observed_key = f"observed_state:{slug}"
 
-        source_id = args.get("source_id") or getattr(context, "memory_source_id", None)
-        owner_source = None
-        record_id = args.get("record_id")
-        expected_version = int(args.get("expected_version") or 0)
-        async with self.sessions() as db:
-            if basis == "owner_statement" and source_id:
-                row = await db.get(MemoryChange, int(source_id))
-                if row and row.user_id == context.user_id and not row.revoked and row.source_role == "owner" and row.content.strip():
-                    owner_source = row
-            if not record_id:
-                existing_rows = (await db.execute(select(IaconRecord).where(
-                    IaconRecord.user_id == context.user_id,
-                    IaconRecord.kind == "state",
-                    IaconRecord.status == "accepted",
-                    IaconRecord.payload["closed_on"].as_string().is_(None),
-                ).limit(50))).scalars().all()
-                for existing in existing_rows:
-                    if fold(existing.title) == folded_title:
-                        record_id = existing.id
-                        expected_version = existing.version
-                        break
-
-        if owner_source is not None:
-            excerpt = owner_source.content[:2000]
-            command_id = f"declare:{context.request_id}:{slug}:{uuid4().hex[:8]}"
-            command = Command(
-                command_id=command_id,
-                record_id=record_id,
-                expected_version=expected_version if record_id else 0,
-                kind="state",
-                title=title,
-                payload=state_payload,
-                evidence=[{"source_id": owner_source.id, "start": 0, "end": len(excerpt), "quote": excerpt}],
-            )
-            queued = await self.propose(context, command)
-            async with write_session(self.sessions) as db:
-                await db.execute(update(IaconWork).where(
-                    IaconWork.user_id == context.user_id,
-                    IaconWork.kind == "observed_state",
-                    IaconWork.work_key == observed_key,
-                    IaconWork.status == "observed",
-                ).values(status="done", updated_at=datetime.now(timezone.utc)))
-            return {
-                **queued,
-                "authority": "pending_review",
-                "working_memory": "active_immediately",
-                "title": title,
-                "phase": phase,
-                "starts_on": state_payload.get("starts_on"),
-                "ends_on": state_payload.get("ends_on"),
-            }
-
-        observed_payload = {
-            "title": title,
-            "basis": basis,
-            "evidence_note": str(args.get("evidence_note") or "").strip()[:300] or None,
-            "record_id": record_id,
-            "state": state_payload,
-        }
-        now_ts = datetime.now(timezone.utc)
+        agent = getattr(context, "agent_id", None) or "agent"
+        account = (f"{agent} {'closed' if terminal else 'updated' if existing else 'opened'} tracked item "
+                   f"'{title}' as {status} on {today.isoformat()}. Basis: "
+                   + ("the owner said so" if basis == "owner_statement" else "a tool result showed it")
+                   + f". {summary}" + (f" Evidence: {evidence_note}" if evidence_note else ""))
         async with write_session(self.sessions) as db:
-            existing_work = (await db.execute(select(IaconWork).where(
-                IaconWork.user_id == context.user_id,
-                IaconWork.work_key == observed_key,
-            ))).scalar_one_or_none()
-            target_status = "done" if terminal else "observed"
-            await bump_epoch(db, context.user_id)
-            if existing_work:
-                existing_work.payload = observed_payload
-                existing_work.status = target_status
-                existing_work.updated_at = now_ts
-                work_id = existing_work.id
-            else:
-                work_id = uuid4().hex
-                db.add(IaconWork(
-                    id=work_id,
-                    user_id=context.user_id,
-                    work_key=observed_key,
-                    kind="observed_state",
-                    payload=observed_payload,
-                    status=target_status,
-                    attempts=0,
-                    available_at=now_ts,
-                    updated_at=now_ts,
-                ))
-        return {
-            "status": "closed" if terminal else "observed",
-            "work_id": work_id,
-            "authority": "observed_awaiting_owner_confirmation",
-            "working_memory": "cleared" if terminal else "active_immediately",
-            "title": title,
-            "phase": phase,
-            "starts_on": state_payload.get("starts_on"),
-            "ends_on": state_payload.get("ends_on"),
-        }
+            source = await capture_source(db, user_id=context.user_id,
+                source_key=f"agent-state:{context.request_id}:{uuid4().hex}", content=account,
+                source_role="action", session_id=getattr(context, "session_id", None) or None,
+                provenance={"agent_id": agent, "request_id": context.request_id, "basis": basis})
+            # The agent already recorded this; the interpreter need not read it again.
+            source.outcome = "iacon_interpreted"
+        command = Command(
+            command_id=f"agent:{context.request_id}:{uuid4().hex[:12]}",
+            record_id=existing.id if existing else None,
+            expected_version=existing.version if existing else 0,
+            kind="state", title=title, payload=state_payload,
+            evidence=[{"source_id": source.id, "start": 0, "end": len(account), "quote": account}],
+        )
+        record = await self.catalogue.apply(context.user_id, command, actor="agent")
+        await self._settle_observed(context.user_id, command)
+        return {"status": "closed" if terminal else "updated" if existing else "opened",
+                "record_id": record["id"], "version": record["version"], "title": title,
+                "state": status, "phase": phase, "review_on": state_payload["review_on"]}
+
+    async def day_transcript(self, user_id, day, tz):
+        """One local day of conversation across every agent, as OWNER / AGENT / TOOL lines."""
+        from zoneinfo import ZoneInfo
+        from app.models.message import Message
+        from app.models.session import Session
+        from app.services.memory_store import source_text
+        zone = ZoneInfo(tz)
+        start = datetime.combine(day, datetime.min.time(), zone).astimezone(timezone.utc).replace(tzinfo=None)
+        end = start + timedelta(days=1)
+        changes = self.changes_something or (lambda name, args: True)
+        async with self.sessions() as db:
+            rows = (await db.execute(select(Message, Session.agent_id, Session.triggered_by).join(
+                Session, Session.id == Message.session_id).where(
+                Session.user_id == user_id, Message.created_at >= start, Message.created_at < end,
+            ).order_by(Message.created_at, Message.id))).all()
+        lines = []
+        for message, session_agent, triggered_by in rows:
+            content = message.content if isinstance(message.content, list) else []
+            clock = message.created_at.replace(tzinfo=timezone.utc).astimezone(zone).strftime("%H:%M")
+            text = source_text(message.content).strip()
+            if message.role == "user":
+                # Automated triggers are events, not the owner speaking.
+                if text and triggered_by == "user":
+                    lines.append(f"[{clock}] OWNER to {session_agent}: {text[:3000]}")
+                continue
+            if message.role != "assistant":
+                continue
+            speaker = next((b.get("agent_id") for b in content if isinstance(b, dict)
+                            and b.get("type") == "_speaker" and b.get("agent_id")), session_agent)
+            for tool in (t for b in content if isinstance(b, dict) and b.get("type") == "_speda_meta"
+                         for t in (b.get("tools") or []) if isinstance(t, dict)):
+                name = str(tool.get("name") or "")
+                if not name or not changes(name, tool.get("input") or {}):
+                    continue
+                result = tool.get("result")
+                outcome = "no result recorded" if result is None else (
+                    result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
+                lines.append(f"[{clock}] TOOL {speaker} {name} "
+                             f"{json.dumps(tool.get('input') or {}, ensure_ascii=False)[:600]} -> {outcome[:800]}")
+            if text:
+                lines.append(f"[{clock}] AGENT {speaker}: {text[:2500]}")
+        return "\n".join(lines)
+
+    async def queue_reconcile(self, user_id, tz, *, days=1):
+        """Queue the memory update pass over the last `days` local days."""
+        from zoneinfo import ZoneInfo
+        from app.services.memory_store import capture_source
+        today = datetime.now(ZoneInfo(tz)).date()
+        queued = 0
+        for offset in range(days - 1, -1, -1):
+            day = today - timedelta(days=offset)
+            transcript = await self.day_transcript(user_id, day, tz)
+            # Chunks break on line boundaries so no quote straddles two passes.
+            chunks, current = [], ""
+            for line in transcript.splitlines(keepends=True):
+                if current and len(current) + len(line) > RECONCILE_CHUNK:
+                    chunks.append(current)
+                    current = ""
+                current += line[:RECONCILE_CHUNK]
+            if current.strip():
+                chunks.append(current)
+            async with write_session(self.sessions) as db:
+                for index, chunk in enumerate(chunks):
+                    source = await capture_source(db, user_id=user_id,
+                        source_key=f"transcript:{day.isoformat()}:{digest(chunk)[:24]}", content=chunk,
+                        source_role="transcript", provenance={"day": day.isoformat(), "part": index + 1,
+                                                              "parts": len(chunks)})
+                    if await self.enqueue(user_id=user_id, kind="reconcile", unique_key=str(source.id),
+                            payload={"source_id": source.id, "start": 0, "end": len(chunk)}, db=db):
+                        queued += 1
+        return {"status": "queued", "passes": queued, "days": days}
+
+    async def replay_failed(self, user_id, *, paid_per_hour=8):
+        """Send every parked or rejected-on-parse interpretation through again.
+
+        Units with a saved answer re-parse it at no cost and are due at once.
+        Units whose answer never arrived need a new call, so they are spread
+        out at `paid_per_hour` to leave the daily allowance for live messages.
+        """
+        now = datetime.now(timezone.utc)
+        async with write_session(self.sessions) as db:
+            jobs = (await db.execute(select(IaconWork).where(
+                IaconWork.user_id == user_id, IaconWork.kind.in_(("interpret", "review")),
+                IaconWork.status.in_(("held", "quarantined")),
+            ).order_by(IaconWork.updated_at, IaconWork.id))).scalars().all()
+            saved = set((await db.execute(select(IaconCall.work_id).where(
+                IaconCall.user_id == user_id, IaconCall.work_id.in_([j.id for j in jobs]),
+                IaconCall.status == "complete"))).scalars())
+            paid = 0
+            for job in jobs:
+                due = now
+                if job.kind == "interpret" and job.id not in saved:
+                    due = now + timedelta(minutes=60 * paid / max(1, paid_per_hour))
+                    paid += 1
+                job.status, job.error, job.result, job.claim = "pending", None, None, None
+                job.attempts, job.available_at, job.updated_at = 0, due, now
+        return {"status": "requeued", "units": len(jobs), "new_calls": paid,
+                "last_due": (now + timedelta(minutes=60 * max(0, paid - 1) / max(1, paid_per_hour))).isoformat()}
 
     async def resolve(self, user_id, job_id, body):
         async with self.sessions() as db, db.begin():
@@ -347,6 +416,8 @@ class Orion:
             scope = (IaconWork.kind.in_(("library_index", "library_embed")),) if library_only else ()
             deadline = monotonic() + policy.run_seconds
             for _ in range(min(limit or policy.units_per_run, policy.units_per_run)):
+                # The run budget decides whether to START another unit; a started
+                # unit keeps its own full time limit (see JOB_SECONDS).
                 if monotonic() >= deadline:
                     break
                 now = datetime.now(timezone.utc)
@@ -377,25 +448,36 @@ class Orion:
                         attempts=IaconWork.attempts + 1, available_at=now + timedelta(minutes=5)))
                     if taken.rowcount != 1:
                         continue
+                retry_at = datetime.now(timezone.utc)
                 try:
-                    async with asyncio.timeout(max(0.001, deadline - monotonic())):
+                    async with asyncio.timeout(JOB_SECONDS):
                         result = await self._run(context, job)
                     status, error = "done", None
                 except BudgetDenied as exc:
-                    # Budget denial is resumable without calls; uncertain dispatch is held.
-                    status = "held" if exc.code == "reconciling" else "pending"
-                    result, error = {"code": exc.code}, str(exc)
+                    # Budget denial is resumable without calls.
+                    status, result, error = "pending", {"code": exc.code}, str(exc)
+                    if exc.code == "reconciling":
+                        status, retry_at = _retry(job.attempts)
+                except Conflict as exc:
+                    # A queued proposal against an older version is stale for good;
+                    # anything else re-reads the record on its next try.
+                    status, retry_at = ("quarantined", retry_at) if job.kind == "review" else _retry(job.attempts)
+                    result, error = None, str(exc)[:256]
                 except TimeoutError as exc:
-                    # Embedding batches are local, idempotent, and checkpointed.
-                    status, result, error = ("pending" if job.kind == "library_embed" else "held"), None, type(exc).__name__
+                    # Interpretation only writes after a complete answer, so a lost
+                    # answer is safe to ask for again. Embeddings are checkpointed.
+                    status, retry_at = (("pending", retry_at) if job.kind == "library_embed"
+                                        else _retry(job.attempts))
+                    result, error = None, type(exc).__name__
                 except (ValueError, KeyError) as exc:
                     status, result, error = "quarantined", None, str(exc)[:256]
                 except Exception as exc:
-                    status, result, error = "held", None, type(exc).__name__
+                    status, retry_at = _retry(job.attempts)
+                    result, error = None, type(exc).__name__
                 async with self.sessions() as db, db.begin():
                     await db.execute(update(IaconWork).where(IaconWork.id == job.id, IaconWork.claim == claim
                     ).values(status=status, result=result, error=error, claim=None,
-                             available_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc)))
+                             available_at=retry_at, updated_at=datetime.now(timezone.utc)))
                     if job.kind != "library_index" and (
                         status in {"held", "quarantined"} or (result or {}).get("status") == "rejected"
                     ):
@@ -410,7 +492,7 @@ class Orion:
                                     IaconFollowup.state_id == binding["id"], IaconFollowup.state_version == binding["version"],
                                     IaconFollowup.status == "reply_pending").values(status="needs_review"))
                 outcomes.append({"id": job.id, "status": status, "reason": error})
-                if status == "pending":
+                if status == "pending" and retry_at <= datetime.now(timezone.utc):
                     break
         return {"processed": len(outcomes), "outcomes": outcomes}
 
@@ -473,16 +555,31 @@ class Orion:
                 return {"status": "superseded_embedding"}
             await indexer.embed_revision(job.payload["document_id"], job.payload["revision_id"])
             return {"status": "embedded"}
-        if job.kind not in {"interpret", "review"}:
+        if job.kind == "review":
+            # Proposals queued before the review gate was removed: the catalogue's
+            # evidence, ownership and version checks are the gate now.
+            command = Command.model_validate(job.payload["command"])
+            if command.kind == "document":
+                raise ValueError("Orion cannot rewrite native documents")
+            applied = await self.catalogue.apply(context.user_id, command, actor="orion")
+            await self._settle_observed(context.user_id, command)
+            return applied
+        if job.kind not in {"interpret", "reconcile"}:
             raise ValueError("Unknown maintenance unit; no automatic retries")
-        if job.kind == "interpret":
-            async with self.sessions() as db:
-                source = await db.get(MemoryChange, job.payload["source_id"])
-                if not source or source.user_id != context.user_id or source.revoked:
-                    raise ValueError("Source withdrawn")
-                if await db.get(IaconSourceRetirement, (context.user_id, source.id)):
-                    raise ValueError("Source superseded")
-            passage = source.content[job.payload["start"]:job.payload["end"]]
+        async with self.sessions() as db:
+            source = await db.get(MemoryChange, job.payload["source_id"])
+            if not source or source.user_id != context.user_id or source.revoked:
+                raise ValueError("Source withdrawn")
+            if await db.get(IaconSourceRetirement, (context.user_id, source.id)):
+                raise ValueError("Source superseded")
+        start, end = job.payload["start"], job.payload["end"]
+        passage = source.content[start:end]
+        open_states = await self.open_states(context.user_id)
+        if job.kind == "reconcile":
+            data = {"source_id": source.id, "offset": start, "transcript": passage,
+                    "day": source.provenance.get("day"), "open_states": open_states,
+                    "timezone": context.timezone}
+        else:
             binding = source.provenance.get("state_binding")
             if binding:
                 bound = await self.catalogue.get(context.user_id, binding["id"])
@@ -493,82 +590,76 @@ class Orion:
                 hints = [bound]
             else:
                 hints = await self.catalogue.interpretation_context(context.user_id, passage, limit=8)
-            data = {"source_id": source.id, "offset": job.payload["start"],
+            data = {"source_id": source.id, "offset": start, "source_role": source.source_role,
                 "source": passage,
                 "prior_context_only": source.provenance.get("prior_context"),
-                "state_binding": binding, "existing_records": hints,
+                "state_binding": binding, "existing_records": hints, "open_states": open_states,
                 "recorded_at": source.created_at.isoformat(), "timezone": context.timezone}
-        else:
-            command = Command.model_validate(job.payload["command"])
-            if command.kind == "document":
-                raise ValueError("Orion cannot rewrite native documents")
-            original = await self.catalogue.get(context.user_id, command.record_id) if command.record_id else None
-            if original and original["version"] != command.expected_version:
-                raise Conflict("Proposal is stale")
-            async with self.sessions() as db:
-                sources = (await db.execute(select(MemoryChange).where(MemoryChange.user_id == context.user_id,
-                    MemoryChange.id.in_([e.source_id for e in command.evidence]), MemoryChange.revoked.is_(False)))).scalars().all()
-                retired = await db.scalar(select(IaconSourceRetirement.source_id).where(
-                    IaconSourceRetirement.user_id == context.user_id,
-                    IaconSourceRetirement.source_id.in_([s.id for s in sources])).limit(1))
-            if len({e.source_id for e in command.evidence}) != len(sources):
-                raise ValueError("Review evidence is absent or withdrawn")
-            if retired is not None:
-                raise ValueError("Review evidence has been superseded")
-            by_id = {s.id: s for s in sources}
-            excerpts = []
-            for e in command.evidence:
-                s = by_id[e.source_id]
-                if s.content[e.start:e.end] != e.quote or e.end > len(s.content) or e.start >= e.end:
-                    raise ValueError("Proposal quotes do not match their original evidence")
-                binding = s.provenance.get("state_binding")
-                if binding and (command.record_id != binding["id"] or command.expected_version != binding["version"]):
-                    raise ValueError("Telegram reply targets another state or version")
-                excerpts.append({"id": s.id, "role": s.source_role, "text": s.content[max(0, e.start-500):e.end+500],
-                                 "state_binding": binding})
-            data = {"command": command.model_dump(mode="json"), "existing": original, "evidence": excerpts}
         _, maintenance = await self.budget.policy(context.user_id)
         policy = await self.model_policy.resolve(model=maintenance.model, user_id=context.user_id,
                                                  agent_id="orion", role="background")
         response = await self.budget.call(context, job.id, policy=policy,
             system=self.prompts(job.kind), messages=[{"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
-            max_tokens=4096)
+            max_tokens=8192 if job.kind == "reconcile" else 4096)
         if response.stop_reason != "end_turn":
             raise ValueError("Truncated response; no automatic repair loop")
         value = _parse_json_response("\n".join(b.text for b in response.content if b.type == "text"))
-        if job.kind == "review":
-            if not isinstance(value, dict) or set(value) != {"accept", "reason"} or type(value["accept"]) is not bool:
-                raise ValueError("Invalid review contract")
-            if not value["accept"]:
-                return {"status": "rejected", "reason": str(value["reason"])[:500]}
-            applied = await self.catalogue.apply(context.user_id, command, actor="orion_review")
-            if command.kind == "state":
-                slug = _state_key(command.title)
-                if slug:
-                    async with write_session(self.sessions) as db:
-                        await db.execute(update(IaconWork).where(
-                            IaconWork.user_id == context.user_id,
-                            IaconWork.kind == "observed_state",
-                            IaconWork.work_key == f"observed_state:{slug}",
-                            IaconWork.status == "observed",
-                        ).values(status="done", updated_at=datetime.now(timezone.utc)))
-            return applied
-        if not isinstance(value, list) or len(value) > 4:
+        if isinstance(value, dict):
+            value = [value]
+        if not isinstance(value, list):
             raise ValueError("Invalid interpretation contract")
-        commands = []
-        for index, candidate in enumerate(value):
-            if isinstance(candidate, dict):
-                _align_evidence_spans(candidate, source.id, source.content, job.payload["start"], job.payload["end"])
-            command = Command.model_validate({**candidate, "command_id": f"orion:{job.id}:{index}"})
-            if any(e.source_id != source.id or e.start < job.payload["start"] or e.end > job.payload["end"]
-                   for e in command.evidence):
-                raise ValueError("Interpretation evidence is outside this source slice")
-            commands.append(command)
+        limit = 24 if job.kind == "reconcile" else 6
+        applied, skipped = [], []
+        for index, candidate in enumerate(value[:limit]):
+            # One unusable proposal never costs the others: skip it and keep going.
+            try:
+                if not isinstance(candidate, dict):
+                    raise ValueError("Proposal is not an object")
+                _align_evidence_spans(candidate, source.id, source.content, start, end)
+                command = Command.model_validate({**candidate, "command_id": f"orion:{job.id}:{index}"})
+                if any(e.source_id != source.id or e.start < start or e.end > end for e in command.evidence):
+                    raise ValueError("Evidence is outside this source slice")
+                if command.kind == "document":
+                    raise ValueError("Orion cannot rewrite native documents")
+                record = await self.catalogue.apply(context.user_id, command, actor="orion")
+                await self._settle_observed(context.user_id, command)
+                applied.append({"id": record["id"], "kind": command.kind, "title": command.title,
+                                "version": record["version"]})
+            except (ValueError, KeyError, Conflict) as exc:
+                skipped.append({"index": index, "reason": str(exc)[:200]})
+        if skipped:
+            logger.info("iacon_proposals_skipped", extra={"work_id": job.id, "skipped": skipped})
         async with self.sessions() as db, db.begin():
-            for command in commands:
-                await self.enqueue(user_id=context.user_id, kind="review", unique_key=command.command_id,
-                                   payload={"command": command.model_dump(mode="json")}, db=db)
             await db.execute(update(MemoryChange).where(MemoryChange.id == source.id,
-                MemoryChange.capture_offset == job.payload["start"]).values(capture_offset=job.payload["end"],
-                    outcome="iacon_pending" if job.payload["end"] < len(source.content) else "iacon_interpreted"))
-        return {"proposals": len(commands)}
+                MemoryChange.capture_offset == start).values(capture_offset=end,
+                    outcome="iacon_pending" if end < len(source.content) else "iacon_interpreted"))
+        return {"proposals": len(value), "applied": applied, "skipped": skipped}
+
+    async def _settle_observed(self, user_id, command):
+        """A canonical state write replaces the working-memory note of the same title."""
+        if command.kind != "state":
+            return
+        slug = _state_key(command.title)
+        if slug:
+            async with write_session(self.sessions) as db:
+                await db.execute(update(IaconWork).where(
+                    IaconWork.user_id == user_id,
+                    IaconWork.kind == "observed_state",
+                    IaconWork.work_key == f"observed_state:{slug}",
+                    IaconWork.status == "observed",
+                ).values(status="done", updated_at=datetime.now(timezone.utc)))
+
+    async def open_states(self, user_id, limit=80):
+        """Every open tracked item, newest first, so a write can close the right one."""
+        from app.models.iacon import IaconRecord
+        async with self.sessions() as db:
+            rows = (await db.execute(select(IaconRecord).where(
+                IaconRecord.user_id == user_id, IaconRecord.kind == "state",
+                IaconRecord.status == "accepted",
+                IaconRecord.payload["closed_on"].as_string().is_(None),
+            ).order_by(IaconRecord.updated_at.desc()).limit(limit))).scalars().all()
+        return [{"record_id": r.id, "expected_version": r.version, "title": r.title,
+                 "status": r.payload.get("status"), "summary": str(r.payload.get("summary", ""))[:400],
+                 "starts_on": r.payload.get("starts_on"), "ends_on": r.payload.get("ends_on"),
+                 "verified_on": r.payload.get("verified_on"), "updated_at": r.updated_at.isoformat()}
+                for r in rows]

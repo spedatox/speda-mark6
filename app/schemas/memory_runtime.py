@@ -18,7 +18,7 @@ class EvidenceSection(BaseModel):
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     text: str = Field(min_length=1, max_length=8000)
-    attribution: Literal["owner_statement", "canonical_record", "quoted_material"]
+    attribution: Literal["owner_statement", "canonical_record", "quoted_material", "agent_action", "conversation_transcript"]
     valid_from: date | None = None
     valid_until: date | None = None
     review_on: date | None = None

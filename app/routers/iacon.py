@@ -105,6 +105,29 @@ async def drain(request: Request):
     return {"maintenance": work, "followup": followup}
 
 
+@router.post("/reconcile")
+async def reconcile(request: Request, days: int = 1):
+    """Memory update pass: re-read the day's conversations and bring open items up to date.
+
+    n8n calls this once a day; agents queue the same pass on demand with refresh_memory.
+    """
+    scheduler(request)
+    ctx = context()
+    queued = await request.app.state.orion.queue_reconcile(1, ctx.timezone, days=max(1, min(14, days)))
+    work = await request.app.state.orion.drain(ctx)
+    return {"reconcile": queued, "maintenance": work}
+
+
+@router.post("/work/replay")
+async def replay(request: Request):
+    """Requeue interpretations that were parked or failed to parse, then drain."""
+    scheduler(request)
+    ctx = context()
+    requeued = await request.app.state.orion.replay_failed(1)
+    work = await request.app.state.orion.drain(ctx)
+    return {"replay": requeued, "maintenance": work}
+
+
 @router.post("/telegram/update")
 async def telegram_update(request: Request):
     # n8n forwards Telegram updates with BOTH API and scheduler credentials.

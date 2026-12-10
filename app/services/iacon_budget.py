@@ -1,7 +1,7 @@
 """Durable, shared, pessimistic reservations before every paid maintenance call."""
 import asyncio
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import math
 from zoneinfo import ZoneInfo
@@ -97,15 +97,23 @@ class MaintenanceBudget:
             return row.id
 
     async def call(self, context, work_id, *, policy, system, messages, max_tokens=2048):
-        # Only a durably completed response can be replayed. Unknown outcomes never redispatch.
-        async with self.sessions() as db:
+        # A durably completed response is replayed at no cost. A call whose answer
+        # never arrived is asked again: maintenance calls only read, and nothing is
+        # written until a complete answer is parsed. Its reservation stays spent,
+        # so the daily ceilings still bound the total.
+        async with self.sessions() as db, db.begin():
             prior = (await db.execute(select(IaconCall).where(IaconCall.user_id == context.user_id,
                 IaconCall.work_id == work_id).order_by(IaconCall.created_at.desc()).limit(1))).scalar_one_or_none()
             if prior:
                 if prior.status == "complete" and prior.response:
                     return LLMMessage(content=[Block(**b) for b in prior.response["content"]],
                         stop_reason=prior.response["stop_reason"], usage=prior.usage)
-                raise BudgetDenied("Previous provider outcome requires reconciliation", code="reconciling")
+                created = prior.created_at if prior.created_at.tzinfo else prior.created_at.replace(tzinfo=timezone.utc)
+                # "reserved" past the unit's lease means the process died mid-call.
+                if prior.status == "unknown" or datetime.now(timezone.utc) - created > timedelta(minutes=5):
+                    await db.delete(prior)
+                else:
+                    raise BudgetDenied("Previous provider call is still in flight", code="reconciling")
         # UTF-8 bytes are a conservative input-token bound, plus framing allowance.
         tokens = len(json.dumps({"system": system, "messages": messages}, ensure_ascii=False).encode()) + 1024 + max_tokens
         # Some provider protocols account for reasoning separately from visible output.
@@ -117,7 +125,7 @@ class MaintenanceBudget:
             raise BudgetDenied(f"Maintenance provider is not configured for {policy.spec.ref}", code="provider_unconfigured")
         call_id = await self.reserve(context, work_id, policy, tokens)
         try:
-            async with asyncio.timeout(min(20, policy.remaining())):
+            async with asyncio.timeout(min(60, policy.remaining())):
                 response = await self.client.create_message(model=policy.spec.ref, policy=policy,
                     user_id=context.user_id, agent_id="orion", role="background", system=system,
                     messages=messages, max_tokens=max_tokens)

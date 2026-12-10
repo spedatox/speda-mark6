@@ -115,7 +115,7 @@ async def test_default_zero_budget_and_hard_concurrent_ceiling(memory):
 
 
 async def test_paid_receipt_replay_pause_and_unknown_outcome(memory):
-    client = FakeClient()
+    client = FakeClient(["[]", "[]"])
     budget = await funded(memory, client)
     for _ in range(2):
         await budget.call(memory.context(), "one", policy=effective(), system="test", messages=[])
@@ -123,20 +123,24 @@ async def test_paid_receipt_replay_pause_and_unknown_outcome(memory):
     client.fail = True
     with pytest.raises(TimeoutError):
         await budget.call(memory.context(), "unknown", policy=effective(), system="test", messages=[])
-    with pytest.raises(BudgetDenied, match="reconciliation"):
-        await budget.call(memory.context(), "unknown", policy=effective(), system="test", messages=[])
+    # An answer that never arrived is asked for again; maintenance calls only read.
+    client.fail = False
+    await budget.call(memory.context(), "unknown", policy=effective(), system="test", messages=[])
+    assert len(client.calls) == 3
+    await budget.call(memory.context(), "unknown", policy=effective(), system="test", messages=[])
+    assert len(client.calls) == 3
     version, policy = await budget.policy(1)
     await budget.save(1, version, policy.model_copy(update={"paused": True}))
     restarted = MaintenanceBudget(memory.sessions, client)
     with pytest.raises(BudgetDenied):
         await restarted.call(memory.context(), "after_restart", policy=effective(), system="test", messages=[])
-    assert len(client.calls) == 2
+    assert len(client.calls) == 3
     assert {c["route"]["model"] for c in (await restarted.status(1))["calls"]} == {"kimi:test"}
 
 
-async def test_worker_two_stages_and_invalid_output_never_retried(memory):
+async def test_worker_applies_without_review_and_invalid_output_never_retried(memory):
     c = await command(memory)
-    client = FakeClient([json.dumps([c.model_dump(mode="json")]), '{"accept":true,"reason":"Supported"}'])
+    client = FakeClient(["Here is what I found:\n" + json.dumps([c.model_dump(mode="json")]) + "\nDone."])
     budget = await funded(memory, client)
     class Policy:
         async def resolve(self, **kwargs):
@@ -144,16 +148,16 @@ async def test_worker_two_stages_and_invalid_output_never_retried(memory):
     catalogue = Catalogue(memory.store)
     worker = Orion(catalogue, budget, Policy(), lambda stage: stage)
     result = await worker.drain(memory.context())
-    assert result["processed"] == 2
+    assert result["processed"] == 1 and result["outcomes"][0]["status"] == "done"
     assert len(await catalogue.list(1)) == 1
-    assert len(client.calls) == 2
+    assert len(client.calls) == 1
     await worker.drain(memory.context())
-    assert len(client.calls) == 2
+    assert len(client.calls) == 1
     await command(memory, "New experience")
     client.outputs = ["{broken json"]
     assert (await worker.drain(memory.context()))["outcomes"][0]["status"] == "quarantined"
     await worker.drain(memory.context())
-    assert len(client.calls) == 3
+    assert len(client.calls) == 2
 
 
 async def state_setup(memory, transport):
@@ -217,7 +221,7 @@ async def test_current_incident_has_priority_and_older_states_remain_retrievable
     assert [row["record_id"] for row in json.loads(packet_json(after))["current_states"]] == [overdue["id"], waiting["id"]]
 
 
-async def test_orion_interprets_current_incident_and_reviews_it_ahead_of_older_work(memory):
+async def test_orion_interprets_current_incident_and_applies_it_ahead_of_older_work(memory):
     ctx = memory.context()
     today = datetime.now(ZoneInfo(ctx.timezone)).date()
     routine = await command(memory)
@@ -225,8 +229,7 @@ async def test_orion_interprets_current_incident_and_reviews_it_ahead_of_older_w
         payload={"summary": "The server outage is ongoing", "status": "active", "salience": "high",
                  "verified_on": str(today), "review_on": str(today), "question": "Is the outage resolved?"})
     ctx.memory_source_id = incident.evidence[0].source_id
-    client = FakeClient([json.dumps([incident.model_dump(mode="json")]),
-        '{"accept":true,"reason":"Owner confirmed an ongoing incident"}'])
+    client = FakeClient([json.dumps([incident.model_dump(mode="json")])])
     budget = await funded(memory, client)
 
     class Policy:
@@ -235,10 +238,10 @@ async def test_orion_interprets_current_incident_and_reviews_it_ahead_of_older_w
 
     catalogue = Catalogue(memory.store)
     orion = Orion(catalogue, budget, Policy(), lambda stage: stage)
-    await orion.propose(ctx, routine)
-    assert (await orion.drain(ctx, limit=2))["processed"] == 2
+    # The routine message waits; this turn's incident is interpreted and applied first.
+    assert (await orion.drain(ctx, limit=1))["processed"] == 1
     assert [row["title"] for row in await catalogue.list(1)] == ["Server outage"]
-    assert len(client.calls) == 2
+    assert len(client.calls) == 1
 
 
 async def test_native_orion_telegram_prioritizes_and_closes_exact_state(memory):
@@ -351,34 +354,75 @@ async def test_unknown_delivery_never_resends_and_free_reply_is_not_completion(m
         await telegram.close()
 
 
-async def test_restart_reuses_completed_review_and_operator_cannot_replay_unknown(memory):
-    from app.schemas.iacon import WorkResolution
+async def test_lost_answer_retries_with_backoff_then_replay_reuses_saved_answer(memory):
     c = await command(memory)
-    client = FakeClient(['{"accept":true,"reason":"Owner evidence"}'])
+    client = FakeClient(fail=True)
     budget = await funded(memory, client)
     class Policy:
         async def resolve(self, **kwargs):
             return effective()
     catalogue = Catalogue(memory.store)
     worker = Orion(catalogue, budget, Policy(), lambda stage: stage)
-    await worker.propose(memory.context(), c)
+    result = await worker.drain(memory.context())
+    # A timeout is retried later, not parked forever.
+    assert result["outcomes"][0]["status"] == "pending"
     async with memory.sessions() as db, db.begin():
-        source = await db.get(MemoryChange, c.evidence[0].source_id)
-        source.outcome = "source_only"
-        job = (await db.execute(select(IaconWork).where(IaconWork.kind == "review"))).scalar_one()
-        job.status, job.claim = "running", "old-process"
-        job.available_at = datetime.now(timezone.utc)-timedelta(minutes=1)
-        job_id = job.id
-    await budget.call(memory.context(), job_id, policy=effective(), system="review", messages=[])
-    restarted = Orion(catalogue, MaintenanceBudget(memory.sessions, client), Policy(), lambda stage: stage)
-    result = await restarted.drain(memory.context())
+        job = (await db.execute(select(IaconWork).where(IaconWork.kind == "interpret"))).scalar_one()
+        assert job.available_at.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+        job.available_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    client.fail = False
+    client.outputs = [json.dumps([c.model_dump(mode="json")])]
+    result = await worker.drain(memory.context())
     assert result["outcomes"][0]["status"] == "done"
-    assert len(await catalogue.list(1)) == 1 and len(client.calls) == 1
+    assert len(await catalogue.list(1)) == 1 and len(client.calls) == 2
     async with memory.sessions() as db, db.begin():
-        db.add(IaconWork(id="held-unit", user_id=1, work_key="held-unit", kind="review", payload={}, status="held"))
-    await budget.reserve(memory.context(), "held-unit", effective(), 100)
-    with pytest.raises(ValueError, match="Unknown"):
-        await restarted.resolve(1, "held-unit", WorkResolution(expected_status="held", action="resume_saved"))
+        job = (await db.execute(select(IaconWork).where(IaconWork.kind == "interpret"))).scalar_one()
+        job.status = "quarantined"
+    assert (await worker.replay_failed(1))["units"] == 1
+    await worker.drain(memory.context())
+    # The saved answer is re-read; nothing new is paid for.
+    assert len(client.calls) == 2
+
+
+async def test_track_state_opens_and_closes_from_a_tool_result(memory):
+    catalogue = Catalogue(memory.store)
+    worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)
+    ctx = replace(memory.context(), agent_id="speda")
+    opened = await worker.declare_state(ctx, {"title": "Follow-up email to Enes", "status": "waiting",
+        "summary": "Draft shown to the owner; waiting for approval to send.", "basis": "owner_statement"})
+    assert opened["status"] == "opened"
+    assert [s["record_id"] for s in await worker.open_states(1)] == [opened["record_id"]]
+    closed = await worker.declare_state(ctx, {"record_id": opened["record_id"], "status": "completed",
+        "summary": "Sent to Enes after the owner approved it.", "basis": "tool_result",
+        "evidence_note": "gmail_send returned message id 18c2"})
+    assert closed["status"] == "closed" and closed["version"] == 2
+    assert await worker.open_states(1) == []
+    record = await catalogue.get(1, opened["record_id"])
+    assert record["payload"]["closed_on"] and record["payload"]["status"] == "completed"
+    async with memory.sessions() as db:
+        source = await db.get(MemoryChange, record["evidence"][0]["source_id"])
+        assert source.source_role == "action" and "gmail_send" in source.content
+
+
+def test_action_record_keeps_only_calls_that_change_something():
+    from app.services.chat_history import action_record
+    tools = [{"name": "gmail_search", "input": {"q": "x"}, "result": "3 messages"},
+             {"name": "gmail_send", "input": {"to": "enes@example.org"}, "result": "sent id 18c2"},
+             {"name": "track_state", "input": {"action": "close"}, "result": "{}"}]
+    record = action_record("speda", "Sent, sir.", tools, lambda name, args: name != "gmail_search")
+    assert "gmail_send" in record and "sent id 18c2" in record and "Sent, sir." in record
+    assert "gmail_search" not in record and "track_state" not in record
+    assert action_record("speda", "Here you go.", tools[:1], lambda name, args: False) == ""
+
+
+def test_lenient_json_reads_the_first_value():
+    from app.services.iacon_worker import _parse_json_response
+    assert _parse_json_response("") == []
+    assert _parse_json_response("```json\n[1]\n```") == [1]
+    assert _parse_json_response("Sure: [1, 2] hope that helps") == [1, 2]
+    assert _parse_json_response('[{"a": 1}]\n[{"b": 2}]') == [{"a": 1}]
+    with pytest.raises(ValueError):
+        _parse_json_response("nothing to add")
 
 
 async def test_links_conflicts_and_native_detail_share_bounded_lookup(memory):

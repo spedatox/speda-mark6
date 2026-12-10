@@ -796,23 +796,22 @@ async def test_temporal_life_states_expose_phase_and_date_bounds(jarvis_env):
 
 
 @pytest.mark.asyncio
-async def test_declare_state_observed_then_confirmed_surfaces_immediately_without_bypassing_iacon(jarvis_env):
+async def test_track_state_from_a_tool_writes_canonically_and_surfaces_next_turn(jarvis_env):
     from datetime import timedelta
     from zoneinfo import ZoneInfo
     from sqlalchemy import select
-    from app.models.iacon import IaconRecord, IaconWork
+    from app.models.iacon import IaconRecord
     from app.services.iacon_budget import MaintenanceBudget
     from app.services.iacon_catalogue import Catalogue
     from app.services.iacon_worker import Orion
     from app.services.memory_runtime import packet_json
-    from app.services.memory_store import capture_source
-    from app.skills.iacon import DeclareStateSkill, IaconProposeSkill
+    from app.skills.iacon import TrackStateSkill, IaconProposeSkill
 
     sessions, store, runtime, _, _, orchestrator, client = jarvis_env
     catalogue = Catalogue(store)
     budget = MaintenanceBudget(sessions, client)
     orion = Orion(catalogue, budget, None, orchestrator.build_iacon_prompt)
-    declare = DeclareStateSkill(orion)
+    track = TrackStateSkill(orion)
     propose = IaconProposeSkill(orion)
     today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
 
@@ -825,77 +824,57 @@ async def test_declare_state_observed_then_confirmed_surfaces_immediately_withou
     )
     briefing_ctx.triggered_by = "n8n"
     briefing_ctx.memory_source_id = None
-    assert declare.available(briefing_ctx)
+    assert track.available(briefing_ctx)
     assert not propose.available(briefing_ctx)
 
-    observed = json.loads(await declare.execute({
+    opened = json.loads(await track.execute({
+        "action": "open",
         "title": "Out-of-City Travel",
         "summary": "Outbound transport observed on calendar; return leg not booked yet, may collide with local commitments.",
         "status": "planned",
         "starts_on": (today + timedelta(days=1)).isoformat(),
         "salience": "high",
         "question": "When are you returning so I can clear conflicting local commitments?",
-        "basis": "tool_observation",
+        "basis": "tool_result",
         "evidence_note": "Calendar event: Intercity bus departure tomorrow 13:00",
     }, briefing_ctx))
-    assert observed["status"] == "observed"
-    assert observed["working_memory"] == "active_immediately"
+    assert opened["status"] == "opened"
 
-    async with sessions() as db:
-        canonical = (await db.execute(select(IaconRecord).where(IaconRecord.kind == "state"))).scalars().all()
-        assert canonical == []
+    listed = json.loads(await track.execute({"action": "list"}, briefing_ctx))["open_items"]
+    assert [item["record_id"] for item in listed] == [opened["record_id"]]
 
     next_ctx = await _start_new_turn(
         sessions,
         agent_id="speda",
         created_at=datetime.utcnow(),
         turns=[],
-        current_user_text="What about Monday?",
+        current_user_text=f"What does my plan look like from {today.isoformat()} to {(today + timedelta(days=3)).isoformat()}?",
     )
     packet = await runtime.prepare(next_ctx)
     states = json.loads(packet_json(packet))["current_states"]
-    assert any(
-        s["title"] == "Out-of-City Travel"
-        and s["authority"] == "observed_awaiting_owner_confirmation"
-        and s["phase"] == "upcoming_soon"
-        for s in states
-    )
+    assert any(s["title"] == "Out-of-City Travel" and s["phase"] == "upcoming_soon" for s in states)
 
-    owner_msg = "I'll be away until Wednesday evening."
-    async with sessions() as db, db.begin():
-        src = await capture_source(db, user_id=1, source_key="owner-confirm-travel", content=owner_msg)
-        owner_sid = src.id
-    next_ctx.memory_source_id = owner_sid
-    confirmed = json.loads(await declare.execute({
-        "title": "Out-of-City Travel",
+    updated = json.loads(await track.execute({
+        "action": "update",
+        "record_id": opened["record_id"],
         "summary": "Owner confirmed out-of-city travel through Wednesday evening.",
         "status": "planned",
-        "starts_on": (today + timedelta(days=1)).isoformat(),
         "ends_on": (today + timedelta(days=4)).isoformat(),
-        "salience": "high",
         "basis": "owner_statement",
     }, next_ctx))
-    assert confirmed["status"] == "pending_review"
-    assert confirmed["authority"] == "pending_review"
+    assert updated["status"] == "updated" and updated["record_id"] == opened["record_id"]
 
     async with sessions() as db:
-        observed_rows = (await db.execute(select(IaconWork).where(IaconWork.kind == "observed_state"))).scalars().all()
-        assert all(r.status == "done" for r in observed_rows)
-        review_rows = (await db.execute(select(IaconWork).where(IaconWork.kind == "review", IaconWork.status == "pending"))).scalars().all()
-        assert len(review_rows) == 1
+        rows = (await db.execute(select(IaconRecord).where(IaconRecord.kind == "state"))).scalars().all()
+        assert len(rows) == 1 and rows[0].version == 2
+        assert rows[0].payload["ends_on"] == (today + timedelta(days=4)).isoformat()
 
-    verify_ctx = await _start_new_turn(
-        sessions,
-        agent_id="ultron",
-        created_at=datetime.utcnow(),
-        turns=[],
-        current_user_text="Should I plan for Monday classes?",
-    )
-    packet2 = await runtime.prepare(verify_ctx)
-    states2 = [s for s in json.loads(packet_json(packet2))["current_states"] if s["title"] == "Out-of-City Travel"]
-    assert len(states2) == 1
-    assert states2[0]["authority"] == "pending_review"
-    assert states2[0]["ends_on"] == (today + timedelta(days=4)).isoformat()
+    closed = json.loads(await track.execute({
+        "action": "close", "record_id": opened["record_id"],
+        "summary": "Owner is back home.", "basis": "owner_statement",
+    }, next_ctx))
+    assert closed["status"] == "closed" and closed["state"] == "completed"
+    assert json.loads(await track.execute({"action": "list"}, next_ctx))["open_items"] == []
 
 
 @pytest.mark.asyncio

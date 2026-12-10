@@ -868,6 +868,18 @@ class Coordinator:
             await db.execute(update(AgentStep).where(AgentStep.id == context.step_id,
                 AgentStep.system_prompt.is_(None)).values(system_prompt=pin_text(context)))
 
+    async def _record_actions(self, db, owner, session_id, message_id, agent_id, text, tools):
+        """Store what an agent's tools changed this turn so open items open and close on it."""
+        from app.services.chat_history import action_record
+        from app.services.memory_store import capture_source
+        registry = self.orchestrator._registry
+        record = action_record(agent_id, text, tools,
+                               lambda name, args: not registry.call_is_read_only(name, args))
+        if record:
+            await capture_source(db, user_id=owner, source_key=f"action:{message_id}", content=record,
+                                 source_role="action", session_id=session_id, message_id=message_id,
+                                 provenance={"agent_id": agent_id})
+
     async def persist_memory(self, db, context):
         values = asdict(context.memory_budget)
         values["seen"] = sorted(context.memory_budget.seen)
@@ -1085,6 +1097,8 @@ class Coordinator:
                          'tools':context.extra.get('display_tools', []), 'files':context.extra.get('produced_files', [])}])
                     db.add(delivered)
                     await db.flush()
+                    await self._record_actions(db, run.user_id, room.session_id, delivered.id, step.agent_id,
+                                               text, context.extra.get('display_tools', []))
                     if self.deliveries:
                         await self.deliveries.enqueue_run(db,active,room,step,text)
                     sequence = await self.event(db, room, "consult_result" if step.mode == "consult" else "message",
