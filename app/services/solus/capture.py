@@ -49,12 +49,8 @@ _DATE_PATTERNS = [
     (r'(\d{1,2})[./-](\d{1,2})[./-](\d{4})', lambda m: (int(m[3]),int(m[2]),int(m[1]))),
     (r'(\d{1,2})[./-](\d{1,2})[./-](\d{2})', lambda m: (2000+int(m[3]),int(m[2]),int(m[1]))),
 ]
-_WEEKDAYS = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday',
-    'pazartesi','salı','çarşamba','perşembe','cuma','cumartesi','pazar']
-
-
 def parse_date(text, today):
-    """Best-effort date from free wording; None when nothing recognisable is present."""
+    """A written date (ISO or day/month numbers); None otherwise. Sentinel resolves wording into these."""
     if not text: return None
     value = text.strip().casefold()
     for pattern,parts in _DATE_PATTERNS:
@@ -68,15 +64,6 @@ def parse_date(text, today):
             found = date(today.year,int(match[2]),int(match[1]))
             return found if found<=today else found.replace(year=today.year-1)
         except ValueError: pass
-    offsets = {'today':0,'bugün':0,'yesterday':-1,'dün':-1,'tomorrow':1,'yarın':1}
-    for word,delta in offsets.items():
-        if re.search(r'\b'+word+r'\b',value): return today+timedelta(days=delta)
-    ago = re.search(r'\b(\d{1,4}) (?:days? ago|gün önce)\b',value)
-    if ago: return today-timedelta(days=int(ago[1]))
-    last = re.search(r'\b(?:last|geçen) ('+'|'.join(_WEEKDAYS)+r')\b',value)
-    if last:
-        target = _WEEKDAYS.index(last[1])%7
-        return today-timedelta(days=(today.weekday()-target)%7 or 7)
     return None
 
 
@@ -120,18 +107,23 @@ async def capture(context, facts):
                 currency = (facts.currency or book.currency).upper()
                 amount = parse_amount(facts.amount,currency)
                 installments = facts.installments
-                stated = {int(n) for n in re.findall(r'(?<!\d)(\d{1,3})\s*(?:installments?|taksit)\b',quote,re.I)}
-                if installments==1 and len(stated)==1 and facts.kind in {'card_purchase','bill','invoice','loan_disbursement'}:
-                    installments = min(600,max(1,stated.pop()))
-                each = re.search(r'\b(?:each|per installment|her taksit|taksit başına)\b',quote,re.I)
-                if installments>1 and (facts.per_installment or each):
+                # Sentinel read the owner's words; its structured count and per-installment flag are the facts.
+                if installments>1 and facts.per_installment:
                     amount = amount*installments
                 stamp = source.created_at.replace(tzinfo=timezone.utc) if source.created_at.tzinfo is None else source.created_at
                 today = stamp.astimezone(ZoneInfo(book.timezone)).date()
                 dated_text = quote.replace(facts.due_date_phrase,' ') if facts.due_date_phrase else quote
-                occurred_on = parse_date(facts.date_phrase,today) or parse_date(dated_text,today) or today
+                assumed = []
+                def exact(phrase, field):
+                    # Wording is Sentinel's to resolve; an unreadable phrase never blocks, it is reported back.
+                    found = parse_date(phrase,today)
+                    if phrase and not found:
+                        assumed.append(f'{field} "{phrase}" is not a date; used the source day {today.isoformat()} '
+                            f'({today.strftime("%A")}). If the owner meant another day, record the correction.')
+                    return found
+                occurred_on = exact(facts.date_phrase,'date_phrase') or parse_date(dated_text,today) or today
                 obligation = facts.kind in {'bill','invoice','loan_disbursement'}
-                due_on = parse_date(facts.due_date_phrase,today) if facts.due_date_phrase else None
+                due_on = exact(facts.due_date_phrase,'due_date_phrase')
                 if obligation and installments>1 and not due_on: due_on = occurred_on
                 rows = list(await db.scalars(select(SolusAccount).where(SolusAccount.book_id==book.id)))
                 routing = await db.get(SolusRouting,book.id)
@@ -196,7 +188,8 @@ async def capture(context, facts):
             'amount':value,'currency':currency,'accounting_kind':payload['kind'],'monetary_side_effect':'ledger_record_only',
             'debit_account':debit.name,'credit_account':credit.name,
             'schedule_status':'created' if due_on or facts.kind=='card_purchase' else 'not_supplied',
-            'settlement_status':('matched' if result.get('settlement',{}).get('allocated') not in {None,'0.00'} else 'unmatched') if facts.kind in {'invoice_payment','bill_payment'} else None}
+            'settlement_status':('matched' if result.get('settlement',{}).get('allocated') not in {None,'0.00'} else 'unmatched') if facts.kind in {'invoice_payment','bill_payment'} else None,
+            **({'date_note':' '.join(assumed)} if assumed else {})}
     except NeedsInformation as exc:
         return {'status':'needs_information','source_id':source_id,'field':exc.field,'detail':exc.detail,
             'candidates':exc.candidates,'posted':False}

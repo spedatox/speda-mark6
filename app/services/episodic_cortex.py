@@ -396,6 +396,17 @@ _EXEMPLARS: dict[str, tuple[str, ...]] = {
                  "She told me to drop it."),
     "reaction": ("Phew.", "Finally!", "Oh man.", "Done.", "Ugh...", "Thank god.", "Survived.", "Of ya.",
                  "Offf.", "Oh boy.", "Hele şükür.", "Bitti sonunda.", "Off be..."),
+    "referential": ("What was it?", "Ne demek istedin?", "When?", "Names?", "Adları?", "What about that one?",
+                    "Onu da ekle", "And the second one?", "What would the name be?", "orada ne oldu?",
+                    "the one we talked about"),
+    "continuation": ("So about what we discussed yesterday regarding the trip", "Peki dün konuştuğumuz konu",
+                     "Going back to that", "Bir de şu mesele vardı ya", "Remember what I told you?"),
+    "planning": ("What do I have tomorrow?", "Yarın ne var?", "What's on this week?", "Bu hafta neler var?",
+                 "What am I doing this weekend?", "Cumartesi ne yapıyorum?", "What's on next week?",
+                 "Önümüzdeki hafta programım", "Plans for next weekend", "rest of the week",
+                 "Am I free on Friday?", "Haftaya sınav var mı?"),
+    "unplanned": ("How are you?", "Uyku düzenim bozuldu", "Send this to Friday",
+                  "What did we talk about yesterday?", "dün ne konuştuk", "Who is my advisor?"),
     "selfcontained": ("What's the weather tomorrow?", "Hey, how are you?", "Send the report to Friday.",
                       "Yarın ilk dersim kaçta?", "Selam nasılsın", "Remind me to call mom at 6.",
                       "I talked about it with Friday."),
@@ -403,6 +414,9 @@ _EXEMPLARS: dict[str, tuple[str, ...]] = {
 # Calibrated on the production multilingual-e5-small embedder (2026-12-10).
 CALIBRATED_WITHDRAW_FLOOR = 0.70
 CALIBRATED_REACTION_FLOOR = 0.65
+CALIBRATED_REFERENCE_FLOOR = 0.70
+CALIBRATED_PLANNING_FLOOR = 0.75
+_TURN_SHAPES = ("withdraw", "redirect", "reported", "reaction", "referential", "continuation", "selfcontained")
 _EXEMPLAR_MATRIX: tuple[list[str], np.ndarray] | None = None
 
 
@@ -432,14 +446,26 @@ def exemplar_scores(text: str) -> dict[str, float]:
     return scores
 
 
-def _wins(scores: dict[str, float], label: str, floor: float, margin: float = 0.03) -> bool:
+def _wins(scores: dict[str, float], label: str, floor: float, rivals, margin: float = 0.03) -> bool:
     best = scores.get(label, -1.0)
-    return best >= floor and all(best > other + margin for name, other in scores.items() if name != label)
+    return best >= floor and all(best > scores.get(name, -1.0) + margin for name in rivals if name != label)
 
 
 def is_withdrawal(text: str) -> bool:
     """The owner is calling off what they asked, judged by meaning (not a redirect, not quoting someone)."""
-    return _wins(exemplar_scores(text), "withdraw", CALIBRATED_WITHDRAW_FLOOR)
+    return _wins(exemplar_scores(text), "withdraw", CALIBRATED_WITHDRAW_FLOOR, _TURN_SHAPES)
+
+
+def is_referential(text: str) -> bool:
+    """The turn only makes sense with what came before ('adları?', 'onu da ekle', 'and the second one?')."""
+    scores = exemplar_scores(text)
+    return any(_wins(scores, label, CALIBRATED_REFERENCE_FLOOR, ("selfcontained",))
+               for label in ("referential", "continuation"))
+
+
+def is_planning(text: str) -> bool:
+    """The turn is about upcoming plans or schedule, in any wording or language."""
+    return _wins(exemplar_scores(text), "planning", CALIBRATED_PLANNING_FLOOR, ("unplanned",))
 
 
 def is_unanchored_or_implicit_opening(query: str, user_turn_count: int) -> bool:
@@ -451,7 +477,4 @@ def is_unanchored_or_implicit_opening(query: str, user_turn_count: int) -> bool:
     if scores.get("reaction", -1.0) >= CALIBRATED_REACTION_FLOOR and \
             scores["reaction"] > scores.get("selfcontained", -1.0) + 0.05:
         return True
-    words = "".join(ch if ch.isalnum() or ch == "_" else " " for ch in folded).split()
-    if user_turn_count <= 2 and len(words) <= 6:
-        return True
-    return False
+    return is_referential(query.strip())

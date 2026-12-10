@@ -30,7 +30,9 @@ class SolusAccountingSkill(Skill):
         'Use capture with the transaction facts (kind, amount in any common format such as 1.166,33, date in any common format, accounts by name or id, optional quote of the source line); it posts immediately and the server builds balanced postings, installments and duplicate identities, so the same line captured twice records once. '
         'Use books/accounts to see names, configure for book/account/card-calendar setup or to set default accounts (payment_account, card_account, expense_category, income_account, income_category), and receipt to read a saved result. '
         'Record a card payment as card_payment, not new spending, and do not invent exchange rates. '
-        'A needs_information result means only that an account or book could not be resolved; pick from the returned candidates and retry once. This records bookkeeping only and never moves money.')
+        'Give dates as YYYY-MM-DD and state installments and per_installment yourself from what the owner said. '
+        'A needs_information result means only that an account or book could not be resolved; pick from the returned candidates and retry once. '
+        'A date_note means a date was assumed; tell the owner or record the correction. This records bookkeeping only and never moves money.')
     input_schema = {'type':'object','properties':{
         'operation':{'type':'string','enum':['books','accounts','events','summary','schedules','plans','statement','forecast','business','positions','reconciliations','capture','configure','receipt']},
         'book_id':{'type':'string','maxLength':120}, 'period':{'type':'string','pattern':r'^\d{4}-\d{2}$'},

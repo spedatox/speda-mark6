@@ -57,6 +57,7 @@ async def test_relative_date_uses_source_timezone_and_retry_not_model_descriptio
     ctx=await turn('Yesterday I bought shoes for 1.234,56 TRY.')
     facts={'kind':'expense','amount':'1234.56','quote':'Yesterday I bought shoes for 1.234,56 TRY.',
         'description':'Shoes','date_phrase':'Yesterday'}
+    facts['date_phrase']='2026-08-31'  # Sentinel resolves 'Yesterday' itself
     first=await capture(ctx,facts)
     assert first['status']=='success' and first['occurred_on']=='2026-08-31'
     again=await capture(ctx,{**facts,'description':'The model rephrased this purchase'})
@@ -96,6 +97,7 @@ async def test_sentinel_facts_post_without_confirmation(accounting,quote,changes
     ctx=await turn(quote)
     result=await capture(ctx,{'kind':'expense','amount':'100','description':'Transaction','quote':quote,**changes})
     assert result['status']=='success', result
+    assert ('date_note' in result)==(changes.get('date_phrase')=='some time ago')  # assumed, never blocked
     async with bits.coordinator.sessions() as db:
         assert await db.scalar(select(func.count()).select_from(SolusEvent))==1
 
@@ -147,7 +149,8 @@ async def test_inexact_quote_still_records_and_retries_once(accounting):
 async def test_count_and_per_installment_total_are_computed_from_source(accounting):
     bits,_,_,_,turn=accounting
     ctx=await turn('Yesterday I bought shoes in 3 installments of 100 TRY each.')
-    result=await capture(ctx,{'kind':'card_purchase','amount':'100','description':'Shoes',
+    result=await capture(ctx,{'kind':'card_purchase','amount':'100','description':'Shoes','installments':3,
+        'per_installment':True,'date_phrase':'2026-08-31',
         'quote':'Yesterday I bought shoes in 3 installments of 100 TRY each.'})
     assert result['status']=='success' and result['amount']=='300.00' and result['occurred_on']=='2026-08-31'
     async with bits.coordinator.sessions() as db:
@@ -163,7 +166,7 @@ async def test_owner_allocation_policy_settles_only_billed_installments_and_retr
         'card_payment_allocation':'oldest_billed'},quote)
     purchase_context=await turn('I bought shoes for 100 TRY in 3 installments.')
     purchase=await capture(purchase_context,{'kind':'card_purchase','amount':'100','description':'Shoes',
-        'quote':'I bought shoes for 100 TRY in 3 installments.'})
+        'installments':3,'quote':'I bought shoes for 100 TRY in 3 installments.'})
     payment_context=await turn('I paid 40 TRY toward my credit card debt from Bank.',datetime(2026,9,26,10))
     facts={'kind':'card_payment','amount':'40','description':'Repayment','quote':'I paid 40 TRY toward my credit card debt from Bank.'}
     receipt=await capture(payment_context,facts)
@@ -257,11 +260,12 @@ async def test_bill_due_date_is_not_occurrence_date_and_document_payment_settles
     ('3 days ago',datetime(2026,9,1,10),'2026-08-29'),
     ('2 gün önce',datetime(2026,9,1,10),'2026-08-30'),
 ])
-async def test_relative_weekdays_and_elapsed_days_use_original_evidence(accounting,wording,stamp,expected):
+async def test_relative_wording_is_resolved_by_sentinel_into_a_date(accounting,wording,stamp,expected):
     _,_,_,_,turn=accounting
     quote='I spent 100 TRY '+wording+'.'
     ctx=await turn(quote,stamp)
-    result=await capture(ctx,{'kind':'expense','amount':'100','quote':quote,'description':'Expense'})
+    result=await capture(ctx,{'kind':'expense','amount':'100','quote':quote,'description':'Expense',
+        'date_phrase':expected})
     assert result['status']=='success' and result['occurred_on']==expected
 
 
@@ -272,7 +276,8 @@ async def test_explicit_original_owner_source_across_chats_cannot_read_later_inp
     async with bits.coordinator.sessions() as db:
         source=await db.scalar(select(MemoryChange).where(MemoryChange.session_id==old.session_id))
     current=await turn('Record the expense I mentioned in the other chat.',datetime(2026,9,3,10))
-    result=await capture(current,{'source_id':source.id,'kind':'expense','amount':'100','quote':quote,'description':'Shoes'})
+    result=await capture(current,{'source_id':source.id,'kind':'expense','amount':'100','quote':quote,'description':'Shoes',
+        'date_phrase':'2026-08-31'})
     assert result['status']=='success' and result['occurred_on']=='2026-08-31'
     later=await turn('I spent 200 TRY today.',datetime(2026,9,4,10))
     async with bits.coordinator.sessions() as db:
