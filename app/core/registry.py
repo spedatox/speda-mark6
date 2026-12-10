@@ -220,7 +220,7 @@ class CapabilityRegistry:
             tools = [tool for tool in tools if tool["name"] in context.allowed_tools or
                      (tool["name"] in self._mcp_tool_map and self._mcp_allowed(tool["name"], context))]
         if context is not None and context.effective_policy and context.effective_policy.snapshot.budget_mode:
-            tools = [tool for tool in tools if tool['name'] not in {'Task', 'project_delegate'}]
+            tools = [tool for tool in tools if tool['name'] not in {'Task', 'project_delegate', 'coding_job'}]
         if context is not None and context.extra.get('worker_tool_scope') is not None:
             tools = [tool for tool in tools if tool['name'] in context.extra['worker_tool_scope']]
         if self._bounded_mail_automation(context):

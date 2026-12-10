@@ -627,8 +627,11 @@ class AgentOrchestrator:
                 stable += (
                     "\nThis room is not currently bound to a registered project repository (project_id is None). "
                     "In an unbound room, project_delegate runs in an empty standalone folder with no repository source tree. "
-                    "Do not dispatch an Autobot or Decepticon expecting existing repository files in an unbound room; "
-                    "for live-server or host-repository inspection from an unbound chat, collaborate with Orion (system_ops) or use a project-bound chat."
+                    "Do not dispatch an Autobot or Decepticon expecting existing repository files in an unbound room. "
+                    + ("To change a GitHub repository from any chat, use coding_job: it checks out the latest commit, "
+                       "runs the worker on it and publishes a branch and a pull request. Read code with repo_read and CI with gh_read. "
+                       if "coding_job" in (context.allowed_tools or ()) else "")
+                    + "For the live server, collaborate with Orion (system_ops)."
                 )
             if context.extra.get("unfinished_room_work"):
                 dynamic += (

@@ -34,6 +34,7 @@ from app.models import reminder
 from app.models import mail_watch
 from app.models import open_loop
 from app.models import comms
+from app.models import coding_job
 
 from app.models import operation_wait
 from app.models.jarvis import (

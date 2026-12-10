@@ -230,7 +230,7 @@ async def test_mirror_git_never_sees_the_token_on_its_command_line(tmp_path, mon
         class Process:
             returncode = 0
 
-            async def communicate(self):
+            async def communicate(self, data=None):
                 return b'', b''
         return Process()
 

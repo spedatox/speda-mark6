@@ -233,9 +233,13 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     coordinator.projects = projects
     from app.services.github_access import GitHubAccess
     coordinator.github = GitHubAccess(settings)
+    from app.services.coding_jobs import CodingJobs
+    coordinator.coding = CodingJobs(AsyncSessionLocal, projects, coordinator.github, settings)
     await projects.cloud.recover()
     from app.services.project_release import ProjectRelease
     await ProjectRelease(projects).recover()
+    # Finish publishing coding rounds a restart interrupted; network work stays off the boot path.
+    projects.cloud.launch(coordinator.coding.recover())
     from app.services.worker_control import WorkerControl
     worker_control = WorkerControl(coordinator)
     coordinator.workers = worker_control

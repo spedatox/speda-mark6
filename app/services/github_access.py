@@ -14,6 +14,7 @@ only through a helper that reads it from the subprocess environment.
 import asyncio
 import os
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -179,6 +180,25 @@ class GitHubAPI:
             raise GitHubAccessError('github', 'GitHub returned a malformed response.') from exc
 
 
+    async def send(self, method, path, repository, body=None):
+        """One GitHub write. A transport failure is reported as unknown: the caller reconciles before retrying."""
+        credential = await self.broker.credential(repository)
+        if not credential.token:
+            raise GitHubAccessError('unconfigured', 'No Optimus GitHub credential is configured for writes.')
+        headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
+                   'Authorization': 'Bearer ' + credential.token}
+        async with httpx.AsyncClient(timeout=30, trust_env=False, follow_redirects=False,
+                                     transport=self.transport) as client:
+            try:
+                response = await client.request(method, API + path, headers=headers, json=body)
+            except httpx.HTTPError as exc:
+                raise GitHubAccessError('unknown', 'GitHub did not confirm the write; check before repeating it.') from exc
+        if response.status_code >= 300:
+            raise GitHubAccessError('github', self.broker.redact(f'GitHub returned {response.status_code}: {response.text[:400]}'),
+                                    response.status_code)
+        return response.json() if response.content else {}
+
+
 class RepoMirrors:
     """Bare mirrors fetched host-side; every read is a local git call against one of them."""
 
@@ -192,11 +212,13 @@ class RepoMirrors:
         owner, name = repository.lower().split('/')
         return self.root / owner / (name + '.git')
 
-    async def run(self, repository, args, *, token='', timeout=60, maximum=2 * 1024 * 1024):
+    async def run(self, repository, args, *, token='', timeout=60, maximum=2 * 1024 * 1024,
+                  input=None, cwd=None, env_extra=None):
         env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(self.root),
                'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_SYSTEM': os.devnull,
                'GIT_CONFIG_NOSYSTEM': '1', 'LC_ALL': 'C',
                **{k: os.environ[k] for k in ('SYSTEMROOT',) if k in os.environ}}  # Windows sockets need it
+        env.update(env_extra or {})
         helper = []
         if token:
             env[_TOKEN_ENV] = token
@@ -204,21 +226,25 @@ class RepoMirrors:
         try:
             process = await asyncio.create_subprocess_exec(
                 self.git, '--git-dir', str(self.path(repository)), *_HARDEN, *helper, *args,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
+                stdin=asyncio.subprocess.PIPE if input is not None else asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env, cwd=cwd)
         except FileNotFoundError as exc:
             raise GitHubAccessError('git_missing', 'git is not installed on the backend host.') from exc
         try:
-            out, err = await asyncio.wait_for(process.communicate(), timeout)
+            out, err = await asyncio.wait_for(process.communicate(input), timeout)
         except asyncio.TimeoutError:
             process.kill()
             await process.wait()
             raise GitHubAccessError('timeout', f'git {args[0]} took longer than {timeout}s and was stopped.')
         return process.returncode, out[:maximum], self.broker.redact(err.decode('utf-8', 'replace')[-2000:])
 
+    def lock(self, repository):
+        """One writer per mirror: fetches, exports and commits never interleave."""
+        return self._locks.setdefault(repository.lower(), asyncio.Lock())
+
     async def ensure(self, repository, refresh=False):
         """Fetch the mirror when it is new, stale or `refresh` is asked. Returns the fetch age in seconds."""
-        lock = self._locks.setdefault(repository.lower(), asyncio.Lock())
-        async with lock:
+        async with self.lock(repository):
             age = time.monotonic() - self._fetched.get(repository.lower(), float('-inf'))
             if not refresh and age < self.fetch_interval:
                 return int(age)
@@ -254,6 +280,134 @@ class RepoMirrors:
             return 0
 
 
+    async def commit(self, repository, ref):
+        """The full SHA of a branch, tag, commit or pull/<number> in the mirror, or None."""
+        candidates = ([f'refs/pull/{ref[5:]}/head'] if re.fullmatch(r'pull/\d+', ref)
+                      else [ref, 'refs/heads/' + ref, 'refs/tags/' + ref])
+        for candidate in candidates:
+            code, out, _ = await self.run(repository, ['rev-parse', '--verify', '--quiet', '--end-of-options',
+                                                       candidate + '^{commit}'])
+            if code == 0 and out.strip():
+                return out.decode().strip()
+        return None
+
+    async def entries(self, repository, commit):
+        """{path: (mode, object)} for every entry of a commit's tree."""
+        code, out, err = await self.run(repository, ['ls-tree', '-r', '-z', '--full-tree', commit], maximum=64 * 1024 * 1024)
+        if code != 0:
+            raise GitHubAccessError('git', 'Could not list the commit tree: ' + err.strip()[-300:])
+        rows = {}
+        for record in out.split(b'\0'):
+            if record:
+                meta, path = record.split(b'\t', 1)
+                mode, _, sha = meta.decode().split()
+                rows[path.decode('utf-8', 'surrogateescape')] = (mode, sha)
+        return rows
+
+    async def export(self, repository, commit, target):
+        """Write the regular files of `commit` into a new folder `target`. Links and submodules are left out."""
+        target = Path(target)
+        if target.is_dir() and target.with_name(target.name + '.complete').exists():
+            return
+        staging = target.with_name(target.name + '.staging')
+        if staging.exists():
+            await asyncio.to_thread(shutil.rmtree, staging)
+        staging.mkdir(parents=True)
+        index = staging.with_name(staging.name + '.index')
+        try:
+            env = {'GIT_INDEX_FILE': str(index)}
+            for args in (['read-tree', commit], ['--work-tree', str(staging), '-c', 'core.symlinks=false',
+                                                  'checkout-index', '--all', '--force']):
+                code, _, err = await self.run(repository, args, env_extra=env, cwd=str(staging), timeout=300)
+                if code != 0:
+                    raise GitHubAccessError('git', 'Could not export the commit: ' + err.strip()[-300:])
+            for path, (mode, _) in (await self.entries(repository, commit)).items():
+                if mode == '120000':  # written as a plain file without core.symlinks
+                    (staging / path).unlink(missing_ok=True)
+        finally:
+            index.unlink(missing_ok=True)
+        if target.exists():
+            await asyncio.to_thread(shutil.rmtree, target)
+        staging.rename(target)
+        target.with_name(target.name + '.complete').touch()
+
+    async def commit_folder(self, repository, parent, folder, *, message, name, email, include, anchor):
+        """Commit `folder` on top of `parent` without running git inside it.
+
+        Only paths `include` accepts are taken from the folder; every other entry of
+        the parent tree (links, submodules, excluded paths) is carried over unchanged.
+        Returns the new commit, or None when the folder matches the parent.
+        """
+        folder = Path(folder)
+        base = await self.entries(repository, parent)
+        files = await asyncio.to_thread(_files, folder, include)
+        if any('\n' in path for path in files):
+            raise GitHubAccessError('path', 'A file name contains a line break and cannot be committed.')
+        entries = {path: value for path, value in base.items()
+                   if not (value[0] in ('100644', '100755') and include(path))}
+        if files:
+            ordered = sorted(files)
+            code, out, err = await self.run(repository, ['--work-tree', str(folder), 'hash-object', '-w', '--stdin-paths'],
+                                            input=('\n'.join(ordered) + '\n').encode(), cwd=str(folder), timeout=300)
+            hashes = out.decode().split()
+            if code != 0 or len(hashes) != len(ordered):
+                raise GitHubAccessError('git', 'Could not store the changed files: ' + err.strip()[-300:])
+            for path, sha in zip(ordered, hashes):
+                entries[path] = ('100755' if files[path] else '100644', sha)
+        index = folder.with_name(folder.name + '.commit-index')
+        index.unlink(missing_ok=True)
+        try:
+            env = {'GIT_INDEX_FILE': str(index)}
+            listing = ''.join(f'{mode} {sha}\t{path}\n' for path, (mode, sha) in sorted(entries.items()))
+            code, _, err = await self.run(repository, ['update-index', '--add', '--index-info'],
+                                          input=listing.encode('utf-8', 'surrogateescape'), env_extra=env, timeout=300)
+            if code == 0:
+                code, tree, err = await self.run(repository, ['write-tree'], env_extra=env)
+            if code != 0:
+                raise GitHubAccessError('git', 'Could not build the commit tree: ' + err.strip()[-300:])
+        finally:
+            index.unlink(missing_ok=True)
+        _, parent_tree, _ = await self.run(repository, ['rev-parse', parent + '^{tree}'])
+        if tree.strip() == parent_tree.strip():
+            return None
+        identity = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email,
+                    'GIT_COMMITTER_NAME': name, 'GIT_COMMITTER_EMAIL': email}
+        code, commit, err = await self.run(repository, ['commit-tree', tree.decode().strip(), '-p', parent, '-F', '-'],
+                                           input=message.encode(), env_extra=identity)
+        if code != 0:
+            raise GitHubAccessError('git', 'Could not create the commit: ' + err.strip()[-300:])
+        commit = commit.decode().strip()
+        # Anchor it outside the fetched namespaces so pruning never loses an unpushed commit.
+        await self.run(repository, ['update-ref', anchor, commit])
+        return commit
+
+    async def push(self, repository, commit, branch):
+        """Fast-forward `branch` on GitHub to `commit`. Never forces and never touches another branch."""
+        credential = await self.broker.credential(repository)
+        code, out, err = await self.run(repository, ['push', '--porcelain', self.remote.format(repository),
+                                                     f'{commit}:refs/heads/{branch}'], token=credential.token, timeout=300)
+        if code != 0:
+            text = (out.decode('utf-8', 'replace') + err).strip()
+            rejected = 'non-fast-forward' in text or 'fetch first' in text or '[rejected]' in text
+            raise GitHubAccessError('push_rejected' if rejected else 'push',
+                                    f'Push of {branch} failed: ' + self.broker.redact(text)[-500:])
+
+
+def _files(folder, include):
+    """{relative path: executable} for the regular files under `folder` that `include` accepts."""
+    rows = {}
+    for directory, folders, names in os.walk(folder, followlinks=False):
+        folders[:] = sorted(d for d in folders if not os.path.islink(os.path.join(directory, d)))
+        for name in names:
+            full = os.path.join(directory, name)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            path = os.path.relpath(full, folder).replace(os.sep, '/')
+            if include(path):
+                rows[path] = bool(os.stat(full).st_mode & 0o100)
+    return rows
+
+
 class GitHubAccess:
     """The one object the skills see: broker, API and mirrors together."""
 
@@ -265,3 +419,30 @@ class GitHubAccess:
             str(Path(settings.project_state_root) / 'github-mirrors') if settings.project_state_root
             else str(Path(settings.temp_outputs_dir).parent / 'speda-github-mirrors'))
         self.mirrors = RepoMirrors(self.broker, root, fetch_interval=settings.optimus_github_mirror_fetch_seconds, git=git)
+
+    async def repositories(self):
+        """Repositories the credential reaches, as GitHub returns them."""
+        source = self.broker.describe()
+        if source == 'anonymous':
+            raise GitHubAccessError('unconfigured', 'No Optimus GitHub credential is configured, so there is no repository list.')
+        if source == 'app':
+            data, used = await self.api.get('/installation/repositories', params={'per_page': 100})
+            return data.get('repositories', []), used
+        data, used = await self.api.get('/user/repos', params={'per_page': 100, 'sort': 'pushed',
+                                                              'affiliation': 'owner,collaborator,organization_member'})
+        return data, used
+
+    async def resolve(self, name):
+        """GitHub's record for `owner/name`, or for a bare name that exactly one reachable repository has."""
+        text = str(name or '').strip()
+        if '/' not in text.removeprefix('https://github.com/'):
+            rows, _ = await self.repositories()
+            matches = [r['full_name'] for r in rows if r['full_name'].split('/')[1].lower() == text.lower()]
+            if len(matches) != 1:
+                known = ', '.join(sorted(r['full_name'] for r in rows)[:30])
+                raise GitHubAccessError('repository', (f'{text} matches {len(matches)} repositories' + (f': {", ".join(matches)}' if matches else '')
+                                                       + f'. Give owner/name. Reachable: {known}.'))
+            text = matches[0]
+        repository = repository_name(text)
+        data, _ = await self.api.get('/repos/' + repository, repository)
+        return data

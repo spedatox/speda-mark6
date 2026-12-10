@@ -943,7 +943,7 @@ class Coordinator:
                                 {'text':'\n'.join(findings), 'mode':step.mode}, step.id)
                     if event.type == SSEEventType.TOOL_RESULT and self.projects:
                         tool = next((t for t in context.extra.get('display_tools', []) if t['id'] == event.data['id']), {})
-                        if tool.get('name') in {'Task', 'project_delegate'}:
+                        if tool.get('name') in {'Task', 'project_delegate', 'coding_job'}:
                             self.projects.kick(run_id)
                 elif event.type == SSEEventType.THINKING:
                     await self.emit(run_id, "thinking", step.agent_id, {"data": event.data}, step.id)

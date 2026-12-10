@@ -7,6 +7,7 @@ a mount, enable networking or retarget a room.
 import asyncio
 from dataclasses import replace
 import hashlib
+import logging
 import json
 import os
 from pathlib import Path
@@ -136,7 +137,9 @@ class Projects:
                 raise CoordinationError("not_found", "Project unavailable", 404)
             if project.host_id != self.settings.project_host_id:
                 raise CoordinationError("host_mismatch", "This executor is not the project's registered host")
-            if allow_standalone and Path(project.path) == self.state / "standalone" / project.id:
+            execution = Path(project.path)
+            if allow_standalone and (execution == self.state / "standalone" / project.id
+                                     or execution.is_relative_to(self.state / "repositories")):
                 path = Path(project.path)
                 if not path.is_dir() or path.resolve() != path:
                     raise CoordinationError("project_missing", "Standalone working folder is unavailable", 404)
@@ -247,18 +250,23 @@ class Projects:
         except ValueError as exc:
             raise CoordinationError("checkpoint_conflict", str(exc)) from exc
 
-    async def delegate(self, context, body):
+    async def delegate(self, context, body, *, project=None):
+        """Queue a worker task. `project` is a trusted repository workspace chosen by a coding job."""
+        workspace = project
         if not self.enabled:
             raise CoordinationError("workers_disabled", "Project execution is disabled")
         if context.task_role == "worker":
             raise CoordinationError("worker_depth", "Workers cannot start further workers")
         await self.coordinator.ensure_active(context)
-        project = await self.owned(context.user_id, context.project_id) if context.project_id else None
+        if workspace is not None:
+            project = workspace
+        else:
+            project = await self.owned(context.user_id, context.project_id) if context.project_id else None
         operation = f"{context.step_id}:{context.tool_call_id}"
         async with write_session(self.sessions) as db:
             room = await self.coordinator.owned_room(db, context.user_id, context.room_id, lock=True)
             run = await db.get(CoordinationRun, context.run_id)
-            if run.room_id != room.id or room.project_id != context.project_id:
+            if run.room_id != room.id or (workspace is None and room.project_id != context.project_id):
                 raise CoordinationError("project_binding", "Worker assignment must use this run's immutable room/project binding")
             roles = run.profiles.get(context.agent_id, {}).get("worker_roles", [])
             if body.role not in roles:
@@ -663,6 +671,17 @@ class Projects:
                     checkpoint_push = await self.cloud.record_checkpoint(db, task, payload)
             if checkpoint_push:
                 self.cloud.launch(self.cloud.push_checkpoint(*checkpoint_push))
+            coding = getattr(self.coordinator, 'coding', None)
+            if coding is not None:
+                # A coding job's round publishes before its result is announced, so the
+                # supervisor that reads the result also sees the branch and pull request.
+                try:
+                    publication = await coding.task_finished(task.id)
+                except Exception:  # noqa: BLE001 - publication failure never loses the result
+                    logging.getLogger(__name__).exception('coding_job_publish_crashed', extra={'task_id': task.id})
+                    publication = None
+                if publication is not None:
+                    payload['coding_job'] = publication
             if claimed:
                 await asyncio.to_thread(self.workshop.finish, source_claim, result.status, json.dumps(payload))
                 claimed = False

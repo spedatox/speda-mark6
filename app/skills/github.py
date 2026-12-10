@@ -332,3 +332,58 @@ class RepoReadSkill(Skill):
             text = patch.decode('utf-8', 'replace')
             result.update(patch=_clip(text, 60000), truncated=len(text) > 60000)
         return result
+
+
+class CodingJobSkill(Skill):
+    name = 'coding_job'
+    read_only = False
+    memoize = False
+    requires_network = True
+    restricted_to = frozenset({'optimus'})
+    search_keywords = 'code change fix implement repository branch pull request pr push commit autobot job'
+    description = (
+        'Change a GitHub repository from any chat, whether or not a project is selected. '
+        "'start' resolves the repository (owner/name, or a bare name your credential reaches), takes the latest commit "
+        'of its default branch (or ref), and has an Autobot make and check the change in an isolated Cell; when it '
+        'finishes, the backend commits the result to a new optimus/... branch and opens a pull request. '
+        "'continue' runs another round on the same branch and pull request, for example after review or a CI failure; "
+        "'status' reports jobs, their rounds, branch and pull request. "
+        'Do not use it for read-only questions (use repo_read and gh_read) or for the live server (Orion); '
+        'it never pushes to the default branch and never merges.')
+    input_schema = {'type': 'object', 'properties': {
+        'action': {'type': 'string', 'enum': ['start', 'continue', 'status']},
+        'repository': {'type': 'string', 'maxLength': 200, 'description': 'start: owner/name or a bare repository name.'},
+        'ref': {'type': 'string', 'maxLength': 200, 'description': 'start: base branch, tag or commit; the default branch when omitted.'},
+        'goal': {'type': 'string', 'minLength': 1, 'maxLength': 12000,
+                 'description': 'start: the change, with the evidence (failing run, error, file) you already found. continue: the new instructions.'},
+        'acceptance': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 500}, 'minItems': 1, 'maxItems': 20,
+                       'description': 'Checks that prove the change works, for example the exact test command that must pass.'},
+        'job_id': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
+    }, 'required': ['action'], 'additionalProperties': False}
+
+    def available(self, context):
+        coordination = context.coordination
+        projects = getattr(coordination, 'projects', None)
+        return bool(context.run_id and projects and projects.enabled and getattr(coordination, 'coding', None)
+                    and context.task_role != 'worker')
+
+    async def execute(self, args, context):
+        from app.services.coordination_budget import CoordinationError
+        jobs = getattr(context.coordination, 'coding', None)
+        if jobs is None or not self.available(context):
+            return json.dumps({'status': 'unavailable', 'detail': 'Coding jobs need project execution and a live chat run.'})
+        action = args['action']
+        try:
+            if action == 'status':
+                return json.dumps({'status': 'ok', 'jobs': await jobs.status(context.user_id, args.get('job_id'))}, ensure_ascii=False)
+            missing = [k for k in (('repository', 'goal', 'acceptance') if action == 'start' else ('job_id', 'goal', 'acceptance'))
+                       if not args.get(k)]
+            if missing:
+                return json.dumps({'status': 'error', 'code': 'arguments', 'detail': f"{action} needs {', '.join(missing)}."})
+            if action == 'start':
+                result = await jobs.start(context, args['repository'], args['goal'], args['acceptance'], args.get('ref'))
+            else:
+                result = await jobs.proceed(context, args['job_id'], args['goal'], args['acceptance'])
+            return json.dumps({'status': 'ok', **result}, ensure_ascii=False)
+        except CoordinationError as exc:
+            return json.dumps({'status': 'error', 'code': exc.code, 'detail': str(getattr(exc, 'detail', None) or exc)})
