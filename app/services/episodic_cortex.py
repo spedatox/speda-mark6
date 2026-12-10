@@ -384,22 +384,72 @@ def concept_vector(text: str) -> Counter[str]:
     return vec
 
 
+# Meaning anchors, not keyword lists: a message is judged by which of these it sits closest to
+# in multilingual embedding space, so paraphrases, typos and other languages land correctly.
+_EXEMPLARS: dict[str, tuple[str, ...]] = {
+    "withdraw": ("Forget I asked.", "Never mind.", "Drop it.", "Forget it, it doesn't matter anymore.",
+                 "Cancel that, I don't need it.", "Boş ver.", "Vazgeçtim.", "Unut gitsin, önemli değil.",
+                 "Sorduğumu unut.", "Gerek kalmadı, iptal."),
+    "redirect": ("Never mind that, please check the schedule instead.", "Forget the agenda, look at my email.",
+                 "Boş ver onu, şunu yap.", "Instead of that, do this other task."),
+    "reported": ("My friend wrote 'forget I asked'.", "He said never mind.", "Annem boş ver dedi.",
+                 "She told me to drop it."),
+    "reaction": ("Phew.", "Finally!", "Oh man.", "Done.", "Ugh...", "Thank god.", "Survived.", "Of ya.",
+                 "Offf.", "Oh boy.", "Hele şükür.", "Bitti sonunda.", "Off be..."),
+    "selfcontained": ("What's the weather tomorrow?", "Hey, how are you?", "Send the report to Friday.",
+                      "Yarın ilk dersim kaçta?", "Selam nasılsın", "Remind me to call mom at 6.",
+                      "I talked about it with Friday."),
+}
+# Calibrated on the production multilingual-e5-small embedder (2026-12-10).
+CALIBRATED_WITHDRAW_FLOOR = 0.70
+CALIBRATED_REACTION_FLOOR = 0.65
+_EXEMPLAR_MATRIX: tuple[list[str], np.ndarray] | None = None
+
+
+def exemplar_scores(text: str) -> dict[str, float]:
+    """Highest similarity of the text to each meaning class; empty without an embedder."""
+    global _EXEMPLAR_MATRIX
+    if not (text or "").strip():
+        return {}
+    if _EXEMPLAR_MATRIX is None:
+        if not _semantic_enabled():
+            return {}
+        try:
+            from app.services.semantic_index import NeuralEmbedder
+            labels = [label for label, texts in _EXEMPLARS.items() for _ in texts]
+            matrix = NeuralEmbedder.shared().embed_passages_sync(
+                [text for texts in _EXEMPLARS.values() for text in texts])
+            _EXEMPLAR_MATRIX = (labels, matrix)
+        except Exception:
+            return {}
+    qv = _cached_query_vec(text)
+    if qv is None:
+        return {}
+    labels, matrix = _EXEMPLAR_MATRIX
+    scores: dict[str, float] = {}
+    for label, sim in zip(labels, matrix @ qv):
+        scores[label] = max(scores.get(label, -1.0), float(sim))
+    return scores
+
+
+def _wins(scores: dict[str, float], label: str, floor: float, margin: float = 0.03) -> bool:
+    best = scores.get(label, -1.0)
+    return best >= floor and all(best > other + margin for name, other in scores.items() if name != label)
+
+
+def is_withdrawal(text: str) -> bool:
+    """The owner is calling off what they asked, judged by meaning (not a redirect, not quoting someone)."""
+    return _wins(exemplar_scores(text), "withdraw", CALIBRATED_WITHDRAW_FLOOR)
+
+
 def is_unanchored_or_implicit_opening(query: str, user_turn_count: int) -> bool:
     """True when the turn is an opening or early follow-up that relies on prior session continuity."""
     folded = fold(query.strip())
     if not folded:
         return True
-    phrase = " ".join(folded.rstrip(".!? \t\n").split())
-    if phrase in {"oh man", "oh boy", "thank god", "finally", "done", "finished",
-                  "over", "survived", "free as a bird"}:
-        return True
-    if phrase.rstrip("w") in {"phe", "whe"} and phrase.endswith("w"):
-        return True
-    if phrase.rstrip("f") in {"u", "o"} and phrase.endswith("f"):
-        if phrase != "uf":
-            return True
-    tail = folded[len(phrase):]
-    if phrase and " " not in phrase and (tail.startswith("...") or (phrase == "well" and tail.startswith(".."))):
+    scores = exemplar_scores(query.strip())
+    if scores.get("reaction", -1.0) >= CALIBRATED_REACTION_FLOOR and \
+            scores["reaction"] > scores.get("selfcontained", -1.0) + 0.05:
         return True
     words = "".join(ch if ch.isalnum() or ch == "_" else " " for ch in folded).split()
     if user_turn_count <= 2 and len(words) <= 6:

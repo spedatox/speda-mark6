@@ -73,17 +73,9 @@ def withdrawal_reply(context):
                 return None
         if msg.get("role") != "user":
             return None
-        phrase = fold(raw.strip()).replace("’", "'")
-        for prefix in ("oh for god's sake", "for god's sake", "oh for gods sake", "for gods sake"):
-            if phrase.startswith(prefix) and phrase[len(prefix):len(prefix) + 1] in {".", "!", " ", ","}:
-                phrase = phrase[len(prefix):].lstrip(".! ,")
-                break
-        phrase = phrase.rstrip(".! ")
-        if phrase.removeprefix("please ") in {"forget i asked", "never mind", "nevermind", "drop it"}:
-            return "Understood."
-        if phrase in {"bos ver", "bosver", "vazgectim"}:
-            return "Tamam."
-        return None
+        from app.services.episodic_cortex import is_withdrawal
+        # Language-neutral acknowledgement; anything unclear goes to the model instead.
+        return "👍" if len(raw) <= 200 and is_withdrawal(raw.strip()) else None
 
 
 def planning_window(query, today):

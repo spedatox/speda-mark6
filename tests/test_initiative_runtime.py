@@ -362,7 +362,7 @@ async def test_withdrawal_stops_at_owner_turn_boundary(memory, message, withdraw
         assert len(bits.client.calls) == (0 if withdrawn else 1)
         if withdrawn:
             assert not result["calls"]
-            assert result["steps"][0]["result"] in {"Understood.", "Tamam."}
+            assert result["steps"][0]["result"] == "👍"
     finally:
         await bits.coordinator.shutdown()
 
