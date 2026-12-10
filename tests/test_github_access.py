@@ -251,3 +251,35 @@ def test_only_optimus_holds_the_github_tools_and_the_app_key_is_secret():
     assert secret_field('optimus_github_app_private_key')
     for skill in (GitHubReadSkill(), RepoReadSkill()):
         assert skill.read_only and skill.description.count('. ') >= 3
+
+
+async def test_a_key_pasted_into_a_single_line_field_still_signs():
+    from app.services.github_access import pem
+    key, text = rsa_pem()
+    flattened = text.replace('\n', '')  # what a single-line password field keeps
+    assert pem(flattened) == pem(text) == pem(text.replace('\n', '\n'))
+    broker = GitHubBroker(settings(optimus_github_app_id='9', optimus_github_app_private_key=SecretStr(flattened)))
+    import jwt
+    assert jwt.decode(broker._app_jwt(), key.public_key(), algorithms=['RS256'])['iss'] == '9'
+
+
+async def test_app_lists_repositories_from_every_installation():
+    _, text = rsa_pem()
+
+    def handler(request):
+        path = request.url.path
+        if path == '/app/installations':
+            return httpx.Response(200, json=[{'id': 1, 'account': {'login': 'spedatox'}}, {'id': 2, 'account': {'login': 'acme'}}])
+        if path.startswith('/app/installations/') and path.endswith('/access_tokens'):
+            number = path.split('/')[3]
+            return httpx.Response(201, json={'token': f'ghs_{number}' + 'X' * 36, 'expires_at': '2099-01-01T00:00:00Z'})
+        if path == '/installation/repositories':
+            owner = 'spedatox' if request.headers['authorization'].startswith('Bearer ghs_1') else 'acme'
+            return httpx.Response(200, json={'repositories': [{'full_name': f'{owner}/repo', 'private': True}]})
+        return httpx.Response(404)
+
+    access = GitHubAccess(settings(optimus_github_app_id='9', optimus_github_app_private_key=SecretStr(text)),
+                          transport=httpx.MockTransport(handler))
+    result = json.loads(await GitHubReadSkill().execute({'action': 'repos'}, context(access)))
+    assert result['source'] == 'app'
+    assert [r['repository'] for r in result['repositories']] == ['spedatox/repo', 'acme/repo']

@@ -43,6 +43,16 @@ class Credential:
     source: str  # 'app' | 'token' | 'anonymous'
 
 
+def pem(value):
+    """A PEM key as pasted: real line breaks, escaped \\n, or one line whose breaks a form field stripped."""
+    text = str(value or '').strip().replace('\\n', '\n').replace('\r', '')
+    match = re.fullmatch(r'(-----BEGIN [A-Z ]+-----)(.*?)(-----END [A-Z ]+-----)', text, re.S)
+    if not match:
+        return text
+    body = re.sub(r'\s', '', match.group(2))
+    return '\n'.join([match.group(1), *(body[i:i + 64] for i in range(0, len(body), 64)), match.group(3)]) + '\n'
+
+
 def repository_name(value):
     """Canonical `owner/name` from a name, an https URL or an ssh remote, or an error."""
     text = str(value or '').strip()
@@ -85,7 +95,7 @@ class GitHubBroker:
             import jwt
         except ImportError as exc:  # pragma: no cover - pinned through the lockfile
             raise GitHubAccessError('app_setup', 'GitHub App signing is unavailable in this build.') from exc
-        key = self.settings.optimus_github_app_private_key.get_secret_value().strip().replace('\\n', '\n')
+        key = pem(self.settings.optimus_github_app_private_key.get_secret_value())
         now = int(self.clock())
         try:
             return jwt.encode({'iat': now - 60, 'exp': now + 540, 'iss': self.settings.optimus_github_app_id.strip()},
@@ -116,6 +126,36 @@ class GitHubBroker:
         self._installations[owner] = response.json()['id']
         return self._installations[owner]
 
+    async def _mint(self, installation, repository=None):
+        body = {'repositories': [repository.split('/')[1]]} if repository else {}
+        response = await self._app_call('POST', f'/app/installations/{installation}/access_tokens', json=body)
+        if response.status_code >= 300:
+            return None, response.status_code
+        data = response.json()
+        from datetime import datetime
+        expires = datetime.fromisoformat(data['expires_at'].replace('Z', '+00:00')).timestamp()
+        return (data['token'], expires), response.status_code
+
+    async def installation_credentials(self):
+        """One credential per account the App is installed on, for listing what it reaches."""
+        response = await self._app_call('GET', '/app/installations', params={'per_page': 100})
+        if response.status_code >= 300:
+            raise GitHubAccessError('app_auth', f'GitHub rejected the Optimus App ({response.status_code}).', response.status_code)
+        credentials = []
+        async with self._lock:
+            for item in response.json():
+                owner = str((item.get('account') or {}).get('login', '')).lower()
+                self._installations[owner] = item['id']
+                key = (owner, None)
+                cached = self._tokens.get(key)
+                if not (cached and cached[1] - 300 > self.clock()):
+                    cached, _ = await self._mint(item['id'])
+                    if cached is None:
+                        continue
+                    self._tokens[key] = cached
+                credentials.append(Credential(cached[0], 'app'))
+        return credentials
+
     async def credential(self, repository=None):
         """The credential to read `repository` (or to list repositories when None)."""
         if self.app_configured:
@@ -128,16 +168,12 @@ class GitHubBroker:
                         return Credential(cached[0], 'app')
                     installation = await self._installation(owner)
                     if installation is not None:
-                        body = {'repositories': [repository.split('/')[1]]} if repository else {}
-                        response = await self._app_call('POST', f'/app/installations/{installation}/access_tokens', json=body)
-                        if response.status_code < 300:
-                            data = response.json()
-                            from datetime import datetime
-                            expires = datetime.fromisoformat(data['expires_at'].replace('Z', '+00:00')).timestamp()
-                            self._tokens[key] = (data['token'], expires)
-                            return Credential(data['token'], 'app')
-                        if response.status_code != 422:  # 422: repository outside the installation
-                            raise GitHubAccessError('app_auth', f'GitHub refused an Optimus App token ({response.status_code}).', response.status_code)
+                        minted, status = await self._mint(installation, repository)
+                        if minted is not None:
+                            self._tokens[key] = minted
+                            return Credential(minted[0], 'app')
+                        if status != 422:  # 422: repository outside the installation
+                            raise GitHubAccessError('app_auth', f'GitHub refused an Optimus App token ({status}).', status)
         if self.fallback_token:
             return Credential(self.fallback_token, 'token')
         return Credential('', 'anonymous')
@@ -149,8 +185,8 @@ class GitHubAPI:
     def __init__(self, broker, *, transport=None, maximum=4 * 1024 * 1024):
         self.broker, self.transport, self.maximum = broker, transport, maximum
 
-    async def get(self, path, repository=None, *, params=None, raw=False):
-        credential = await self.broker.credential(repository)
+    async def get(self, path, repository=None, *, params=None, raw=False, credential=None):
+        credential = credential or await self.broker.credential(repository)
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
         if credential.token:
             headers['Authorization'] = 'Bearer ' + credential.token
@@ -426,8 +462,11 @@ class GitHubAccess:
         if source == 'anonymous':
             raise GitHubAccessError('unconfigured', 'No Optimus GitHub credential is configured, so there is no repository list.')
         if source == 'app':
-            data, used = await self.api.get('/installation/repositories', params={'per_page': 100})
-            return data.get('repositories', []), used
+            rows = []
+            for credential in await self.broker.installation_credentials():
+                data, _ = await self.api.get('/installation/repositories', params={'per_page': 100}, credential=credential)
+                rows.extend(data.get('repositories', []))
+            return rows, 'app'
         data, used = await self.api.get('/user/repos', params={'per_page': 100, 'sort': 'pushed',
                                                               'affiliation': 'owner,collaborator,organization_member'})
         return data, used

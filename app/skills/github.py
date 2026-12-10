@@ -75,16 +75,7 @@ class GitHubReadSkill(Skill):
         action, limit = args['action'], args.get('limit', 10)
         api = access.api
         if action == 'repos':
-            source = access.broker.describe()
-            if source == 'anonymous':
-                raise GitHubAccessError('unconfigured', 'No Optimus GitHub credential is configured, so there is no repository list.')
-            if source == 'app':
-                data, used = await api.get('/installation/repositories', params={'per_page': 100})
-                rows = data.get('repositories', [])
-            else:
-                data, used = await api.get('/user/repos', params={'per_page': 100, 'sort': 'pushed',
-                                                                  'affiliation': 'owner,collaborator,organization_member'})
-                rows = data
+            rows, used = await access.repositories()
             return {'status': 'ok', 'source': used, 'repositories': [
                 {'repository': r['full_name'], 'private': r.get('private'), 'default_branch': r.get('default_branch'),
                  'pushed_at': r.get('pushed_at'), 'permissions': {k: v for k, v in (r.get('permissions') or {}).items() if v}}
