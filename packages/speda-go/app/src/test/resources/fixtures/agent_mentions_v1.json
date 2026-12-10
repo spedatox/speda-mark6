@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "about": "Shared @mention contract. Checked by speda-go AgentMentionsTest and heartbreaker tests/agent-mentions-fixture.test.cjs.",
+  "queries": [
+    { "text": "@", "start": 1, "end": 1, "expect": { "start": 0, "end": 1, "query": "" } },
+    { "text": "Please @Ultron explain", "start": 10, "end": 10, "expect": { "start": 7, "end": 14, "query": "ul" } },
+    { "text": "Line one\n@Fr", "start": 12, "end": 12, "expect": { "start": 9, "end": 12, "query": "fr" } },
+    { "text": "mail@example.com", "start": 7, "end": 7, "expect": null },
+    { "text": "@Ultron", "start": 0, "end": 7, "expect": null },
+    { "text": "@Ultron ", "start": 8, "end": 8, "expect": null },
+    { "text": "@Ultron\n", "start": 8, "end": 8, "expect": null },
+    { "text": "hi @SP", "start": 6, "end": 6, "expect": { "start": 3, "end": 6, "query": "sp" } }
+  ],
+  "choices": [
+    { "query": "", "members": null, "expect": ["speda", "sentinel", "friday", "ultron", "scourge", "atomix", "optimus", "orion"] },
+    { "query": "fr", "members": null, "expect": ["friday"] },
+    { "query": "night", "members": null, "expect": ["friday"] },
+    { "query": "", "members": ["speda", "nightcrawler", "ultron"], "expect": ["speda", "friday", "ultron"] },
+    { "query": "op", "members": ["speda", "ultron"], "expect": [] },
+    { "query": "s", "members": null, "expect": ["speda", "sentinel", "scourge"] }
+  ],
+  "mentions": [
+    {
+      "text": "Ask @NightCrawler, then @ULTRON.",
+      "expect": [
+        { "start": 4, "end": 17, "text": "@NightCrawler", "agentId": "friday" },
+        { "start": 24, "end": 31, "text": "@ULTRON", "agentId": "ultron" }
+      ]
+    },
+    { "text": "me@ultron.dev @UltronExtra @unknown", "expect": [] },
+    {
+      "text": "@Optimus\n@Speda_x @Orion",
+      "expect": [
+        { "start": 0, "end": 8, "text": "@Optimus", "agentId": "optimus" },
+        { "start": 18, "end": 24, "text": "@Orion", "agentId": "orion" }
+      ]
+    }
+  ]
+}

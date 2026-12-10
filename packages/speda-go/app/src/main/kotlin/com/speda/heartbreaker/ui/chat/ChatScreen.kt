@@ -531,6 +531,7 @@ fun ChatScreen(
                 onLanguageChange = changeLanguage,
                 onHandsFree = if (voiceOn && micAvailable && voiceConfigured) toggleMic else null,
                 handsFreeOn = micState != MicState.OFF,
+                mentionMembers = state.room?.members,
                 onSend = sendTurn,
                 onStop = { vm.stop() },
                 modifier = Modifier.navigationBarsPadding(),

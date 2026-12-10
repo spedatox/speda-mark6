@@ -245,7 +245,7 @@ private fun UserRow(
                     .noRippleClick { showActions = !showActions }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                HbText(message.content, style = HbType.read, color = palette.text)
+                MentionText(message.content, style = HbType.read, color = palette.text)
             }
         }
 

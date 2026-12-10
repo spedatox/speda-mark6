@@ -57,6 +57,13 @@ import com.speda.heartbreaker.data.Attachments
 import com.speda.heartbreaker.data.DocBlock
 import com.speda.heartbreaker.data.ImageBlock
 import com.speda.heartbreaker.data.speechTag
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.speda.heartbreaker.domain.applyMention
+import com.speda.heartbreaker.domain.mentionChoices
+import com.speda.heartbreaker.domain.mentionQueryAt
+import kotlin.reflect.KProperty
 import com.speda.heartbreaker.data.ModelInfo
 import kotlinx.coroutines.launch
 import com.speda.heartbreaker.designsystem.glass.HbGlassShape
@@ -119,12 +126,19 @@ fun Composer(
      *  mode an utterance is the turn, not text for the draft. */
     onHandsFree: (() -> Unit)? = null,
     handsFreeOn: Boolean = false,
+    /** Who an @mention may name: the room's live members, or null for anyone
+     *  (no room). Same rule as the desktop's mention popup. */
+    mentionMembers: List<String>? = null,
 ) {
     val palette = LocalHbPalette.current
     val t = LocalStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by remember(draftScope) { mutableStateOf("") }
+    // The draft is a TextFieldValue so the caret is known — an @mention is
+    // offered only where the caret sits. Everything else keeps reading and
+    // writing it as plain text through [DraftText].
+    val draft = remember(draftScope) { mutableStateOf(TextFieldValue("")) }
+    var text by DraftText(draft)
     var draftRevision by remember(draftScope) { mutableStateOf(0L) }
     var steering by remember(draftScope) { mutableStateOf(false) }
     val currentDraftScope by androidx.compose.runtime.rememberUpdatedState(draftScope)
@@ -303,9 +317,24 @@ fun Composer(
                     }
                 }
 
+                // Offered while the caret sits in an @word; moving the caret
+                // out of it, or finishing the name, closes it.
+                val mentionQuery = mentionQueryAt(draft.value.text, draft.value.selection.start, draft.value.selection.end)
+                val mentionOptions = mentionQuery?.let { mentionChoices(it.query, mentionMembers) }.orEmpty()
+                if (mentionQuery != null && mentionOptions.isNotEmpty()) {
+                    MentionPicker(mentionOptions, onPick = { id ->
+                        val (next, caret) = applyMention(draft.value.text, mentionQuery, id)
+                        draft.value = TextFieldValue(next, TextRange(caret))
+                        draftRevision++
+                    })
+                }
                 BasicTextField(
-                    value = text,
-                    onValueChange = { text = it; draftRevision++ },
+                    value = draft.value,
+                    onValueChange = { v ->
+                        if (v.text != draft.value.text) draftRevision++
+                        draft.value = v
+                    },
+                    visualTransformation = remember(palette.glassFill) { MentionHighlight(palette.glassFill) },
                     textStyle = HbType.read.merge(TextStyle(color = palette.text)),
                     cursorBrush = SolidColor(palette.accentBright),
                     maxLines = 6,
@@ -811,5 +840,17 @@ private fun ModelRow(model: ModelInfo, active: Boolean, onClick: () -> Unit) {
             }
         }
         if (active) HbGlyphs.Check(palette.accentBright, size = 11.dp)
+    }
+}
+
+/**
+ * The draft as plain text over its [TextFieldValue]: reading gives the text, and
+ * writing one (a send clearing it, dictation appending to it) puts the caret at
+ * the end. Typing goes through the field itself and keeps its own selection.
+ */
+private class DraftText(private val state: MutableState<TextFieldValue>) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): String = state.value.text
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
+        if (value != state.value.text) state.value = TextFieldValue(value, TextRange(value.length))
     }
 }
