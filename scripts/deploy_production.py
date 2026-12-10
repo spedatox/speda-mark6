@@ -29,6 +29,11 @@ class DataPreservationFailure(RuntimeError):
     """Keep the write gate closed for explicit reconciliation of unexpected DDL effects."""
 
 
+# Startup registers MCP servers and adapters; a cold start has taken over a minute.
+READY_SECONDS = 240
+MAINTENANCE_BODY = 'SPEDA is updating. Please retry shortly.'
+
+
 class PullUnavailable(RuntimeError):
     """The registry image could not be pulled; nothing on the host was changed."""
 
@@ -186,8 +191,8 @@ class Deployment:
                 raise RuntimeError('Active work did not drain; deployment deferred without cancelling it')
             time.sleep(3)
 
-    def health(self, container):
-        deadline = time.monotonic() + 75
+    def health(self, container, seconds=READY_SECONDS):
+        deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             result = subprocess.run(['docker', 'exec', container, 'python', '-c',
                 "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=3)"], capture_output=True)
@@ -202,6 +207,10 @@ class Deployment:
 
     def gate(self):
         original = self.run(['docker', 'exec', self.config['caddy_container'], 'wget', '-qO-', 'http://127.0.0.1:2019/config/'])
+        self.inherited_gate = MAINTENANCE_BODY in original
+        if self.inherited_gate:
+            # An earlier failed release left traffic closed; restore what it saved, never the gate itself.
+            original = self.last_open_proxy()
         retained = self.logdir / 'proxy-original.json'; retained.write_text(original)
         config = json.loads(original); matched = []
         host = urlsplit(self.config['public_url']).hostname
@@ -209,7 +218,7 @@ class Deployment:
             if isinstance(value, dict):
                 if any(host in match.get('host', []) for match in value.get('match', [])):
                     value['handle'] = [{'handler': 'static_response', 'status_code': 503,
-                        'body': 'SPEDA is updating. Please retry shortly.', 'headers': {'Retry-After': ['30']}}]
+                        'body': MAINTENANCE_BODY, 'headers': {'Retry-After': ['30']}}]
                     matched.append(True)
                 else:
                     for child in value.values(): visit(child)
@@ -221,6 +230,14 @@ class Deployment:
         maintenance = self.logdir / 'proxy-maintenance.json'; maintenance.write_text(json.dumps(config))
         self.proxy(maintenance)
         return retained
+
+    def last_open_proxy(self):
+        saved = sorted(self.root.glob('*/proxy-original.json'), key=lambda path: path.stat().st_mtime, reverse=True)
+        for path in saved:
+            text = path.read_text()
+            if MAINTENANCE_BODY not in text:
+                return text
+        raise RuntimeError('Traffic is gated and no earlier open proxy configuration was retained')
 
     def migration(self, image, data, backup):
         output = self.run(['docker', 'run', '--rm', '--network', 'none', '-e', 'SPEDA_DATA_DIR=/empty',
@@ -306,6 +323,8 @@ class Deployment:
             (self.logdir / 'deploy.env').write_text(previous_env)
             proxy = self.logdir / 'proxy-original.json'
             self.gate()
+            # A gate left by a failed release also left n8n stopped; bring it back with traffic.
+            n8n_running = n8n_running or getattr(self, 'inherited_gate', False)
             if n8n_running: self.run(['docker', 'stop', '-t', '45', n8n])
             self.wait_idle()
             app_stop_requested = True
@@ -334,7 +353,7 @@ class Deployment:
                     self.run(self.compose + ['up', '-d', '--no-deps', '--no-build', 'app'])
                 else:
                     self.run(['docker', 'start', app])
-                self.health(app); healthy = True
+                self.health(app, READY_SECONDS * 2); healthy = True
             raise
         finally:
             if proxy and proxy.exists() and (healthy or not stopped):

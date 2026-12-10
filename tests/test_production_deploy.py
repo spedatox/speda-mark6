@@ -1,6 +1,7 @@
 """Deployment failures must preserve the live dataset, secrets and stopped watchdog."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 from unittest.mock import patch
@@ -112,7 +113,7 @@ class Host(Deployment):
     def load_image(self, upload, release): return release
     def check_backend(self): pass
 
-    def health(self, name):
+    def health(self, name, seconds=None):
         if self.failure == 'health' and self.image == NEW and not self.failed:
             self.failed = True
             # A completed write must survive even a failed health check and rollback.
@@ -214,3 +215,44 @@ def test_proxy_gate_changes_only_the_owned_hostname(host):
     assert routes[0]['handle'][0]['status_code'] == 503
     assert routes[1] == original['apps']['http']['servers']['server']['routes'][1]
     assert json.loads(retained.read_text()) == original
+
+
+def test_gate_left_by_a_failed_release_is_never_saved_as_the_original(host):
+    from scripts.deploy_production import MAINTENANCE_BODY
+    root = Path(host['operations_dir'])
+    clean = {'apps': {'http': {'servers': {'server': {'routes': [
+        {'match': [{'host': ['fixture.invalid']}], 'handle': [{'handler': 'reverse_proxy'}]}]}}}}}
+    gated = json.loads(json.dumps(clean))
+    gated['apps']['http']['servers']['server']['routes'][0]['handle'] = [
+        {'handler': 'static_response', 'status_code': 503, 'body': MAINTENANCE_BODY}]
+    (root / 'ok').mkdir(); (root / 'ok' / 'proxy-original.json').write_text(json.dumps(clean))
+    (root / 'failed').mkdir(); (root / 'failed' / 'proxy-original.json').write_text(json.dumps(gated))
+    os.utime(root / 'ok' / 'proxy-original.json', (1, 1))
+    driver = Deployment(host); driver.logdir = root / 'now'; driver.logdir.mkdir()
+    driver.run = lambda args: json.dumps(gated)
+    driver.proxy = lambda path: None
+    retained = driver.gate()
+    assert driver.inherited_gate
+    assert json.loads(retained.read_text()) == clean
+
+
+def test_gate_with_no_clean_copy_refuses_to_continue(host):
+    from scripts.deploy_production import MAINTENANCE_BODY
+    driver = Deployment(host); driver.logdir = Path(host['operations_dir']) / 'now'; driver.logdir.mkdir()
+    driver.run = lambda args: json.dumps({'body': MAINTENANCE_BODY})
+    with pytest.raises(RuntimeError, match='no earlier open proxy'):
+        driver.gate()
+
+
+def test_rollback_waits_longer_than_the_candidate(host, tmp_path):
+    from scripts.deploy_production import READY_SECONDS
+    waits = []
+    class Slow(Host):
+        def health(self, name, seconds=READY_SECONDS):
+            waits.append(seconds)
+            if self.image == NEW: raise RuntimeError('candidate never became ready')
+    driver = Slow(host)
+    with pytest.raises(RuntimeError):
+        driver.locked_deploy(tmp_path, {'commit': COMMIT, 'image_id': NEW})
+    assert waits == [READY_SECONDS, READY_SECONDS * 2]
+    assert ['restore-proxy'] in driver.calls
