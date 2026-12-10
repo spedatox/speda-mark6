@@ -51,7 +51,7 @@ def chunk_text(text: str, max_length: int = 2000) -> list[str]:
 
 def extract_document_bytes(blob: bytes, mime_type: str, *, max_bytes: int = 25 * 1024**2,
                            max_pages: int = 200, max_characters: int = 2_000_000,
-                           ocr=None, progress=None) -> list[ExtractedPassage]:
+                           ocr=None, progress=None, lenient: bool = False) -> list[ExtractedPassage]:
     if not blob or len(blob) > max_bytes:
         raise ExtractionError("Original is empty or exceeds the extraction size limit")
     passages = []
@@ -109,7 +109,7 @@ def extract_document_bytes(blob: bytes, mime_type: str, *, max_bytes: int = 25 *
     elif mime_type in {"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"}:
-        passages = extract_office(blob, mime_type, max_characters=max_characters)
+        passages = extract_office(blob, mime_type, max_characters=max_characters, lenient=lenient)
     elif mime_type in {"image/png", "image/jpeg"} and ocr is not None:
         text = ocr.image(blob, mime_type)
         if len(text) > max_characters:
@@ -124,9 +124,46 @@ def extract_document_bytes(blob: bytes, mime_type: str, *, max_bytes: int = 25 *
     return passages
 
 
-def extract_office(blob, mime_type, *, max_characters):
-    """Bound the ZIP before parsing; keep structural locators, never calculate formulas."""
-    passages, characters = [], 0
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_NOTE_SEPARATORS = {"separator", "continuationSeparator", "continuationNotice"}
+
+
+def _parse_xml(xml):
+    from lxml import etree
+    return etree.fromstring(xml, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+
+
+def _word_paragraph_text(paragraph):
+    """Visible text of one w:p, including tracked insertions and content controls, excluding
+    deleted text and paragraphs nested inside it (text boxes are read as their own paragraphs)."""
+    parts = []
+    for node in paragraph.iter(f"{_W}t", f"{_W}tab", f"{_W}br", f"{_W}cr"):
+        if next(node.iterancestors(f"{_W}p")) is not paragraph:
+            continue
+        parts.append(node.text or "" if node.tag == f"{_W}t" else "\t" if node.tag == f"{_W}tab" else "\n")
+    return "".join(parts)
+
+
+def _word_paragraphs(root):
+    return [text for text in (_word_paragraph_text(p) for p in root.iter(f"{_W}p")) if text.strip()]
+
+
+def _word_notes(root, kind):
+    notes = []
+    for number, note in enumerate((n for n in root.iter(f"{_W}{kind}") if n.get(f"{_W}type") not in _NOTE_SEPARATORS), 1):
+        text = "\n".join(_word_paragraphs(note))
+        if text.strip():
+            notes.append(f"[{number}] {text}")
+    return notes
+
+
+def extract_office(blob, mime_type, *, max_characters, lenient=False):
+    """Bound the ZIP before parsing; keep structural locators, never calculate formulas.
+
+    Strict mode (library ingestion) rejects anything it cannot represent faithfully so the
+    owner reviews it. Lenient mode (a file attached to a chat turn) still refuses unsafe archives
+    and XML entities, but reads what it can and states what it left out in a leading note."""
+    passages, characters, omitted = [], 0, []
 
     def add(value, section):
         nonlocal characters
@@ -135,6 +172,7 @@ def extract_office(blob, mime_type, *, max_characters):
             raise ExtractionError("Extracted text exceeds the character limit")
         passages.extend(ExtractedPassage(c, section=section) for c in chunk_text(value))
 
+    raw_word, notes = False, {}
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as archive:
             members = archive.infolist()
@@ -149,17 +187,32 @@ def extract_office(blob, mime_type, *, max_characters):
                         raise ExtractionError("Office XML entity declarations are unsupported")
                 if member.filename.startswith(("word/media/", "word/charts/", "word/embeddings/",
                                                "xl/media/", "xl/charts/", "xl/embeddings/", "xl/drawings/")):
-                    raise ExtractionError("Office document contains visual or embedded evidence; owner review is required")
+                    if not lenient:
+                        raise ExtractionError("Office document contains visual or embedded evidence; owner review is required")
+                    if "Images, charts and embedded objects were not inspected." not in omitted:
+                        omitted.append("Images, charts and embedded objects were not inspected.")
             if "word/document.xml" in archive.namelist():
-                xml = archive.read("word/document.xml")
                 from lxml import etree
-                root = etree.fromstring(xml, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+                root = _parse_xml(archive.read("word/document.xml"))
                 if any(etree.QName(node).localname in {"txbxContent", "ins", "del", "altChunk", "sdt", "fldSimple"}
                        for node in root.iter() if isinstance(node.tag, str)):
-                    raise ExtractionError("Word document contains unsupported text boxes or revision markup")
-            if any(m.filename in {"word/footnotes.xml", "word/endnotes.xml"} for m in members):
-                raise ExtractionError("Word notes require owner review")
-        if mime_type.endswith("presentationml.presentation"):
+                    if not lenient:
+                        raise ExtractionError("Word document contains unsupported text boxes or revision markup")
+                    # python-docx skips these; read every paragraph in document order instead.
+                    raw_word = root
+                    omitted.append("Text boxes, content controls or tracked changes were read as plain "
+                                   "paragraphs; table layout may be flattened and deleted text is excluded.")
+            for kind, part in (("footnote", "word/footnotes.xml"), ("endnote", "word/endnotes.xml")):
+                if part in archive.namelist():
+                    found = _word_notes(_parse_xml(archive.read(part)), kind)
+                    # Word writes these parts with separator entries even when there are no notes.
+                    if found and not lenient:
+                        raise ExtractionError("Word notes require owner review")
+                    if found:
+                        notes[kind] = found
+        if raw_word is not False:
+            add("\n".join(_word_paragraphs(raw_word.find(f"{_W}body"))), "Document body")
+        elif mime_type.endswith("presentationml.presentation"):
             from app.services.attachments import _extract_pptx
             add(_extract_pptx(blob), "Slide text")
         elif mime_type.endswith("wordprocessingml.document"):
@@ -179,7 +232,11 @@ def extract_office(blob, mime_type, *, max_characters):
                     table_number += 1
                     for number, row in enumerate(block.rows, 1):
                         if any(cell.tables for cell in row.cells):
-                            raise ExtractionError("Nested Word tables require owner review")
+                            if not lenient:
+                                raise ExtractionError("Nested Word tables require owner review")
+                            note = "Tables nested inside table cells were not read."
+                            if note not in omitted:
+                                omitted.append(note)
                         add(" | ".join(cell.text for cell in row.cells), f"{heading} / Table {table_number}, row {number}")
             for number, section in enumerate(document.sections, 1):
                 for name in ("header", "footer", "first_page_header", "first_page_footer", "even_page_header", "even_page_footer"):
@@ -188,8 +245,11 @@ def extract_office(blob, mime_type, *, max_characters):
                         continue
                     for paragraph in part.paragraphs:
                         add(paragraph.text, f"Section {number} {name}")
-                    if part.tables:
+                    if part.tables and not lenient:
                         raise ExtractionError("Word header/footer tables require owner review")
+                    for table in part.tables:
+                        for row in table.rows:
+                            add(" | ".join(cell.text for cell in row.cells), f"Section {number} {name} table")
         else:
             from openpyxl import load_workbook
             workbook = load_workbook(io.BytesIO(blob), read_only=True, data_only=False, keep_links=False)
@@ -217,8 +277,13 @@ def extract_office(blob, mime_type, *, max_characters):
                         add(value, f"Sheet {sheet.title} ({sheet.sheet_state}), row {number}")
             finally:
                 workbook.close()
+        for kind, found in notes.items():
+            add("\n".join(found), f"{kind.capitalize()}s")
     except ExtractionError:
         raise
     except Exception as exc:
         raise ExtractionError("Office original could not be parsed") from exc
+    if omitted and passages:
+        passages.insert(0, ExtractedPassage("[Extraction note: " + " ".join(omitted) + "]",
+                                            section="Extraction note", needs_review=True))
     return passages

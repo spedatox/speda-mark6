@@ -34,7 +34,8 @@ def extract_room_document(data, mime, max_bytes):
             if not text.strip():
                 raise ExtractionError('Original contains no extractable text')
             return text
-        parts = extract_document_bytes(data, mime, max_bytes=max_bytes)
+        # A file attached to a turn is read best-effort; the library keeps the strict review gate.
+        parts = extract_document_bytes(data, mime, max_bytes=max_bytes, lenient=True)
     except ExtractionError as exc:
         raise CoordinationError('attachment_extraction', str(exc), 422) from exc
     return '\n\n'.join(part.content for part in parts)

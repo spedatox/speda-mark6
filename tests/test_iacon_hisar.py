@@ -226,6 +226,77 @@ def test_native_document_extractors_keep_tables_formulas_and_pdf_review():
         extract_document_bytes(data.getvalue(), "application/pdf")
 
 
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+SEPARATORS = ('<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
+              '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>')
+
+
+def _word_like_docx(*, footnotes="", extra=None, body_xml=None):
+    """A python-docx file reshaped the way Word saves one: a footnotes part, maybe media and markup."""
+    import io
+    import zipfile
+    from docx import Document
+    document = Document()
+    document.add_paragraph("Q1. What is the running time of reorder?")
+    source = io.BytesIO()
+    document.save(source)
+    out = io.BytesIO()
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(out, "w") as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename == "word/document.xml" and body_xml:
+                data = data.replace(b"<w:sectPr", body_xml.encode() + b"<w:sectPr", 1)
+            dst.writestr(item, data)
+        dst.writestr("word/footnotes.xml", f'<?xml version="1.0"?><w:footnotes {W_NS}>{SEPARATORS}{footnotes}</w:footnotes>')
+        for name, data in (extra or {}).items():
+            dst.writestr(name, data)
+    return out.getvalue()
+
+
+def test_word_separator_only_footnotes_are_not_notes():
+    from app.services.library_extract import extract_document_bytes
+    passages = extract_document_bytes(_word_like_docx(), DOCX)
+    assert any("running time of reorder" in p.content for p in passages)
+
+
+def test_strict_extraction_still_gates_real_notes_and_media():
+    from app.services.library_extract import extract_document_bytes, ExtractionError
+    note = '<w:footnote w:id="1"><w:p><w:r><w:t>See lecture 3.</w:t></w:r></w:p></w:footnote>'
+    with pytest.raises(ExtractionError, match="Word notes require owner review"):
+        extract_document_bytes(_word_like_docx(footnotes=note), DOCX)
+    with pytest.raises(ExtractionError, match="visual or embedded"):
+        extract_document_bytes(_word_like_docx(extra={"word/media/image1.png": b"png"}), DOCX)
+
+
+def test_chat_upload_reads_word_worksheet_with_notes_media_and_controls():
+    import base64
+    from types import SimpleNamespace
+    from app.services.room_attachments import prepare_client_attachment
+    note = '<w:footnote w:id="1"><w:p><w:r><w:t>See lecture 3.</w:t></w:r></w:p></w:footnote>'
+    body = ('<w:sdt><w:sdtContent><w:p><w:r><w:t>Name: Ahmet</w:t></w:r></w:p></w:sdtContent></w:sdt>'
+            '<w:p><w:ins w:id="5" w:author="a"><w:r><w:t>Inserted answer</w:t></w:r></w:ins>'
+            '<w:del w:id="6" w:author="a"><w:r><w:delText>Removed answer</w:delText></w:r></w:del></w:p>')
+    data = _word_like_docx(footnotes=note, body_xml=body, extra={"word/media/image1.png": b"png"})
+    prepared = prepare_client_attachment(SimpleNamespace(
+        name="Introduction to Algorithm Analysis.docx", data=base64.b64encode(data).decode(), media_type=DOCX))
+    text = prepared["extracted"]
+    assert text.startswith("[Extraction note:") and "Images" in text
+    for expected in ("running time of reorder", "Name: Ahmet", "Inserted answer", "[1] See lecture 3."):
+        assert expected in text
+    assert "Removed answer" not in text
+
+
+def test_chat_upload_still_refuses_xml_entities():
+    import base64
+    from types import SimpleNamespace
+    from app.services.coordination_budget import CoordinationError
+    from app.services.room_attachments import prepare_client_attachment
+    data = _word_like_docx(extra={"word/evil.xml": '<!DOCTYPE x [<!ENTITY a "b">]><x/>'})
+    with pytest.raises(CoordinationError):
+        prepare_client_attachment(SimpleNamespace(name="x.docx", data=base64.b64encode(data).decode(), media_type=DOCX))
+
+
 
 
 async def test_catalog_and_exact_document_reads_use_the_existing_shared_lookup_budget(memory):
