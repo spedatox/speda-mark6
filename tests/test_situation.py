@@ -45,3 +45,29 @@ async def test_slow_reads_are_left_out_and_nothing_readable_gives_empty(monkeypa
     text = await Situation(registry).snapshot(ctx('atomix'))
     assert '646 min' in text and 'MIS 215' not in text
     assert await Situation(FakeRegistry({})).snapshot(ctx('nobody')) == ''
+
+
+def test_read_preloading_ranks_by_meaning_not_words(monkeypatch):
+    import numpy as np
+    import app.services.semantic_index as semantic
+    from app.core.registry import CapabilityRegistry
+
+    # Stand-in embedder: the turn shares no word with the health tool, only its meaning.
+    meaning = {'Uyku düzeni birazzzz bozuldu': [1, 0, 0]}
+
+    class Embedder:
+        def embed_passages_sync(self, texts):
+            return np.array([[1, 0, 0] if 'biometrics' in t else [0, 1, 0] if 'weather' in t else [0, 0, 1]
+                             for t in texts], dtype=float)
+
+        def embed_query_sync(self, text):
+            return np.array(meaning.get(text, [0, 0, 1]), dtype=float)
+
+    monkeypatch.setattr(semantic.NeuralEmbedder, 'shared', classmethod(lambda cls, *a: Embedder()))
+    registry = CapabilityRegistry.__new__(CapabilityRegistry)
+    registry._mcp_original_names, registry._skills = {}, {}
+    registry.PRELOAD_LIMIT = 1
+    tools = [{'name': 'health_data', 'description': 'Queries the owner biometrics from the watch.'},
+             {'name': 'weather', 'description': 'Current weather forecast.'}]
+    assert registry._semantic_reads('Uyku düzeni birazzzz bozuldu', tools) == ['health_data']
+    assert registry._semantic_reads('', tools) == []

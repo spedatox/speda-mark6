@@ -285,8 +285,6 @@ class CapabilityRegistry:
 
     def preload_reads(self, context, cues):
         """Offer a small set of relevant, already-authorized read schemas."""
-        from app.services.memory_query import query_terms
-        from app.services.episodic_cortex import concept_vector
         if getattr(context, "task_role", None) == "worker":
             authorized = {
                 tool["name"]
@@ -296,39 +294,44 @@ class CapabilityRegistry:
             context.extra.setdefault("loaded_tools", set()).update(
                 authorized & {"browse_page", "memory_lookup", "search_history"}
             )
-        concepts = concept_vector(cues or "")
-        expansion = []
-        if concepts.get("travel_mobility") or concepts.get("home_family_location"):
-            expansion.extend(["calendar", "events", "route", "navigation", "distance", "transit", "place", "history"])
-        if concepts.get("schedule_time_commitment") or concepts.get("academic_exam_grade"):
-            expansion.extend(["calendar", "events", "tasks", "course", "academic", "reminder", "schedule", "history"])
-        if concepts.get("personal_emotional_social") or concepts.get("system_memory_infra"):
-            expansion.extend(["history", "memory"])
-        lowered_cues = (cues or "").casefold()
-        if any(token in lowered_cues for token in (
-            "araştır", "arastir", "incele", "deprem", "zemin", "fay", "site", "evleri",
-            "research", "investigate", "browse", "web", "website", "url", "http", "rapor", "analiz",
-        )):
-            expansion.extend(["browse", "webpage", "website", "fetch", "article", "history", "memory"])
-        terms = set(query_terms(f"{cues or ''} {' '.join(expansion)}"))
-        if not terms:
-            return
+        # Meaning, not words: rank read-only schemas by embedding similarity to the turn.
         visible = {tool['name'] for tool in self.list_tools(context)}
-        ranked = []
-        for tool in self.list_tools(context, include_deferred=True):
-            name = tool['name']
-            if name in visible or not self.call_is_read_only(name, {}):
-                continue
-            skill = self._skills.get(name)
-            identity = self._mcp_original_names.get(name, name)
-            keywords = getattr(skill, 'search_keywords', '').replace('_', ' ')
-            names = set(query_terms(identity.replace('_', ' ') + ' ' + keywords))
-            description = set(query_terms(tool['description']))
-            overlap = len(terms & names)
-            score = 3 * overlap + len(terms & description)
-            if overlap or score >= 2:
-                ranked.append((-score, name))
-        context.extra.setdefault('loaded_tools', set()).update(name for _, name in sorted(ranked)[:4])
+        candidates = [tool for tool in self.list_tools(context, include_deferred=True)
+                      if tool['name'] not in visible and self.call_is_read_only(tool['name'], {})]
+        chosen = self._semantic_reads(cues, candidates)
+        context.extra.setdefault('loaded_tools', set()).update(chosen)
+
+    PRELOAD_LIMIT = 5
+
+    def _tool_text(self, tool):
+        name = tool['name']
+        identity = self._mcp_original_names.get(name, name).replace('_', ' ')
+        keywords = getattr(self._skills.get(name), 'search_keywords', '')
+        return f"{identity}. {keywords}. {tool['description']}"[:1500]
+
+    def _semantic_reads(self, cues, candidates):
+        """The read tools whose purpose is closest in meaning to this turn; none without an embedder."""
+        if not (cues or '').strip() or not candidates:
+            return []
+        try:
+            from app.services.semantic_index import NeuralEmbedder
+            import numpy as np
+            embedder = NeuralEmbedder.shared()
+            cache = self.__dict__.setdefault('_tool_vectors', {})
+            texts = {tool['name']: self._tool_text(tool) for tool in candidates}
+            missing = [name for name, text in texts.items() if cache.get(name, (None,))[0] != text]
+            if missing:
+                vectors = embedder.embed_passages_sync([texts[name] for name in missing])
+                for name, vector in zip(missing, vectors):
+                    cache[name] = (texts[name], vector)
+            query = embedder.embed_query_sync(cues)
+            names = list(texts)
+            scores = np.stack([cache[name][1] for name in names]) @ query
+        except Exception as exc:
+            logger.info('semantic_preload_unavailable', extra={'error_type': type(exc).__name__})
+            return []
+        order = sorted(range(len(names)), key=lambda i: -float(scores[i]))
+        return [names[i] for i in order[:self.PRELOAD_LIMIT]]
 
     def display_name(self, name: str) -> str:
         """Human label for a tool call in client step cards, never the wire identity."""
