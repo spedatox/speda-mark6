@@ -28,6 +28,13 @@ RECONCILE_CHUNK = 40000
 MAX_ATTEMPTS = 6
 
 
+def _next_local_midnight(tz: str):
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo(tz or "UTC")
+    tomorrow = datetime.now(zone).date() + timedelta(days=1)
+    return datetime.combine(tomorrow, datetime.min.time(), zone).astimezone(timezone.utc)
+
+
 def _retry(attempts: int):
     """Back off a transient failure; park it only after MAX_ATTEMPTS tries."""
     if attempts >= MAX_ATTEMPTS:
@@ -468,6 +475,9 @@ class Orion:
                     status, result, error = "pending", {"code": exc.code}, str(exc)
                     if exc.code == "reconciling":
                         status, retry_at = _retry(job.attempts)
+                    elif exc.code == "daily_limit":
+                        # Wait for tomorrow's allowance; units with saved answers behind it still run.
+                        retry_at = _next_local_midnight(context.timezone)
                 except Conflict as exc:
                     # A queued proposal against an older version is stale for good;
                     # anything else re-reads the record on its next try.
