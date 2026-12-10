@@ -296,26 +296,34 @@ class Catalogue:
             return [snapshot(r) for r in (await db.execute(query.order_by(IaconRecord.updated_at.desc(),
                 IaconRecord.id).offset(offset).limit(min(limit, 100)))).scalars()]
 
-    async def interpretation_context(self, user_id, passage, *, limit):
-        """Resolve historical candidates to their current, source-supported revisions."""
+    async def _related_ids(self, db, user_id, passage, limit):
+        """Record ids ranked by meaning and wording against a passage, best first."""
         from app.services.memory_query import query_terms
         from app.services.semantic_index import rrf_fuse
 
         terms = query_terms(passage)
         index = self.store.semantic
         vector = await index.embed_query(passage) if index.enabled and passage.strip() else None
+        lexical = await self.store._search(db, MemoryServingUnit, "units", user_id, terms,
+                                           limit) if terms else []
+        semantic = await index.search_units(db, user_id, vector, limit=limit) if vector is not None else []
+        ranked = rrf_fuse([(uid, 0.) for uid in dict.fromkeys(uid for uid, _, _ in semantic)],
+                          [(u.id, 0.) for u in lexical])
+        units = (await db.scalars(select(MemoryServingUnit).where(
+            MemoryServingUnit.user_id == user_id, MemoryServingUnit.id.in_(ranked)))).all()
+        identities = {u.id: u.stable_key.removeprefix("iacon:") for u in units
+                      if u.stable_key.startswith("iacon:")}
+        return list(dict.fromkeys(identities[uid] for uid in sorted(ranked, key=ranked.get, reverse=True)
+                                  if uid in identities))
+
+    async def related_ids(self, user_id, passage, *, limit):
         async with self.store.reader() as db:
-            lexical = await self.store._search(db, MemoryServingUnit, "units", user_id, terms,
-                                               limit * 4) if terms else []
-            semantic = await index.search_units(db, user_id, vector, limit=limit * 4) if vector is not None else []
-            ranked = rrf_fuse([(uid, 0.) for uid in dict.fromkeys(uid for uid, _, _ in semantic)],
-                              [(u.id, 0.) for u in lexical])
-            units = (await db.scalars(select(MemoryServingUnit).where(
-                MemoryServingUnit.user_id == user_id, MemoryServingUnit.id.in_(ranked)))).all()
-            identities = {u.id: u.stable_key.removeprefix("iacon:") for u in units
-                          if u.stable_key.startswith("iacon:")}
-            ordered = [identities[uid] for uid in sorted(ranked, key=ranked.get, reverse=True)
-                       if uid in identities]
+            return await self._related_ids(db, user_id, passage, limit)
+
+    async def interpretation_context(self, user_id, passage, *, limit):
+        """Resolve historical candidates to their current, source-supported revisions."""
+        async with self.store.reader() as db:
+            ordered = await self._related_ids(db, user_id, passage, limit * 4)
             active = select(IaconRecord).where(IaconRecord.user_id == user_id,
                 IaconRecord.status == "accepted", IaconRecord.kind != "document")
             matches = {r.id: r for r in await db.scalars(active.where(IaconRecord.id.in_(ordered)))}

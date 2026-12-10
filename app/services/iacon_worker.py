@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 JOB_SECONDS = 90
 # A transcript slice the update pass reads in one call (UTF-16 chars).
 RECONCILE_CHUNK = 40000
+INTERPRET_OPEN = 30
 # Transient failures retry with backoff (2, 4, 8, 16, 32 min) before parking.
 MAX_ATTEMPTS = 6
 
@@ -594,7 +595,12 @@ class Orion:
                 raise ValueError("Source superseded")
         start, end = job.payload["start"], job.payload["end"]
         passage = source.content[start:end]
-        open_states = await self.open_states(context.user_id)
+        if job.kind == "reconcile":
+            open_states = await self.open_states(context.user_id)
+        else:
+            # A single message only needs the open items it could touch, not the whole list.
+            open_states = await self.open_states(context.user_id, limit=INTERPRET_OPEN,
+                                                 related_to=passage)
         if job.kind == "reconcile":
             data = {"source_id": source.id, "offset": start, "transcript": passage,
                     "day": source.provenance.get("day"), "open_states": open_states,
@@ -688,15 +694,27 @@ class Orion:
                     IaconWork.status == "observed",
                 ).values(status="done", updated_at=datetime.now(timezone.utc)))
 
-    async def open_states(self, user_id, limit=250):
-        """Every open tracked item, newest first, so a write can close the right one."""
+    async def open_states(self, user_id, limit=250, related_to=None):
+        """Open tracked items, newest first, so a write can close the right one.
+
+        With related_to, items closest in meaning to that passage come first, and
+        the rest of the limit is filled with the most recently touched items.
+        """
         from app.models.iacon import IaconRecord
+        open_items = select(IaconRecord).where(
+            IaconRecord.user_id == user_id, IaconRecord.kind == "state",
+            IaconRecord.status == "accepted",
+            IaconRecord.payload["closed_on"].as_string().is_(None))
+        related = []
+        if related_to and related_to.strip():
+            related = await self.catalogue.related_ids(user_id, related_to, limit=limit * 4)
         async with self.sessions() as db:
-            rows = (await db.execute(select(IaconRecord).where(
-                IaconRecord.user_id == user_id, IaconRecord.kind == "state",
-                IaconRecord.status == "accepted",
-                IaconRecord.payload["closed_on"].as_string().is_(None),
-            ).order_by(IaconRecord.updated_at.desc()).limit(limit))).scalars().all()
+            matched = {r.id: r for r in (await db.execute(open_items.where(
+                IaconRecord.id.in_(related)))).scalars()} if related else {}
+            recent = (await db.execute(open_items.order_by(
+                IaconRecord.updated_at.desc()).limit(limit))).scalars().all()
+        chosen = {r.id: r for r in [*(matched[i] for i in related if i in matched), *recent]}
+        rows = list(chosen.values())[:limit]
         return [{"record_id": r.id, "expected_version": r.version, "title": r.title,
                  "status": r.payload.get("status"), "summary": str(r.payload.get("summary", ""))[:220],
                  "starts_on": r.payload.get("starts_on"), "ends_on": r.payload.get("ends_on"),

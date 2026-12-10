@@ -96,6 +96,26 @@ class MaintenanceBudget:
             await db.flush()
             return row.id
 
+    async def _settle(self, db, context, call_id, reserved, usage):
+        """Charge a completed call what the provider reported, never more than was reserved.
+
+        The reservation is a byte count, about three times the real tokens for this
+        traffic. A call with no reported total keeps its full reservation.
+        """
+        usage = usage or {}
+        used = usage.get("total_tokens") or (
+            (usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+            + (usage.get("completion_tokens") or usage.get("output_tokens") or 0))
+        if not isinstance(used, int) or used <= 0 or used >= reserved:
+            return
+        row = await db.get(IaconCall, call_id)
+        price = row.reserved_microdollars / reserved if reserved else 0
+        refund_tokens = reserved - used
+        refund_cost = min(row.reserved_microdollars, math.floor(refund_tokens * price))
+        await db.execute(update(IaconAllowance).where(IaconAllowance.user_id == context.user_id,
+            IaconAllowance.day == row.day).values(tokens=IaconAllowance.tokens - refund_tokens,
+            microdollars=IaconAllowance.microdollars - refund_cost))
+
     async def call(self, context, work_id, *, policy, system, messages, max_tokens=2048):
         # A durably completed response is replayed at no cost. A call whose answer
         # never arrived is asked again: maintenance calls only read, and nothing is
@@ -133,7 +153,7 @@ class MaintenanceBudget:
                 await db.execute(update(IaconCall).where(IaconCall.id == call_id).values(status="complete",
                     usage=response.usage, response={"content": [b.model_dump() for b in response.content],
                                                    "stop_reason": response.stop_reason}))
-            # Keep reservations at their ceiling: no uncertain/cached-token refunds.
+                await self._settle(db, context, call_id, tokens, response.usage)
             return response
         except BaseException:
             async with self.sessions() as db, db.begin():

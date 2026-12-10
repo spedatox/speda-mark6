@@ -544,3 +544,15 @@ def test_quotes_are_bound_to_real_spans_despite_whitespace_and_repeats():
     missing = {"evidence": [{"source_id": 9, "start": 0, "end": 3, "quote": "never said"}]}
     _align_evidence_spans(missing, 9, text, 0, len(text))
     assert missing["evidence"][0]["quote"] == "never said"
+
+
+async def test_completed_call_is_charged_its_reported_usage(memory):
+    client = FakeClient(["[]"])
+    budget = await funded(memory, client)
+    await budget.call(memory.context(), "settled", policy=effective(), system="x" * 4000, messages=[])
+    status = await budget.status(1)
+    reserved = status["calls"][0]["reserved_tokens"]
+    assert reserved > 4000
+    # FakeClient reports 10 input tokens: the allowance keeps only that.
+    assert status["reservations"][0]["token_ceiling"] == 10
+    assert status["reservations"][0]["calls"] == 1
