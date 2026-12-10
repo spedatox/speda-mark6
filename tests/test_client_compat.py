@@ -464,7 +464,7 @@ async def test_discovery_cannot_bypass_persona_or_worker_permissions(memory):
     await registry.register_skill(ToolSearchSkill(registry))
     for context in [memory.context(agent_id="speda"), memory.context(agent_id="orion", task_role="worker")]:
         context.extra["loaded_tools"] = {"private_write"}
-        assert not registry.search_tools("private", context)
+        assert "private_write" not in {t["name"] for t in registry.search_tools("private", context)}
         with pytest.raises(ProviderError):
             await registry.execute("private_write", {}, context)
     context = memory.context(agent_id="orion")

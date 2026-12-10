@@ -237,25 +237,18 @@ class CapabilityRegistry:
             from types import SimpleNamespace
             context = SimpleNamespace(agent_id=agent_id or "speda", task_role="interactive",
                 allowed_tools=allowlist, effective_policy=None, extra={"active_servers": active_servers})
-        terms = set(re.findall(r"\w+", query.casefold()))
-        direct_name = query.strip().casefold() if re.fullmatch(r'[a-z][a-z0-9]*_[a-z0-9_]+', query.strip().casefold()) else None
-        ranked = []
-        for definition in self.list_tools(context, include_deferred=True):
-            name = definition["name"]
-            skill = self._skills.get(name)
-            original = self._mcp_original_names.get(name, name)
-            identities = {name.casefold(), original.casefold()}
-            identities.update(re.findall(r'\b[a-z0-9]+_[a-z0-9_]+\b', getattr(skill, 'search_keywords', '').casefold()))
-            if direct_name and direct_name not in identities:
-                continue
-            exact = len(terms & identities)
-            name_words = set(re.findall(r"[a-z0-9]+", f"{name} {original}".casefold()))
-            name_matches = len(terms & name_words)
-            words = f"{name} {original} {definition['description']} {getattr(skill, 'search_keywords', '')}".casefold()
-            score = sum(term in words for term in terms)
-            if score:
-                ranked.append(((-exact, -name_matches, -score, name), definition))
-        return [definition for _, definition in sorted(ranked, key=lambda item: item[0])[:5]]
+        definitions = self.list_tools(context, include_deferred=True)
+        # An exact tool identifier is a machine name, not language: load exactly that tool.
+        wanted = query.strip().casefold()
+        if re.fullmatch(r'[a-z][a-z0-9]*_[a-z0-9_]+', wanted):
+            exact = [d for d in definitions if wanted in {d["name"].casefold(),
+                     self._mcp_original_names.get(d["name"], d["name"]).casefold()}]
+            if exact:
+                return exact
+        # Everything else is ranked by meaning, so 'hava durumu' finds weather and synonyms work.
+        chosen = self._semantic_reads(query, definitions, limit=5)
+        by_name = {d["name"]: d for d in definitions}
+        return [by_name[name] for name in chosen]
 
     async def context_data(self, context):
         """Read only local context hooks within the caller's current tool grants."""
@@ -309,8 +302,8 @@ class CapabilityRegistry:
         keywords = getattr(self._skills.get(name), 'search_keywords', '')
         return f"{identity}. {keywords}. {tool['description']}"[:1500]
 
-    def _semantic_reads(self, cues, candidates):
-        """The read tools whose purpose is closest in meaning to this turn; none without an embedder."""
+    def _semantic_reads(self, cues, candidates, limit=None):
+        """The tools whose purpose is closest in meaning to the text; none without an embedder."""
         if not (cues or '').strip() or not candidates:
             return []
         try:
@@ -331,7 +324,7 @@ class CapabilityRegistry:
             logger.info('semantic_preload_unavailable', extra={'error_type': type(exc).__name__})
             return []
         order = sorted(range(len(names)), key=lambda i: -float(scores[i]))
-        return [names[i] for i in order[:self.PRELOAD_LIMIT]]
+        return [names[i] for i in order[:limit or self.PRELOAD_LIMIT]]
 
     def display_name(self, name: str) -> str:
         """Human label for a tool call in client step cards, never the wire identity."""
