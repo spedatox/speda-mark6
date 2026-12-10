@@ -17,7 +17,7 @@ from app.models.coordination import (Room, RoomEvent, CoordinationRun, AgentStep
 
 __all__ = ["User", "Session", "Message", "AgentRecord", "ToolCall", "Notification"]
 from app.services.global_budget import GlobalControl, GlobalDay, GlobalCall
-from app.models import academic, route, place
+from app.models import academic, route, place, owner_place
 from app.models import client_compat
 from app.models import health_sample
 from app.models import automation_admission

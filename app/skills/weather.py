@@ -134,7 +134,19 @@ class WeatherSkill(Skill):
         days = min(max(int(args.get("days", 3) or 3), 1), 7)
 
         if location:
-            place = await _geocode(location)
+            place = None
+            if context.db is not None:
+                # The owner's own places ("Yurt", "Ev") by exact saved name first;
+                # a city geocoder would place those words somewhere random.
+                from app.services import owner_places
+                try:
+                    saved = await owner_places.find(context.db, context.user_id, location)
+                except Exception:  # noqa: BLE001 — fall through to the geocoder
+                    saved = None
+                if saved is not None:
+                    place = {"lat": saved["lat"], "lng": saved["lng"], "label": owner_places.describe(saved)}
+            if place is None:
+                place = await _geocode(location)
             if place is None:
                 return (
                     f"weather: could not resolve '{location}' to a place. Try a "

@@ -55,8 +55,49 @@ def _client_location(context: AgentContext) -> dict | None:
     Stamped onto context.extra by the chat router (never persisted)."""
     loc = context.extra.get("client_location")
     if isinstance(loc, dict) and "lat" in loc and "lng" in loc:
-        return {"lat": float(loc["lat"]), "lng": float(loc["lng"])}
+        return {"lat": float(loc["lat"]), "lng": float(loc["lng"]),
+                "place": "your current location", "accuracy_m": loc.get("accuracy_m")}
     return None
+
+
+async def _saved_place(text: str, context: AgentContext) -> dict | None:
+    """The owner's saved place named exactly `text`, if there is one.
+
+    Checked before any Google lookup: "Yurt" or "Ev" is a place the owner has
+    told us about, and sending it to Places Text Search finds a stranger's
+    business with that word in its name.
+    """
+    if context.db is None:
+        return None
+    from app.services import owner_places
+    try:
+        hit = await owner_places.find(context.db, context.user_id, text)
+    except Exception as exc:  # noqa: BLE001 — a store hiccup must not break routing
+        logger.warning("saved place lookup failed: %s", exc)
+        return None
+    if hit is None:
+        return None
+    return {"lat": hit["lat"], "lng": hit["lng"], "place": owner_places.describe(hit)}
+
+
+async def _name_point(context: AgentContext, point: dict, *, live: bool = False) -> dict:
+    """Name a coordinate after the owner's saved place it falls in, when it does.
+
+    Agents usually pass the owner's position as raw coordinates, so without this
+    a route reads "[40.1803,28.7419] → …" when the owner is simply at home.
+    """
+    if context.db is None or (point.get("place") and not live):
+        return point
+    from app.services import owner_places
+    try:
+        places = await owner_places.list_places(context.db, context.user_id)
+    except Exception:  # noqa: BLE001 — naming is a courtesy, never a failure
+        return point
+    spot = owner_places.locate(places, point["lat"], point["lng"], point.get("accuracy_m"))
+    if spot["at"] is None:
+        return point
+    name = owner_places.describe(spot["at"])
+    return {**point, "place": f"your current location (at {name})" if live else name}
 
 
 def _home_location() -> dict | None:
@@ -203,8 +244,8 @@ async def _resolve_point(
     itself to the owner as a missing home location.
     """
     if isinstance(value, dict) and "lat" in value and "lng" in value:
-        return {"lat": float(value["lat"]), "lng": float(value["lng"]),
-                "place": value.get("place")}, "ok"
+        return await _name_point(context, {"lat": float(value["lat"]), "lng": float(value["lng"]),
+                                           "place": value.get("place")}), "ok"
     text = (value or "").strip() if isinstance(value, str) else ""
     if text:
         # A coordinate object may arrive as a JSON string — parse it before
@@ -216,14 +257,22 @@ async def _resolve_point(
             except (json.JSONDecodeError, ValueError):
                 parsed = None
             if isinstance(parsed, dict) and "lat" in parsed and "lng" in parsed:
-                return {"lat": float(parsed["lat"]), "lng": float(parsed["lng"]),
-                        "place": parsed.get("place")}, "ok"
+                return await _name_point(context, {"lat": float(parsed["lat"]), "lng": float(parsed["lng"]),
+                                                   "place": parsed.get("place")}), "ok"
+        saved = await _saved_place(text, context)
+        if saved is not None:
+            return saved, "ok"
         hit, api_error = await _text_to_point(client, text, context)
         if hit is not None:
             return hit, "ok"
         return None, (f"api:{api_error}" if api_error else "unresolved")
     if allow_defaults:
-        hit = _client_location(context) or _home_location()
+        live = _client_location(context)
+        if live is not None:
+            return await _name_point(context, live, live=True), "ok"
+        hit = _home_location()
+        if hit is not None:
+            hit["place"] = "home"
         return (hit, "ok" if hit else "missing")
     return None, "missing"
 
@@ -241,7 +290,9 @@ class GetRouteSkill(Skill):
         "never as spoken coordinates. Do NOT use it to merely show where a single "
         "place IS (that needs no routing) or to search for places (use "
         "find_places). Origin may be omitted to route from the owner's current "
-        "location automatically. Returns, per route: distance, live-traffic "
+        "location automatically, and either end may be one of the owner's saved "
+        "places by its exact name (home, dorm, university — see known_places). "
+        "Returns, per route: distance, live-traffic "
         "duration AND the no-traffic duration (their gap is the congestion story), "
         "the road summary, a routeId the client resolves into the drawn line, and a ready Google "
         "Maps deep link — plus the resolved origin/destination coordinates so you "
@@ -254,7 +305,7 @@ class GetRouteSkill(Skill):
         "properties": {
             "destination": {
                 "type": "string",
-                "description": "Where to go: a free-text address/place name (geocoded) OR a JSON string like '{\"lat\":41.1,\"lng\":29.0}'. Required.",
+                "description": "Where to go: the exact name of one of the owner's saved places, a free-text address/place name (geocoded), OR a JSON string like '{\"lat\":41.1,\"lng\":29.0}'. Required.",
             },
             "origin": {
                 "type": "string",
@@ -454,7 +505,9 @@ class FindPlacesSkill(Skill):
         "then put the returned placesId into a ```map fence and reason about the best "
         "options in prose; do NOT recite a bare list of coordinates. Do NOT use it for "
         "directions to a known place (use get_route). Search centres on the owner's "
-        "current location by default, and can rank by distance instead of relevance. "
+        "current location by default; pass a saved place's name (e.g. their dorm or "
+        "home, as listed in known_places) as `near` to search around it instead. It "
+        "can rank by distance instead of relevance. "
         "Returns a one-line summary of each hit (name, distance, rating, open state) "
         "plus a placesId — the client resolves that id into tappable markers carrying "
         "the full record: address, phone, website, opening hours and a per-place "
@@ -471,7 +524,7 @@ class FindPlacesSkill(Skill):
             },
             "near": {
                 "type": "string",
-                "description": "Centre point as '{\"lat\":..,\"lng\":..}' or an address. OMIT to use the owner's current location.",
+                "description": "Centre point: a saved place's exact name, an address, or '{\"lat\":..,\"lng\":..}'. OMIT to use the owner's current location.",
             },
             "open_now": {
                 "type": "boolean",
@@ -516,7 +569,17 @@ class FindPlacesSkill(Skill):
 
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-                centre, _ = await _resolve_point(client, args.get("near"), context, allow_defaults=True)
+                centre, centre_why = await _resolve_point(client, args.get("near"), context, allow_defaults=True)
+                # A `near` the owner named but we could not place must not quietly
+                # become an unanchored, country-wide search: the results would look
+                # like answers and be from the wrong city.
+                if centre_why.startswith("api:"):
+                    return (f"find_places: Google refused the lookup for near='{args.get('near')}' — "
+                            f"{centre_why[4:]}. This is a Maps key/billing fault, not a bad place name.")
+                if centre_why == "unresolved":
+                    return (f"find_places: couldn't place near='{args.get('near')}'. Use one of the owner's "
+                            f"saved place names exactly, add the city, or omit `near` to search around the "
+                            f"owner's current location.")
                 body: dict = {"textQuery": query, "maxResultCount": max_results, "openNow": open_now}
                 if centre is not None:
                     body["locationBias"] = {
@@ -564,7 +627,9 @@ class FindPlacesSkill(Skill):
             return f"find_places: request failed ({type(e).__name__}: {e})."
 
         if resp.status_code == 403:
-            return "find_places: Places API returned HTTP 403. Place results, distance and arrival time are unavailable."
+            return ("find_places: Places API returned HTTP 403 — the Maps key is refused (API not enabled, "
+                    f"billing off, or key restrictions). {resp.text[:200]} This is a configuration fault, "
+                    "not a search problem; tell the owner place search is down.")
         if resp.status_code != 200:
             return f"find_places: Places API returned HTTP {resp.status_code}. {resp.text[:200]}"
 
@@ -580,7 +645,8 @@ class FindPlacesSkill(Skill):
 
         set_id = await place_store.store(context.db, query, centre, records)
 
-        where = f" near [{centre['lat']:.5f},{centre['lng']:.5f}]" if centre else ""
+        where = (f" near {centre['place']}" if centre and centre.get("place")
+                 else f" near [{centre['lat']:.5f},{centre['lng']:.5f}]" if centre else "")
         lines = [f"PLACES — {len(records)} result(s) for '{query}'{where}:"]
         for r in records:
             # A one-line digest per place: enough to compare and recommend, and

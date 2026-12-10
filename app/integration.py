@@ -14,6 +14,7 @@ DOMAIN_SKILLS = {
     "attendance": ("AttendanceStatusSkill", "AskAttendanceSkill", "RecordAttendanceSkill"),
     "schedule": ("ReadScheduleSkill", "SaveScheduleSkill"),
     "navigation": ("GetRouteSkill", "FindPlacesSkill"),
+    "known_places": ("KnownPlacesSkill", "SavePlaceSkill"),
     "aircraft": ("TrackAircraftSkill",),
     "weather": ("WeatherSkill",),
     "pharmacies": ("OnDutyPharmacySkill",),
