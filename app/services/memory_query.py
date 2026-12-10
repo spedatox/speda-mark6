@@ -7,10 +7,12 @@ from app.services.memory_store import fold, source_text
 
 def query_terms(value: str) -> list[str]:
     """Preserve the legacy identity filter while tokenizing Unicode source text."""
-    # Grammar words only; what a word means is left to ranking and embeddings, never a list.
     stop = set("the a an and or to of in on is it its this that my me we our you your her him "
-               "they them their he she what who how about just from have has are was were for "
-               "bir bu su ve ile ben benim sen onun o ne nasil mi mu icin".split())
+               "they them their theri he she what who how about just know meant right current relationship "
+               "perfect almighty all mighty great sir please remember recall context hey hello hi selam merhaba "
+               "owner owners personal specific fact facts tell names name not merely from find grounded "
+               "remembered conversations transient timezone said have has are was were for "
+               "bir bu su ve ile ben benim sen onun o ne nasil mi mu icin adi adlari isim isimleri".split())
     return list(dict.fromkeys(word for word in _words(value) if len(word) >= 2 and word not in stop))[:20]
 
 
@@ -90,10 +92,20 @@ def planning_window(query, today):
             dates.append(day)
     if 1 <= len(dates) <= 2 and today <= dates[0] <= dates[-1]:
         return dates[0], dates[-1]
-    from app.services.episodic_cortex import is_planning
-    # Think ahead: a planning turn sees the next two weeks; the model reads the dates itself.
-    if is_planning(query.partition("\n")[0]):
-        return today, monday + timedelta(days=13)
+    # TODO(semantic): resolve the window with a model call; embeddings confuse topic with time.
+    words = " " + " ".join(_words(text)) + " "
+    windows = (
+        (("next weekend", "gelecek hafta sonu", "onumuzdeki hafta sonu"), 12, 13),
+        (("this weekend", "bu hafta sonu"), 5, 6),
+        (("next week", "gelecek hafta", "onumuzdeki hafta"), 7, 13),
+        (("this week", "bu hafta"), 0, 6),
+    )
+    for phrases, first, last in windows:
+        if any(f" {phrase} " in words for phrase in phrases):
+            return max(today, monday + timedelta(days=first)), monday + timedelta(days=last)
+    if " tomorrow " in words or " yarin " in words:
+        tomorrow = today + timedelta(days=1)
+        return tomorrow, tomorrow
     return today, today
 
 

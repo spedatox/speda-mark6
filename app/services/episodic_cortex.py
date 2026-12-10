@@ -398,15 +398,10 @@ _EXEMPLARS: dict[str, tuple[str, ...]] = {
                  "Offf.", "Oh boy.", "Hele şükür.", "Bitti sonunda.", "Off be..."),
     "referential": ("What was it?", "Ne demek istedin?", "When?", "Names?", "Adları?", "What about that one?",
                     "Onu da ekle", "And the second one?", "What would the name be?", "orada ne oldu?",
-                    "the one we talked about"),
+                    "the one we talked about", "What is its name?", "Their names?", "Who are they?",
+                    "Onun adı ne?", "What is it called?", "Who was that?"),
     "continuation": ("So about what we discussed yesterday regarding the trip", "Peki dün konuştuğumuz konu",
                      "Going back to that", "Bir de şu mesele vardı ya", "Remember what I told you?"),
-    "planning": ("What do I have tomorrow?", "Yarın ne var?", "What's on this week?", "Bu hafta neler var?",
-                 "What am I doing this weekend?", "Cumartesi ne yapıyorum?", "What's on next week?",
-                 "Önümüzdeki hafta programım", "Plans for next weekend", "rest of the week",
-                 "Am I free on Friday?", "Haftaya sınav var mı?"),
-    "unplanned": ("How are you?", "Uyku düzenim bozuldu", "Send this to Friday",
-                  "What did we talk about yesterday?", "dün ne konuştuk", "Who is my advisor?"),
     "selfcontained": ("What's the weather tomorrow?", "Hey, how are you?", "Send the report to Friday.",
                       "Yarın ilk dersim kaçta?", "Selam nasılsın", "Remind me to call mom at 6.",
                       "I talked about it with Friday."),
@@ -414,8 +409,8 @@ _EXEMPLARS: dict[str, tuple[str, ...]] = {
 # Calibrated on the production multilingual-e5-small embedder (2026-12-10).
 CALIBRATED_WITHDRAW_FLOOR = 0.70
 CALIBRATED_REACTION_FLOOR = 0.65
-CALIBRATED_REFERENCE_FLOOR = 0.70
-CALIBRATED_PLANNING_FLOOR = 0.75
+# Referring back must beat the self-contained reading by this margin (both embedder builds agree).
+CALIBRATED_REFERENCE_MARGIN = 0.36
 _TURN_SHAPES = ("withdraw", "redirect", "reported", "reaction", "referential", "continuation", "selfcontained")
 _EXEMPLAR_MATRIX: tuple[list[str], np.ndarray] | None = None
 
@@ -459,13 +454,10 @@ def is_withdrawal(text: str) -> bool:
 def is_referential(text: str) -> bool:
     """The turn only makes sense with what came before ('adları?', 'onu da ekle', 'and the second one?')."""
     scores = exemplar_scores(text)
-    return any(_wins(scores, label, CALIBRATED_REFERENCE_FLOOR, ("selfcontained",))
-               for label in ("referential", "continuation"))
-
-
-def is_planning(text: str) -> bool:
-    """The turn is about upcoming plans or schedule, in any wording or language."""
-    return _wins(exemplar_scores(text), "planning", CALIBRATED_PLANNING_FLOOR, ("unplanned",))
+    if not scores:
+        return False
+    back = max(scores.get("referential", -1.0), scores.get("continuation", -1.0))
+    return back - scores.get("selfcontained", -1.0) >= CALIBRATED_REFERENCE_MARGIN
 
 
 def is_unanchored_or_implicit_opening(query: str, user_turn_count: int) -> bool:
