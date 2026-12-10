@@ -60,7 +60,12 @@ def history(rows, events, steps):
                 row['isError'], row['errorNote'] = True, data['reason']
     unbound = [row for row in rows if row['id'] not in sequenced]
     statuses = {step.id: step.status for step in steps}
-    for step_id, row in partials.items():
+    for step_id, row in list(partials.items()):
+        if statuses.get(step_id) == 'succeeded':
+            # Finished on purpose without a message (a watch that decided to stay silent):
+            # nothing was lost, so do not paint it as a crash.
+            del partials[step_id]
+            continue
         if statuses.get(step_id) not in {'running', 'queued'}:
             row['isError'] = True
             row.setdefault('errorNote', 'This contribution stopped before final delivery. Partial output is retained.')

@@ -299,6 +299,19 @@ def final_answer_text(content) -> str:
     return tail or full
 
 
+def _automation_bubble(text: str) -> str:
+    """Automation turns stored before the display text existed hold the raw event JSON."""
+    from app.services.automation_admission import display_text
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(value, dict):
+        return text
+    event = value.get('automated_event', value)
+    return display_text(event) if isinstance(event, dict) else text
+
+
 def rows_from_messages(messages: list[Message]) -> list[dict]:
     """Shape stored user/assistant Message rows into the plain dicts the UI
     renders for a session's message list.
@@ -333,6 +346,8 @@ def rows_from_messages(messages: list[Message]) -> list[dict]:
             content_text = meta['text']
         else:
             content_text = _extract_text(m.content)
+            if m.role == 'user' and (meta.get('trigger') or {}).get('source') == 'n8n':
+                content_text = _automation_bubble(content_text)
         row = {
             'id': str(m.id),
             'role': m.role,

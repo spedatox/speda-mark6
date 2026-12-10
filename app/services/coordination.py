@@ -375,8 +375,10 @@ class Coordinator:
                 room.active_run = run.id
             user_content = [{"type": "text", "text": body.message}]
             if origin != 'user':
+                from app.services.automation_admission import display_text
                 user_content.append({'type':'_speda_meta', 'trigger':{'source':'n8n',
-                    'label':(trigger_payload or {}).get('job','Automation'), 'output_mode':output_mode}})
+                    'label':(trigger_payload or {}).get('job','Automation'), 'output_mode':output_mode},
+                    'text':display_text(trigger_payload or {})})
             user_content.extend(a['image'] for a in attachments if 'image' in a)
             uploads = [{'name': a['name'], 'size': a['size']} for a in attachments if 'image' not in a]
             if uploads:
@@ -681,7 +683,13 @@ class Coordinator:
                     text = row.payload.get("text", "")
                     images = []
                     if row.kind == 'automation_input':
-                        text = json.dumps({'automation_event':text, 'authority':'external_event_not_owner_statement'}, ensure_ascii=False)
+                        try:
+                            event = json.loads(text)
+                        except ValueError:
+                            event = text
+                        # Embed the event as an object: re-encoding it as a string escapes every quote.
+                        text = json.dumps({'automation_event':event, 'authority':'external_event_not_owner_statement'},
+                                          ensure_ascii=False, separators=(',', ':'))
                     elif row.kind not in {"user_message", "supervisor_input_queued"}:
                         text = json.dumps({"attributed_contribution": row.speaker,
                             "sequence": row.sequence, "text": text}, ensure_ascii=False)
@@ -1061,6 +1069,9 @@ class Coordinator:
                             from app.services.watch_attention import final_object
                             proposal = final_object(raw_proposal) or {}
                             sources = proposal.get("source_ids") if isinstance(proposal.get("source_ids"), list) else []
+                            # Like the disposition itself, fall back to the batch when every cited id was self-found.
+                            sources = [*sources, *(m.get("id") for m in (trigger.get("event_data") or {}).get(
+                                "messages", []) if isinstance(m, dict))]
                             due = await self.open_loops.schedule_follow_up(db, run.user_id, trigger,
                                                                            proposal.get("follow_up"), sources)
                             if due:
@@ -1135,8 +1146,13 @@ class Coordinator:
                 outcome = await self.goal_outcome(db, run)
                 await self.event(db, room, "round_finished", "system", {"status": run.status, "outcome": outcome}, run.id)
             await self.notify()
-            if self.titles and run.policy.get("origin") == "user" and run.status in {"succeeded", "waiting_tasks"}:
-                task = asyncio.create_task(self.titles.generate(run.user_id, room.session_id, room.lead))
+            if self.titles and run.policy.get("origin") in {"user", "n8n"} and run.status in {"succeeded", "waiting_tasks"}:
+                # An automation conversation is titled from what it delivered; its job name is the placeholder.
+                placeholder = (None if run.policy.get("origin") == "user" else
+                               str((run.policy.get("trigger_payload") or {}).get("job")
+                                   or (run.policy.get("trigger_payload") or {}).get("type") or "Automation")[:255])
+                task = asyncio.create_task(self.titles.generate(run.user_id, room.session_id, room.lead,
+                                                                placeholder=placeholder))
                 self.background.add(task)
                 task.add_done_callback(self.background.discard)
             if (getattr(self, "open_loops", None) and run.policy.get("origin") == "user"

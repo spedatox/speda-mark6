@@ -23,13 +23,19 @@ class SessionTitles:
         self.client = client
         self.pending: set[int] = set()
 
-    async def generate(self, owner: int, session_id: int, agent_id: str) -> None:
+    async def generate(self, owner: int, session_id: int, agent_id: str, *, placeholder: str | None = None) -> None:
+        """Title a conversation after its first reply. An automation conversation starts with its job
+        name as a placeholder; it is titled from what was actually delivered, never from the event."""
         if session_id in self.pending:
             return
         self.pending.add(session_id)
         try:
-            untitled = (Session.id == session_id, Session.user_id == owner, Session.triggered_by == "user",
-                        or_(Session.title.is_(None), Session.title == ""))
+            if placeholder is None:
+                untitled = (Session.id == session_id, Session.user_id == owner, Session.triggered_by == "user",
+                            or_(Session.title.is_(None), Session.title == ""))
+            else:
+                untitled = (Session.id == session_id, Session.user_id == owner, Session.triggered_by == "n8n",
+                            or_(Session.title.is_(None), Session.title == "", Session.title == placeholder))
             async with self.sessions() as db:
                 if not await db.scalar(select(Session.id).where(*untitled)):
                     return
@@ -40,8 +46,11 @@ class SessionTitles:
                 if first is None:
                     return
                 reply = await db.scalar(visible.where(Message.role == "assistant", Message.id > first.id))
-                user_text = source_text(first.content)
+                # The automation seed is event data, not something the owner said.
+                user_text = source_text(first.content) if placeholder is None else ""
                 reply_text = source_text(reply.content) if reply else ""
+                if placeholder is not None and not reply_text.strip():
+                    return
 
             seed = user_text.strip() or reply_text.strip()
             fallback = " ".join(seed.split()[:8]).strip("[] .,!?:;")

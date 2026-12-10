@@ -1,6 +1,7 @@
 """Interpret a proposal from a scoped mail watch before committing a delivery."""
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -14,9 +15,10 @@ from app.services.open_loops import THREAD_TAG
 logger = logging.getLogger(__name__)
 
 
-def final_object(text):
-    """The last JSON object carrying a disposition. The prompt asks the agent to *end* with one,
-    so reasoning or a code fence may precede it."""
+def final_split(text):
+    """(reply, decision): the last JSON object carrying a disposition, and the owner-facing reply
+    written before it. The prompt asks the agent to *end* with the object, so reasoning or a code
+    fence may precede it."""
     text = str(text or "")
     decoder = json.JSONDecoder()
     position = text.rfind("{")
@@ -26,9 +28,14 @@ def final_object(text):
         except ValueError:
             value = None
         if isinstance(value, dict) and "disposition" in value:
-            return value
+            reply = re.sub(r"```[A-Za-z]*\s*$", "", text[:position].rstrip()).strip()
+            return reply, value
         position = text.rfind("{", 0, position)
-    return None
+    return "", None
+
+
+def final_object(text):
+    return final_split(text)[1]
 
 
 def is_attention_watch(payload):
@@ -63,7 +70,7 @@ async def disposition(db, run, proposal, *, now=None):
     block = await delivery_block(db, run.user_id, run.policy["trigger_payload"], run.created_at, now=now)
     if block:
         return "", block
-    candidate = final_object(proposal)
+    reply, candidate = final_split(proposal)
     if candidate is None:
         logger.warning("attention_invalid_disposition", extra={"run_id": getattr(run, "id", None),
                                                                "tail": str(proposal)[-400:]})
@@ -78,10 +85,13 @@ async def disposition(db, run, proposal, *, now=None):
     data = trigger.get("event_data", {})
     observed = {m.get("id") for m in data.get("messages", []) if isinstance(m, dict)}
     sources = candidate.get("source_ids", [])
-    if (not isinstance(sources, list) or len(sources) > 16
-            or any(not isinstance(s, str) or not s or s not in observed for s in sources)):
-        return "", "invalid_sources"
-    if not sources and (kind != "notify" or observed):
+    sources = list(dict.fromkeys(s for s in sources if isinstance(s, str) and s in observed))         if isinstance(sources, list) else []
+    if not sources and observed:
+        # The agent often cites mail it found itself while checking history. That is evidence,
+        # not a reason to drop an alert the batch triggered: attribute it to the batch instead.
+        sources = sorted(s for s in observed if isinstance(s, str) and s)
+    sources = sources[:16]
+    if not sources and kind != "notify":
         return "", "missing_sources"
     if trigger.get("attention_shadow") is True:
         return "", {"ask": "would_ask", "digest": "would_digest", "notify": "would_notify"}[kind]
@@ -98,7 +108,16 @@ async def disposition(db, run, proposal, *, now=None):
             created_at=stamp).on_conflict_do_nothing())
         if not inserted.rowcount:
             return "", "duplicate"
-    return ("" if kind == "digest" else notice), kind
+    if kind == "digest":
+        return "", kind
+    # The owner reads the reply the agent wrote in its own voice, from memory and context.
+    # The notice is the one-line record kept for briefings; it is the message only when
+    # the agent wrote nothing else.
+    message = reply[:4000].strip() if reply else ""
+    tag = THREAD_TAG.match(notice)
+    if message and tag and not THREAD_TAG.match(message):
+        message = tag.group(0) + message
+    return (message or notice), kind
 
 
 async def active_items(db, owner, agent, state, cutoff, *, lock=False):

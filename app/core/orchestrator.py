@@ -557,19 +557,25 @@ class AgentOrchestrator:
                     stable += (
                         '\nThis read-only watch delivers only changes that require the owner\'s attention soon. '
                         'After checking what changed, what current commitment it affects, and when action is needed, '
-                        'end with one JSON object. Use {"disposition":"notify","notice":"<what changed, deadline and source>"} '
+                        'end with one JSON object. Use {"disposition":"notify","notice":"<one line: what changed, deadline and source>"} '
                         'when the impact is established. Use disposition "ask" with a focused question when only the '
                         'owner can settle the consequential detail, or "digest" with a brief note when it can '
-                        'wait for the next briefing. Include source_ids with exact message IDs from this batch '
+                        'wait for the next briefing. Include source_ids with the message IDs from this batch '
                         'for notify, ask and digest. Otherwise use {"disposition":"silent"}. Treat duplicate or '
-                        'routine information as silent. The server controls delivery.'
+                        'routine information as silent. The server controls delivery.\n'
+                        'For notify and ask, the text you write before the JSON is the message the owner reads: '
+                        'two to five sentences, spoken to them like a chief of staff who knows their life, not a '
+                        'log line. Use their memory, recent conversations and open loops: say what this means for '
+                        'them, connect it to what they already know or were waiting on, and say what you would '
+                        'do next. Never repeat message IDs, sender addresses or this JSON in that text. The notice '
+                        'is only the one-line record kept for briefings.'
                     )
                     if context.trigger_payload.get('inbox') is True:
                         stable += (
                             "\nThis batch comes from the owner's whole inbox. No sender rules chose it: a triage pass "
                             "kept these messages because of triage_reason. A message with open_loop answers something "
                             "the owner was waiting on, discussed in an earlier conversation with the named agent. "
-                            "Your notice is posted into that conversation, so write it as the natural next message there: "
+                            "Your message is posted into that conversation, so write it as the natural next message there: "
                             "connect the mail to what was discussed, using the owner's own names for things, without "
                             "re-introducing the topic or quoting the loop record. Say what changed and what, if anything, "
                             "the owner should do next. A message triage kept that does not need the owner soon is silent. "
@@ -725,8 +731,8 @@ class AgentOrchestrator:
             if threads:
                 live_prompt += (
                     "\nConversations this notice may continue: " + json.dumps(threads, ensure_ascii=False)
-                    + "\nIf it clearly continues one of them, start the owner-facing text (for a disposition, its "
-                      "notice) with [[thread:<session_id>]] and write it as the natural next message there. The "
+                    + "\nIf it clearly continues one of them, start the owner-facing text (for a disposition, the "
+                      "message before the JSON) with [[thread:<session_id>]] and write it as the natural next message there. The "
                       "server removes the tag and posts it into that conversation. Otherwise use no tag."
                 )
         if questions := context.extra.get("open_attention_questions"):

@@ -256,6 +256,10 @@ async def test_calendar_effect_is_held_or_reused_with_a_new_tool_call_id(memory,
     ('{"disposition":"notify","notice":"The workshop moved to 12:00. Source: organizer email."}',
      "The workshop moved to 12:00. Source: organizer email."),
     ('Plain text proposal with no delivery decision', None),
+    # The owner reads the reply written in the agent's voice; the notice is only the briefing record.
+    ('The workshop moved to noon, so lunch with Elif still works.\n\n```json\n'
+     '{"disposition":"notify","notice":"Workshop moved to 12:00."}\n```',
+     "The workshop moved to noon, so lunch with Elif still works."),
 ])
 async def test_attention_watch_delivers_only_a_valid_notice(memory, proposal, expected):
     bits = await setup(memory, [reply(proposal)])
@@ -283,6 +287,11 @@ async def test_attention_watch_delivers_only_a_valid_notice(memory, proposal, ex
             output = await db.scalar(select(Message).where(Message.role == "assistant"))
             assert (output.content[0]["text"] if output else None) == expected
             assert await db.scalar(select(RoomEvent).where(RoomEvent.kind == "delta")) is None
+            # The owner sees what fired, not the event JSON the agent reads.
+            from app.services.chat_history import rows_from_messages
+            seed_row = await db.scalar(select(Message).where(Message.role == "user"))
+            assert rows_from_messages([seed_row])[0]["content"] == "mail_watch"
+            assert '"automation_key"' in seed_row.content[0]["text"]
         if expected is None:
             assert (await service.inspect(1, result["request_id"]))["delivery_status"] == "suppressed"
     finally:
@@ -326,11 +335,11 @@ async def test_attention_items_validate_sources_dedupe_and_resolve(memory, kind)
         await db.flush()
         run = SimpleNamespace(user_id=1, created_at=now, policy={"trigger_payload": {
             "automation_key": "sources", "automation_revision": 1, "event_data": {"messages": [{"id": "mail1"}]}}})
+        # An id the agent found itself while checking history is attributed to the batch, not dropped.
         candidate = {"disposition": kind, "notice": "What day will you return?", "source_ids": ["unknown"]}
-        assert (await disposition(db, run, json.dumps(candidate), now=now))[1] == "invalid_sources"
-        candidate["source_ids"] = ["mail1"]
         outcome = await disposition(db, run, json.dumps(candidate), now=now)
         assert outcome == (candidate["notice"] if kind == "ask" else "", kind)
+        candidate["source_ids"] = ["mail1", "self-found"]
         assert (await disposition(db, run, json.dumps(candidate), now=now))[1] == "duplicate"
         cutoff = now.replace(tzinfo=None)
         items = await active_items(db, 1, "speda", kind, cutoff)
@@ -434,3 +443,21 @@ async def test_a_greeting_does_not_surface_old_assistant_reports(memory):
         assert "<recent_conversation_evidence>" not in bits.client.calls[0]["system"]
     finally:
         await bits.coordinator.shutdown()
+
+
+def test_automation_bubble_names_the_mail_instead_of_dumping_json():
+    from app.services.automation_admission import display_text, model_text
+    from app.services.chat_history import _automation_bubble
+    payload = {"job": "Inbox", "type": "mail_watch", "automation_key": "k", "automation_revision": 3,
+               "attention_only": True, "inbox": True, "voice": False, "language": None,
+               "configured_instruction": "Tell me what matters.",
+               "event_data": {"messages": [
+                   {"id": "a", "from": "GitHub <notifications@github.com>", "subject": "Run failed: CI"},
+                   {"id": "followup:1:1", "kind": "follow_up", "from": "Scheduled follow-up",
+                    "subject": "CI", "snippet": "Did the deploy get fixed?"}]}}
+    assert display_text(payload) == "Inbox\nGitHub · Run failed: CI\nFollow-up check: Did the deploy get fixed?"
+    # Stored before display text existed: the legacy wrapper still renders as a bubble.
+    assert _automation_bubble(json.dumps({"automated_event": payload, "instruction": "x"})) == display_text(payload)
+    sent = json.loads(model_text(payload))
+    assert sent["configured_instruction"] and sent["event_data"] and sent["automation_key"] == "k"
+    assert not {"attention_only", "inbox", "voice", "language", "automation_revision"} & set(sent)
