@@ -70,6 +70,29 @@ class Downloader(private val context: Context, private val client: OkHttpClient)
         }.getOrNull()
     }
 
+    /**
+     * The file's bytes for the preview sheet, held in memory and never saved.
+     * Null when the request fails, or when the file is larger than [limit] —
+     * judged from Content-Length first, so an oversized file is refused before
+     * its body is read.
+     */
+    suspend fun fetch(config: AppConfig, url: String, limit: Long): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("${config.apiBase}$url")
+                .header("X-API-Key", config.apiKey)
+                .get()
+                .build()
+            client.newCall(request).execute().use { res ->
+                val body = res.body
+                if (!res.isSuccessful || body == null) return@use null
+                if (body.contentLength() > limit) return@use null
+                val bytes = body.bytes()
+                bytes.takeIf { it.size <= limit }
+            }
+        }.getOrNull()
+    }
+
     /** MediaStore wants a MIME type; fall back to the extension when the server
      *  doesn't send one (Content-Type is often octet-stream for generated files). */
     private fun guessMime(filename: String): String? {

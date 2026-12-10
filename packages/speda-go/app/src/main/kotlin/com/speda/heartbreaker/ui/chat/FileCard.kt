@@ -44,6 +44,8 @@ import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.domain.FileMeta
 import com.speda.heartbreaker.i18n.LocalStrings
 import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.Role
+import com.speda.heartbreaker.ui.preview.FilePreviewSheet
 
 /**
  * A downloadable file the agent produced this turn — port of FileCard in
@@ -62,12 +64,39 @@ fun FileCard(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
+    var previewing by remember { mutableStateOf(false) }
+
+    fun download() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val saved = downloader.download(config, file.url, file.name)
+            busy = false
+            done = saved != null
+        }
+    }
+
+    val downloadLabel = if (busy) "…" else if (done) t.fileCard.saved else t.fileCard.download
+
+    if (previewing) {
+        FilePreviewSheet(
+            file = file,
+            config = config,
+            downloader = downloader,
+            downloadLabel = downloadLabel,
+            onDownload = ::download,
+            onDismiss = { previewing = false },
+        )
+    }
 
     Row(
         modifier
             .widthIn(max = 420.dp)
             .padding(top = 10.dp)
             .hbGlass(shape = HbGlassShape.Ctl)
+            // The card opens the file where it was produced — the desktop's
+            // side-pane tab. The DOWNLOAD chip still files it straight away.
+            .clickable(onClickLabel = t.fileCard.preview, role = Role.Button) { previewing = true }
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -102,21 +131,14 @@ fun FileCard(
                 .clip(RoundedCornerShape(9.dp))
                 .background(Color(0xFFD99C44).copy(alpha = if (busy) 0.10f else 0.16f))
                 .border(1.dp, Color(0xFFF2B75C).copy(alpha = 0.45f), RoundedCornerShape(9.dp))
-                .clickable(enabled = !busy) {
-                    busy = true
-                    scope.launch {
-                        val saved = downloader.download(config, file.url, file.name)
-                        busy = false
-                        done = saved != null
-                    }
-                }
+                .clickable(enabled = !busy, onClickLabel = t.fileCard.download, role = Role.Button) { download() }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             DownloadGlyph(Color(0xFFF6D9A8))
             BasicText(
-                AnnotatedString(if (busy) "…" else if (done) t.fileCard.saved else t.fileCard.download),
+                AnnotatedString(downloadLabel),
                 style = HbType.headerBar.copy(
                     fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.1.em,
                     color = if (done) palette.green else Color(0xFFF6D9A8),

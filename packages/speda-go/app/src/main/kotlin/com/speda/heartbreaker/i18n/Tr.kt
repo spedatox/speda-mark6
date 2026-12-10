@@ -84,6 +84,14 @@ val Tr = AppStrings(
     fileCard = AppStrings.FileCard(
         download = "İNDİR",
         saved = "KAYDEDİLDİ",
+        preview = "Önizle",
+        loading = "Önizleme yükleniyor…",
+        unsupported = "Bu dosya türü indirilebilir.",
+        tooLarge = "Bu dosya 64 MB önizleme sınırını aşıyor.",
+        previewFailed = "Dosya açılamadı. İndirmeyi deneyebilirsiniz.",
+        textTruncated = "İlk 256 KB gösteriliyor.",
+        pdfFailed = "PDF görüntülenemedi. Dosya bozuk veya parola korumalı olabilir.",
+        close = "Kapat",
     ),
     thinkingLevel = AppStrings.ThinkingLevel(
         names = mapOf("none" to "Yok", "low" to "Düşük", "medium" to "Orta", "high" to "Yüksek"),

@@ -158,6 +158,15 @@ data class AppStrings(
     data class FileCard(
         val download: String,
         val saved: String,
+        /* ── The preview sheet — the desktop's filePreview strings ─────────── */
+        val preview: String,
+        val loading: String,
+        val unsupported: String,
+        val tooLarge: String,
+        val previewFailed: String,
+        val textTruncated: String,
+        val pdfFailed: String,
+        val close: String,
     )
 
     data class ThinkingLevel(

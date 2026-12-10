@@ -84,6 +84,14 @@ val En = AppStrings(
     fileCard = AppStrings.FileCard(
         download = "DOWNLOAD",
         saved = "SAVED",
+        preview = "Preview",
+        loading = "Loading preview…",
+        unsupported = "This file type can be downloaded.",
+        tooLarge = "This file exceeds the 64 MB preview limit.",
+        previewFailed = "Could not open this file. You can try downloading it.",
+        textTruncated = "Showing the first 256 KB.",
+        pdfFailed = "Could not render this PDF. It may be damaged or password protected.",
+        close = "Close",
     ),
     thinkingLevel = AppStrings.ThinkingLevel(
         names = mapOf("none" to "None", "low" to "Low", "medium" to "Mid", "high" to "High"),

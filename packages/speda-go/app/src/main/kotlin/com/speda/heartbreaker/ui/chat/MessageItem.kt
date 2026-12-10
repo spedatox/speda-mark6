@@ -200,6 +200,14 @@ private fun UserRow(
         // Attached images — thumbnails, tap to open full screen.
         val images = message.images
         if (!images.isNullOrEmpty()) {
+            var opened by remember(message.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+            opened?.let { bmp ->
+                com.speda.heartbreaker.ui.preview.ImagePreviewSheet(
+                    bitmap = bmp,
+                    title = LocalStrings.current.fileCard.preview,
+                    onDismiss = { opened = null },
+                )
+            }
             Row(
                 Modifier.padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -213,7 +221,8 @@ private fun UserRow(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(150.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClickLabel = LocalStrings.current.fileCard.preview) { opened = bmp },
                         )
                     }
                 }
