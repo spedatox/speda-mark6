@@ -13,7 +13,6 @@ and register. The check fails open: a slow or broken check never blocks a reply.
 import asyncio
 import json
 import logging
-import re
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +93,7 @@ async def unbacked_promises(client, context, reply: str, actions: list[dict]) ->
 def enforcement_note(unbacked: list[dict]) -> str:
     # No backslashes inside f-string expressions: production runs Python 3.11.
     lines = "\n".join(
-        '- "' + re.sub(r"\s+", " ", item["quote"])[:200] + '" '
+        '- "' + " ".join(str(item["quote"]).split())[:200] + '" '
         + f"({item.get('kind', 'promise')}): {str(item.get('needs') or '')[:160]}"
         for item in unbacked)
     return (
