@@ -40,6 +40,7 @@ class PullUnavailable(RuntimeError):
 
 # Exit status that tells CI the host is untouched and the archive fallback may run.
 PULL_UNAVAILABLE_EXIT = 75
+UPLOAD_NAME = re.compile(r'speda-deploy-[a-f0-9]{40}-[0-9]+-[0-9]+')
 REGISTRY_IMAGE = re.compile(r'ghcr\.io/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}')
 
 
@@ -59,7 +60,7 @@ def verify_loaded_image(expected, actual, commit):
 
 def manifest(payload, upload_root=Path('/tmp')):
     payload = Path(payload)
-    if not payload.is_absolute() or payload.is_symlink() or not re.fullmatch(r'speda-deploy-[a-f0-9]{40}-[0-9]+-[0-9]+', payload.name):
+    if not payload.is_absolute() or payload.is_symlink() or not UPLOAD_NAME.fullmatch(payload.name):
         raise ValueError('Use an absolute CI upload directory with commit/run/attempt identity')
     if payload.parent != upload_root:
         raise ValueError('Uploads must be direct children of /tmp')
@@ -283,6 +284,34 @@ class Deployment:
             self.check_backend()
             return self.locked_deploy(Path(upload), value)
 
+    def tidy(self, upload, release, old):
+        """After a healthy release, drop what only this deploy needed: its upload and orphaned release images.
+
+        The running and previous images stay for rollback; any image a container uses or a tag names stays.
+        Cleanup never fails a release that is already live; Orion Spark sweeps whatever is left.
+        """
+        done = {'upload_removed': False, 'images_removed': 0}
+        try:
+            if upload.parent == Path('/tmp') and UPLOAD_NAME.fullmatch(upload.name) and not upload.is_symlink():
+                shutil.rmtree(upload); done['upload_removed'] = True
+            containers = self.run(['docker', 'ps', '--all', '--quiet', '--no-trunc']).split()
+            keep = {release['image_id'], old}
+            if containers:
+                keep |= set(self.run(['docker', 'inspect', '--format', '{{.Image}}', *containers]).split())
+            rows = [line.split('\t') for line in self.run(
+                ['docker', 'image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}\t{{.Repository}}\t{{.Tag}}']
+            ).splitlines() if line.count('\t') == 2]
+            repository = str(release.get('image', '')).split('@')[0]
+            keep |= {image for image, _, tag in rows if tag != '<none>'}
+            for image in sorted({image for image, repo, _ in rows if repo in ('<none>', repository)} - keep):
+                try:
+                    self.run(['docker', 'image', 'rm', image]); done['images_removed'] += 1
+                except RuntimeError:
+                    pass
+        except Exception:
+            done['error'] = True
+        return done
+
     def prepare_database(self, image, old):
         backup = self.logdir / 'before.db'
         snapshot_report = snapshot(self.config['database'], backup)
@@ -343,6 +372,7 @@ class Deployment:
                 'rollback_compatibility_rehearsed': True, 'orion_spark_paused': spark_active,
                 'deployed_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
             atomic(self.root / 'current.json', json.dumps(result, indent=2) + '\n')
+            result['tidied'] = self.tidy(upload, release, old)
             (self.logdir / 'success.json').write_text(json.dumps(result, indent=2))
         except Exception as failure:
             if stopped and not isinstance(failure, DataPreservationFailure):

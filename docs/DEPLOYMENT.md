@@ -136,9 +136,10 @@ imposed admission cap. Iacon's separate paid maintenance allowance is 200 calls,
 2,000,000 conservatively reserved tokens and $1 per day; historical imports do
 not enqueue bulk extraction. Maintenance Telegram prompts remain disabled.
 
-Orion Spark was stopped and disabled at the owner's request. Leave it disabled.
-Its retained systemd configuration and release files must not be used to restart
-it without a later owner instruction. Docker's application restart policy remains
+Orion Spark (`orion-spark.service`) is enabled again. It watches the app, pauses
+for every deploy and keeps the disk at least half free: it trims deploy uploads,
+old deploy folders and untagged release images, and messages the owner when that
+is not enough. Docker's application restart policy remains
 enabled. Health, authenticated history, live memory-backed chat, arithmetic,
 speech and restart persistence were verified before reopening public traffic.
 

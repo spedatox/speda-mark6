@@ -73,8 +73,10 @@ After changing the driver, copy `scripts/deploy_production.py` to
 `/opt/speda-operations/cicd/scripts/`. Until then deployments keep working
 through the archive fallback, without the speed-up.
 
-Orion Spark remains stopped and disabled at the owner's request. Deployment
-does not start it. An unexpected active watchdog blocks deployment for inspection.
+Deployment pauses Orion Spark (stop plus `orion-spark.inhibit`) and resumes it
+after a healthy release. A healthy release also removes its own upload from
+`/tmp` and untagged release images other than the running and previous one;
+Orion Spark sweeps whatever a failed deploy leaves.
 
 ## Failed deployments and rollback
 

@@ -222,7 +222,8 @@ publication proceed independently.
 
 Main deployment runs are serialized. Documentation-only updates do not redeploy
 production or issue another desktop installer. CI never supplies a replacement
-production dataset. Orion Spark remains stopped and disabled at the owner's request.
+production dataset. Orion Spark, the host watchdog, pauses for each deploy and keeps
+the disk at least half free ([its package](packages/orion-spark/README.md)).
 
 The Renovated version floor is **3.0.0**. See [releasing](docs/RELEASING.md) for
 credentials, artifacts and rollback details, and [deployment](docs/DEPLOYMENT.md)
