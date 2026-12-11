@@ -103,12 +103,15 @@ async def test_failed_followup_keeps_executed_action_evidence(memory):
     async with memory.sessions() as db:
         context = await bits.turns.start(db, ChatRequest(message="Read it."))
         output = [json.loads(value[6:]) async for value in bits.turns.stream(context)]
-    assert output[-1]["type"] == "error" and not any(v["type"] == "done" for v in output)
+    # The turn does not die: the owner gets a report naming the error, and the
+    # executed action stays in history. The failed request is never replayed.
+    assert output[-1]["type"] == "done" and not any(v["type"] == "error" for v in output)
+    assert "failed" in "".join(v["data"] for v in output if v["type"] == "chunk")
     async with memory.sessions() as db:
         history = await SessionManager().load_history(db, context.session_id)
-    assert [m["role"] for m in history] == ["user", "assistant", "user"]
-    assert history[-1]["content"][0]["type"] == "tool_result"
-    assert bits.lookup.calls == 1
+    assert any(b.get("type") == "tool_result" for m in history if m["role"] == "user"
+               for b in (m["content"] if isinstance(m["content"], list) else []))
+    assert bits.lookup.calls == 1 and count == 3
     await bits.client.close()
 
 
@@ -193,8 +196,10 @@ async def test_truncated_responses_call_is_not_replayed_or_executed(memory):
     async with memory.sessions() as db:
         context = await bits.turns.start(db, ChatRequest(message="Read it", model="openai:gpt-6-sol"))
         output = [json.loads(value[6:]) async for value in bits.turns.stream(context)]
-    assert output[-1]["type"] == "error"
-    assert len(calls) == 1 and bits.lookup.calls == 0
+    # The truncated call never runs; the agent gets one tool-less call to report it.
+    assert output[-1]["type"] == "done"
+    assert len(calls) == 2 and bits.lookup.calls == 0
+    assert "incomplete_tool" in calls[1].content.decode()
     await bits.client.close()
 
 
@@ -245,7 +250,13 @@ async def test_invalid_batch_can_be_corrected_without_losing_earlier_tool_result
 
 async def test_later_tool_failure_retains_earlier_completed_result(memory, monkeypatch):
     from tests.test_llm_streams import events
+    calls = []
     def handler(request):
+        calls.append(request)
+        if len(calls) > 1:
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=events(
+                {"choices": [{"delta": {"content": "One lookup failed: tool_outcome_unknown."}}]},
+                {"choices": [{"delta": {}, "finish_reason": "stop"}]}, "[DONE]"))
         delta = {"tool_calls": [{"index": index, "id": f"call_{index}", "function": {
             "name": "lookup", "arguments": '{"query":"sister"}'}} for index in range(3)]}
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=events(
@@ -260,11 +271,14 @@ async def test_later_tool_failure_retains_earlier_completed_result(memory, monke
     async with memory.sessions() as db:
         context = await bits.turns.start(db, ChatRequest(message="Read it"))
         output = [json.loads(value[6:]) async for value in bits.turns.stream(context)]
-    assert output[-1]["type"] == "error" and bits.lookup.calls == 1
+    # A failing call is a result the agent reads; the others still run.
+    assert output[-1]["type"] == "done" and bits.lookup.calls == 2
     async with memory.sessions() as db:
         history = await SessionManager().load_history(db, context.session_id)
-    results = history[-1]["content"]
+    results = next(m["content"] for m in history if m["role"] == "user" and isinstance(m["content"], list)
+                   and m["content"] and m["content"][0].get("type") == "tool_result")
     assert results[0]["content"] == "Owner's sister"
-    assert "unknown outcome" in results[1]["content"]
-    assert "Not executed" in results[2]["content"]
+    assert "tool_error" in results[1]["content"] and "tool_outcome_unknown" in results[1]["content"]
+    assert results[2]["content"] == "Owner's sister"
+    assert "tool_outcome_unknown" in calls[1].content.decode()
     await bits.client.close()

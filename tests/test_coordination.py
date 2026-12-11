@@ -186,7 +186,8 @@ async def test_mcp_browse_rejection_finishes_the_turn_without_an_unknown_receipt
 
 
 async def test_unknown_paid_response_is_held_never_resent(memory):
-    bits = await setup(memory, [ProviderError("disconnect", "Connection lost after dispatch"), reply("New turn")])
+    bits = await setup(memory, [ProviderError("disconnect", "Connection lost after dispatch"),
+                                reply("The connection dropped after my request was sent (disconnect)."), reply("New turn")])
     await bits.budget.save(1, 1, bits.spending.model_copy(update={"concurrent_calls": 1}))
     room = await bits.coordinator.create(1, CreateRoom())
     result = await send(bits, room)
@@ -194,17 +195,19 @@ async def test_unknown_paid_response_is_held_never_resent(memory):
     assert result["calls"][0]["status"] == "unknown"
     with pytest.raises(CoordinationError, match="reconciliation"):
         await bits.coordinator.resume(1, result["id"])
-    assert len(bits.client.calls) == 1
+    # The lost request is never re-sent: the only other call is the tool-less report.
+    assert len(bits.client.calls) == 2 and bits.client.calls[1]["tools"] == []
+    assert "disconnect" in str(bits.client.calls[1]["messages"][-1])
     separate_room = await bits.coordinator.create(1, CreateRoom())
     new_turn = await send(bits, separate_room, input_id="independent")
     assert new_turn["status"] == "succeeded"
     assert (await bits.coordinator.inspect_run(1, result["id"]))["calls"][0]["status"] == "unknown"
-    assert len(bits.client.calls) == 2
+    assert len(bits.client.calls) == 3
     await bits.coordinator.shutdown()
 
 
 @pytest.mark.parametrize(("lead", "expected_calls", "expected_status"), [
-    ("speda", 2, "reconciling"),
+    ("speda", 2, "succeeded"),  # out of run budget: the lead reports it instead of dying
     ("optimus", 3, "succeeded"),
     ("scourge", 3, "succeeded"),
 ])

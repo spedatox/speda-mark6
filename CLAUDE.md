@@ -32,7 +32,10 @@ Every module that needs user, session, DB, model, or timezone information receiv
 The loop runs until `end_turn`. It never breaks on `tool_use`. It never breaks after N iterations unless the safety guard (Rule 4a) fires.
 
 **4a. The agentic loop has a hard safety guard of 30 tool_use iterations.**
-If the loop exceeds 30 iterations, yield an `ERROR` SSEEvent and terminate gracefully. This is not a feature limit — it is a safety guard against runaway loops caused by tool errors or unexpected model behaviour.
+If the loop exceeds 30 iterations, the agent gets one final call with no tools, in which it tells the owner what happened and quotes the error; then the turn ends. This is not a feature limit — it is a safety guard against runaway loops caused by tool errors or unexpected model behaviour.
+
+**4b. Errors are context; turns never die.**
+A tool error is returned to the model as its tool result (`is_error`), and the loop continues. A loop-level failure (guard, truncation, unknown stop reason, repeated model-call failure) is handed to the model as a note for one final tool-less call that reports it to the owner with the error code. Only when the model itself cannot be reached does the turn end with a plain-text error report and a `DONE`, never a silent `ERROR`. Delegated worker steps still return `ERROR` to the agent that started them.
 
 **5. `CapabilityRegistry` is the only entity that knows what tools exist.**
 `AgentOrchestrator` calls `registry.list_tools()`. It never hardcodes tool definitions. Adding a new capability = drop a file into `skills/`, `mcp/`, or `adapters/` and register at startup. The orchestrator never changes.

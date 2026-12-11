@@ -556,3 +556,35 @@ async def test_completed_call_is_charged_its_reported_usage(memory):
     # FakeClient reports 10 input tokens: the allowance keeps only that.
     assert status["reservations"][0]["token_ceiling"] == 10
     assert status["reservations"][0]["calls"] == 1
+
+
+async def test_a_transcript_slice_that_times_out_is_halved_not_retried(memory):
+    text = "".join(f"line {i}: the owner said something worth remembering\n" for i in range(400))
+    async with memory.sessions() as db, db.begin():
+        source = await capture_source(db, user_id=1, source_key=f"transcript:{uuid4()}", content=text,
+                                      source_role="transcript")
+        sid = source.id
+    budget = await funded(memory, FakeClient())
+    class Policy:
+        async def resolve(self, **kwargs):
+            return effective()
+    worker = Orion(Catalogue(memory.store), budget, Policy(), lambda stage: stage)
+    await worker.enqueue(user_id=1, kind="reconcile", unique_key=str(sid),
+                         payload={"source_id": sid, "start": 0, "end": len(text)})
+    spans = []
+    async def run(context, job):
+        spans.append((job.payload["start"], job.payload["end"]))
+        if job.payload["end"] - job.payload["start"] > 8000:
+            raise TimeoutError()
+        return {"status": "applied"}
+    worker._run = run
+    for _ in range(4):
+        await worker.drain(memory.context())
+    async with memory.sessions() as db:
+        jobs = (await db.execute(select(IaconWork).where(IaconWork.kind == "reconcile"))).scalars().all()
+    assert all(job.status == "done" for job in jobs)
+    finished = sorted(s for s in spans if s[1] - s[0] <= 8000)
+    # The pieces cover the whole transcript exactly once, each cut on a line boundary.
+    assert finished[0][0] == 0 and finished[-1][1] == len(text)
+    assert all(a[1] == b[0] for a, b in zip(finished, finished[1:]))
+    assert all(text[end - 1] == "\n" for _, end in finished)

@@ -350,9 +350,21 @@ class AgentOrchestrator:
             if protocol:
                 protocol.finish(incident)
             raise
-        except (ProviderError, TimeoutError, ValueError) as exc:
+        except (asyncio.CancelledError, GeneratorExit):
+            raise
+        except Exception as exc:
+            # Last resort, reached only when the model cannot be asked to explain: the owner
+            # still gets an answer they can debug from, never a turn that silently died.
             completed = True
-            code = getattr(exc, "code", "deadline" if isinstance(exc, TimeoutError) else "invalid_request")
+            code = getattr(exc, "code", None) or ("deadline" if isinstance(exc, TimeoutError)
+                                                  else "invalid_request" if isinstance(exc, ValueError)
+                                                  else type(exc).__name__)
+            message = (str(exc) if isinstance(exc, (ProviderError, ValueError)) else
+                       "The model request deadline was reached" if isinstance(exc, TimeoutError) else
+                       f"{type(exc).__name__}: {str(exc)[:300]}")
+            if not isinstance(exc, (ProviderError, TimeoutError, ValueError)):
+                logger.error("turn_exception_reported", exc_info=True,
+                             extra={"request_id": context.request_id, "damage_control_handled": True})
             if protocol:
                 details = {"code": code, **exception_facts(exc)}
                 if "incident_tool" in context.extra:
@@ -360,17 +372,17 @@ class AgentOrchestrator:
                 if model := turn_facts(context).get("model"):
                     details["model"] = model
                 protocol.finish(incident, context.extra.get("incident_terminal", "turn_error"), **details)
-            yield SSEEvent(type=SSEEventType.ERROR,
-                data={"code": code,
-                      "message": str(exc) if isinstance(exc, (ProviderError, ValueError)) else "The model request deadline was reached"},
+            if context.task_role == "worker" or context.parent_step_id:
+                # A delegated step reports to the agent that started it, as an error it can read.
+                yield SSEEvent(type=SSEEventType.ERROR, data={"code": code, "message": message},
+                               session_id=context.session_id, request_id=context.request_id)
+                return
+            yield SSEEvent(type=SSEEventType.CHUNK,
+                data=(f"\n\nI couldn't finish this turn because the model could not be reached to continue. "
+                      f"Error: {code}: {message}. Request {context.request_id}, for debugging."),
                 session_id=context.session_id, request_id=context.request_id)
-        except (asyncio.CancelledError, GeneratorExit):
-            raise
-        except Exception as exc:
-            if protocol and not completed:
-                protocol.finish(incident, "turn_exception", **exception_facts(exc))
-                completed = True
-            raise
+            yield SSEEvent(type=SSEEventType.DONE, data={"error": {"code": code, "message": message}},
+                           session_id=context.session_id, request_id=context.request_id)
         finally:
             if protocol and not completed:
                 protocol.finish(incident, "turn_interrupted")
@@ -760,6 +772,9 @@ class AgentOrchestrator:
             request_id=context.request_id,
         )
 
+        # Errors are context, never the end of a turn: a loop-level failure gets one last
+        # call with no tools, in which the agent tells the owner what happened.
+        final_report = False
         while True:
             inbox = context.extra.get('worker_inbox') or context.extra.get('supervisor_inbox')
             if inbox:
@@ -773,7 +788,7 @@ class AgentOrchestrator:
                 parent_rem = (context.effective_policy.deadline - monotonic()) if (context.effective_policy and context.effective_policy.deadline) else 999.0
                 if parent_rem <= 40.0 or context.extra.get("worker_synthesis_done"):
                     break
-            if iterations >= max_iter:
+            if iterations >= max_iter and not final_report:
                 context.extra["incident_terminal"] = "safety_guard_triggered"
                 log.error(
                     "safety_guard_triggered",
@@ -783,13 +798,9 @@ class AgentOrchestrator:
                         "damage_control_handled": True,
                     },
                 )
-                yield SSEEvent(
-                    type=SSEEventType.ERROR,
-                    data=f"Safety guard: maximum {MAX_TOOL_ITERATIONS} tool iterations reached.",
-                    session_id=context.session_id,
-                    request_id=context.request_id,
-                )
-                return
+                _add_user_text(messages, _report_note(
+                    "safety_guard", f"The turn reached the {max_iter}-step tool limit before finishing."))
+                final_report = True
 
             # ── Call Claude ─────────────────────────────────────────────────
             log.info(
@@ -805,7 +816,7 @@ class AgentOrchestrator:
             if replay is not None:
                 response, replay = replay, None
             else:
-                tools = self._registry.list_tools(context)
+                tools = [] if final_report else self._registry.list_tools(context)
                 step_prompt = live_prompt
                 if context.task_role == "worker" and iterations > 0:
                     w_deadline = context.extra.get("worker_deadline") or (
@@ -845,34 +856,48 @@ class AgentOrchestrator:
                     call_args["agent_id"] = context.agent_id
                     call_args["role"] = context.task_role
                     call_args["cache_key"] = f"{context.user_id}:{context.agent_id}:{context.session_id}"
-                call_started = monotonic()
-                first_text = True
-                log.info("provider_payload", extra={"request_id": context.request_id,
-                    "iteration": iterations, "payload_utf8_bytes": len(json.dumps({k:v for k,v in call_args.items() if k != "policy"}).encode("utf-8"))})
-                stream_context = (context.budget_handle.stream(context, **call_args) if context.budget_handle
-                                  else self._client.stream_message(**call_args))
-                async with stream_context as stream:
-                    async def deltas():
-                        if hasattr(stream, "event_stream"):
-                            async for kind, text in stream.event_stream():
-                                yield kind, text
-                        else:
-                            async for text in stream.text_stream:
-                                yield "text", text
-                    async for kind, chunk in deltas():
-                        if kind == "thinking":
-                            if context.effective_policy and context.effective_policy.show_thinking:
-                                yield SSEEvent(type=SSEEventType.THINKING, data={"text": chunk},
-                                    session_id=context.session_id, request_id=context.request_id)
-                            continue
-                        if first_text and chunk:
-                            log.info("provider_first_text", extra={"request_id": context.request_id,
-                                "iteration": iterations, "provider_ms": (monotonic()-call_started)*1000,
-                                "turn_ms": (monotonic()-turn_started)*1000})
-                            first_text = False
-                        yield SSEEvent(type=SSEEventType.CHUNK, data=chunk,
-                            session_id=context.session_id, request_id=context.request_id)
-                    response = await stream.get_final_message()
+                try:
+                    call_started = monotonic()
+                    first_text = True
+                    log.info("provider_payload", extra={"request_id": context.request_id,
+                        "iteration": iterations, "payload_utf8_bytes": len(json.dumps({k:v for k,v in call_args.items() if k != "policy"}).encode("utf-8"))})
+                    stream_context = (context.budget_handle.stream(context, **call_args) if context.budget_handle
+                                      else self._client.stream_message(**call_args))
+                    async with stream_context as stream:
+                        async def deltas():
+                            if hasattr(stream, "event_stream"):
+                                async for kind, text in stream.event_stream():
+                                    yield kind, text
+                            else:
+                                async for text in stream.text_stream:
+                                    yield "text", text
+                        async for kind, chunk in deltas():
+                            if kind == "thinking":
+                                if context.effective_policy and context.effective_policy.show_thinking:
+                                    yield SSEEvent(type=SSEEventType.THINKING, data={"text": chunk},
+                                        session_id=context.session_id, request_id=context.request_id)
+                                continue
+                            if first_text and chunk:
+                                log.info("provider_first_text", extra={"request_id": context.request_id,
+                                    "iteration": iterations, "provider_ms": (monotonic()-call_started)*1000,
+                                    "turn_ms": (monotonic()-turn_started)*1000})
+                                first_text = False
+                            yield SSEEvent(type=SSEEventType.CHUNK, data=chunk,
+                                session_id=context.session_id, request_id=context.request_id)
+                        response = await stream.get_final_message()
+                except (ProviderError, TimeoutError) as exc:
+                    code = getattr(exc, "code", "deadline")
+                    log.warning("model_call_failed_as_context", extra={"request_id": context.request_id,
+                        "iteration": iterations, "code": code, "final_report": final_report,
+                        "damage_control_handled": True})
+                    if final_report:
+                        raise
+                    # Never replay the failed request (it may already have run and been paid for;
+                    # the provider layer retries what is safe). Ask once, without tools, for a report.
+                    context.extra["incident_terminal"] = "model_call_failed"
+                    _add_user_text(messages, _report_note(code, str(exc) or "The model call failed."))
+                    final_report = True
+                    continue
 
                 usage = getattr(response, "usage", None) or {}
                 if isinstance(usage, dict):
@@ -895,6 +920,13 @@ class AgentOrchestrator:
                 assistant_content.append(response.continuation)
             messages.append({"role": "assistant", "content": assistant_content})
 
+            if final_report:
+                # The agent has told the owner what happened; nothing else runs this turn.
+                # A tool request here cannot run, so only its words are kept in history.
+                messages[-1] = {"role": "assistant", "content": [
+                    b for b in messages[-1]["content"] if b.get("type") == "text"] or [{"type": "text", "text": "…"}]}
+                break
+
             # ── end_turn ────────────────────────────────────────────────────
             if stop_reason == "end_turn":
                 supervisor = context.extra.get('supervisor_inbox')
@@ -908,7 +940,8 @@ class AgentOrchestrator:
                 # Hold the agent to its own words: a promise or "done" with no action behind
                 # it goes back to the agent once, to be made real or withdrawn.
                 if (context.triggered_by in {"user", "n8n"} and context.task_role == "interactive"
-                        and not context.parent_step_id and not context.extra.get("promise_checked")):
+                        and not context.parent_step_id and not context.extra.get("promise_checked")
+                        and not final_report):
                     context.extra["promise_checked"] = True
                     from app.services.promise_guard import enforcement_note, turn_actions, unbacked_promises
                     reply = "".join(block.get("text", "") for block in assistant_content if block["type"] == "text")
@@ -935,9 +968,9 @@ class AgentOrchestrator:
                     try:
                         self._registry.validate_call(call, context)
                     except ProviderError as exc:
-                        if exc.code != "invalid_arguments":
-                            raise
-                        invalid_arguments[index] = str(exc)
+                        # Any rejected call is explained to the agent, which can correct it.
+                        invalid_arguments[index] = (str(exc) if exc.code == "invalid_arguments"
+                                                    else f"{exc.code}: {exc}")
 
                 context.extra["tool_observation_status"] = {}
                 tool_results = list(saved["prior_results"]) if saved else []
@@ -982,19 +1015,22 @@ class AgentOrchestrator:
                         )
                         for offset, (tool_block, outcome) in enumerate(zip(chunk, outcomes)):
                             global_idx = resume_cursor + batch_start + offset
-                            if isinstance(outcome, (ProviderError, TimeoutError)):
-                                context.extra["incident_terminal"] = "tool_stopped_turn"
-                                context.extra["incident_tool"] = tool_block.name
-                                tool_results.append({"type": "tool_result", "tool_use_id": tool_block.id,
-                                    "is_error": True, "content": "Result unavailable; this execution may have an unknown outcome. Do not claim success or replay it without reconciliation."})
-                                tool_results.extend({"type": "tool_result", "tool_use_id": pending.id,
-                                    "is_error": True, "content": "Not executed: the turn ended before this call."}
-                                    for pending in tool_use_blocks[global_idx + 1:])
-                                messages.append({"role": "user", "content": tool_results})
-                                context.extra["completed_messages"] = list(messages)
+                            if isinstance(outcome, (asyncio.CancelledError, StepSuspended)):
                                 raise outcome
                             if isinstance(outcome, BaseException):
-                                raise outcome
+                                log.warning("tool_error_as_context", extra={"request_id": context.request_id,
+                                    "tool": tool_block.name, "error_type": type(outcome).__name__,
+                                    "damage_control_handled": True})
+                                if self.incidents:
+                                    self.incidents.capture({**turn_facts(context), "event": "tool_error_as_context",
+                                        "tool": tool_block.name, "error_type": type(outcome).__name__, "ended_turn": False})
+                                text = _tool_error_text(tool_block.name, outcome,
+                                                        self._registry.call_is_read_only(tool_block.name, tool_block.input))
+                                yield SSEEvent(type=SSEEventType.TOOL_RESULT, data={'id': tool_block.id, 'result': text},
+                                    session_id=context.session_id, request_id=context.request_id)
+                                tool_results.append({"type": "tool_result", "tool_use_id": tool_block.id,
+                                                     "is_error": True, "content": text})
+                                continue
                             observation = outcome.observation if isinstance(outcome, CompletedToolResult) else None
                             if observation:
                                 context.extra.setdefault("tool_observation_status", {})[tool_block.id] = observation.status
@@ -1046,6 +1082,7 @@ class AgentOrchestrator:
                                 "tool_id": tool_block.id,
                             },
                         )
+                        observation, failed = None, False
                         try:
                             files_before = len(context.extra.get('produced_files', []))
                             waits = getattr(context.coordination, "operation_waits", None)
@@ -1062,19 +1099,19 @@ class AgentOrchestrator:
                                 context.extra.setdefault("tool_observation_status", {})[tool_block.id] = observation.status
                             if isinstance(result, CompletedToolResult):
                                 result = result.text
-                        except (ProviderError, TimeoutError):
-                            context.extra["incident_terminal"] = "tool_stopped_turn"
-                            context.extra["incident_tool"] = tool_block.name
-                            # Keep every completed action visible even if a later
-                            # call has an unknown outcome. Close all protocol pairs.
-                            tool_results.append({"type": "tool_result", "tool_use_id": tool_block.id,
-                                "is_error": True, "content": "Result unavailable; this execution may have an unknown outcome. Do not claim success or replay it without reconciliation."})
-                            tool_results.extend({"type": "tool_result", "tool_use_id": pending.id,
-                                "is_error": True, "content": "Not executed: the turn ended before this call."}
-                                for pending in tool_use_blocks[tool_index+1:])
-                            messages.append({"role": "user", "content": tool_results})
-                            context.extra["completed_messages"] = list(messages)
+                        except StepSuspended:
                             raise
+                        except Exception as exc:
+                            # The error is the result: the agent reads it, checks, and tells the owner.
+                            failed = True
+                            log.warning("tool_error_as_context", extra={"request_id": context.request_id,
+                                "tool": tool_block.name, "error_type": type(exc).__name__,
+                                "damage_control_handled": True}, exc_info=not isinstance(exc, (ProviderError, TimeoutError)))
+                            if self.incidents:
+                                self.incidents.capture({**turn_facts(context), "event": "tool_error_as_context",
+                                    "tool": tool_block.name, "error_type": type(exc).__name__, "ended_turn": False})
+                            result = _tool_error_text(tool_block.name, exc,
+                                                      self._registry.call_is_read_only(tool_block.name, tool_block.input))
                         if self.incidents and tool_block.name != "report_incident":
                             details = tool_error_details(result)
                             if details is not None:
@@ -1089,7 +1126,7 @@ class AgentOrchestrator:
                                 "type": "tool_result",
                                 "tool_use_id": tool_block.id,
                                 "content": result,
-                                **({"is_error": True} if observation and observation.status in {"unavailable", "denied"} else {}),
+                                **({"is_error": True} if failed or (observation and observation.status in {"unavailable", "denied"}) else {}),
                             }
                         )
 
@@ -1099,11 +1136,20 @@ class AgentOrchestrator:
             # ── max_tokens ──────────────────────────────────────────────────
             elif stop_reason == "max_tokens":
                 continuations += 1
-                if continuations > 2:
-                    raise ProviderError("output_exhausted", "The response exhausted its bounded continuation allowance")
                 from app.services.llm_protocol import has_tool_fragment
-                if any(b.type == "tool_use" for b in response.content) or has_tool_fragment(response):
-                    raise ProviderError("incomplete_tool", "Truncated tool requests cannot execute")
+                fault = (("output_exhausted", "The reply was cut off by the output limit three times.")
+                         if continuations > 2 else
+                         ("incomplete_tool", "A tool request was cut off by the output limit and could not run.")
+                         if any(b.type == "tool_use" for b in response.content) or has_tool_fragment(response)
+                         else None)
+                if fault:
+                    context.extra["incident_terminal"] = fault[0]
+                    # The truncated tool request cannot be replayed; keep only its text.
+                    messages[-1] = {"role": "assistant", "content": [
+                        b for b in messages[-1]["content"] if b.get("type") == "text"] or [{"type": "text", "text": "…"}]}
+                    _add_user_text(messages, _report_note(*fault))
+                    final_report = True
+                    continue
                 log.warning(
                     "max_tokens_hit",
                     extra={"request_id": context.request_id, "iteration": iterations,
@@ -1125,7 +1171,11 @@ class AgentOrchestrator:
             elif stop_reason == "pause_turn":
                 continuations += 1
                 if continuations > 2:
-                    raise ProviderError("pause_exhausted", "The provider exceeded its continuation allowance")
+                    context.extra["incident_terminal"] = "pause_exhausted"
+                    _add_user_text(messages, _report_note(
+                        "pause_exhausted", "The provider paused the reply more than twice."))
+                    final_report = True
+                    continue
                 log.info(
                     "pause_turn",
                     extra={"request_id": context.request_id},
@@ -1150,10 +1200,10 @@ class AgentOrchestrator:
                         "damage_control_handled": True,
                     },
                 )
-                yield SSEEvent(type=SSEEventType.ERROR,
-                    data=f"Unsupported provider stop reason: {stop_reason}",
-                    session_id=context.session_id, request_id=context.request_id)
-                return
+                _add_user_text(messages, _report_note(
+                    "unknown_stop_reason", f"The model stopped for an unsupported reason: {stop_reason}."))
+                final_report = True
+                continue
 
         context.extra["completed_messages"] = messages
         yield SSEEvent(
@@ -1186,3 +1236,32 @@ def _blocks_to_dicts(content_blocks) -> list[dict]:
             except Exception:
                 result.append({"type": block.type})
     return result
+
+
+def _report_note(code: str, message: str) -> str:
+    """What the agent reads when the turn hit an error it must report rather than die on."""
+    return ("[Turn error: report this to the owner] " f"{code}: {message}\n"
+            "You cannot call tools for the rest of this turn. In plain words, tell the owner what you were "
+            "doing, what finished and what did not (only what the tool results above show), and quote the "
+            "error code and message exactly so they can debug it. Do not claim anything succeeded that the "
+            "results do not show.")
+
+
+def _add_user_text(messages: list, text: str) -> None:
+    """Attach a note to the conversation without breaking role alternation."""
+    last = messages[-1] if messages else None
+    if last and last.get("role") == "user" and isinstance(last.get("content"), list):
+        messages[-1] = {**last, "content": [*last["content"], {"type": "text", "text": text}]}
+    else:
+        messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
+
+
+def _tool_error_text(name: str, exc: BaseException, read_only: bool) -> str:
+    code = getattr(exc, "code", None) or ("deadline" if isinstance(exc, TimeoutError) else type(exc).__name__)
+    return json.dumps({
+        "status": "tool_error", "tool": name, "error": f"{code}: {str(exc)[:300]}",
+        "outcome": "nothing was changed" if read_only else "unknown: it may or may not have taken effect",
+        "next": ("Retry once or use another source." if read_only else
+                 "Do not repeat this call blindly. Check the current state with a read tool first, then tell "
+                 "the owner plainly what is done and what is not, quoting this error."),
+    }, ensure_ascii=False)

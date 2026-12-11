@@ -323,13 +323,15 @@ async def test_chat_searches_and_jumps_to_pages_in_large_pdf(memory, monkeypatch
 async def test_chat_stream_preserves_the_safe_failure_reason(memory):
     from app.schemas.llm import ProviderError
 
-    bits = await setup(memory, [ProviderError("not_connected", "Vendor account needs authentication")])
+    bits = await setup(memory, [ProviderError("not_connected", "Vendor account needs authentication"),
+                                ProviderError("not_connected", "Vendor account needs authentication")])
     adapter = ClientCompatibility(bits.coordinator)
     try:
         result = await adapter.start(1, "speda", ClientChat(message="Check my messages"))
         frames = [json.loads(f[6:]) async for f in adapter.stream(1, result["request_id"], structured=True)]
-        error = next(frame["data"] for frame in frames if frame["type"] == "error")
-        assert error == {"message": "Vendor account needs authentication", "code": "not_connected"}
+        # The turn ends with an answer the owner can debug from, not a dead stream.
+        text = json.dumps(frames)
+        assert "not_connected" in text and "Vendor account needs authentication" in text
     finally:
         await bits.coordinator.shutdown()
 

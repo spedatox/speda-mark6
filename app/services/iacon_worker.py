@@ -26,6 +26,9 @@ JOB_SECONDS = 90
 # A transcript slice the update pass reads in one call (UTF-16 chars).
 RECONCILE_CHUNK = 40000
 INTERPRET_OPEN = 30
+# A transcript slice that outruns JOB_SECONDS is split in half rather than retried as is;
+# below this size it retries like any other transient failure.
+RECONCILE_MIN_SPLIT = 8000
 # Transient failures retry with backoff (2, 4, 8, 16, 32 min) before parking.
 MAX_ATTEMPTS = 6
 
@@ -35,6 +38,14 @@ def _retry(attempts: int):
     if attempts >= MAX_ATTEMPTS:
         return "held", datetime.now(timezone.utc)
     return "pending", datetime.now(timezone.utc) + timedelta(minutes=2 ** max(1, attempts))
+
+
+def _halves(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Split [start, end) of text near its middle, on a line boundary when there is one."""
+    middle = (start + end) // 2
+    cut = text.rfind("\n", start + (end - start) // 4, middle + (end - start) // 4)
+    cut = cut + 1 if cut > start else middle
+    return [(start, cut), (cut, end)]
 
 
 def _state_key(title: str) -> str:
@@ -461,6 +472,7 @@ class Orion:
                     if taken.rowcount != 1:
                         continue
                 retry_at = datetime.now(timezone.utc)
+                halves = []
                 try:
                     async with asyncio.timeout(JOB_SECONDS):
                         result = await self._run(context, job)
@@ -481,6 +493,15 @@ class Orion:
                     status, retry_at = (("pending", retry_at) if job.kind == "library_embed"
                                         else _retry(job.attempts))
                     result, error = None, type(exc).__name__
+                    span = job.payload.get("end", 0) - job.payload.get("start", 0)
+                    if job.kind == "reconcile" and span > RECONCILE_MIN_SPLIT:
+                        # The same slice times out the same way every time: halve it.
+                        async with self.sessions() as db:
+                            source = await db.get(MemoryChange, job.payload["source_id"])
+                        if source:
+                            halves = _halves(source.content, job.payload["start"], job.payload["end"])
+                            status, retry_at = "done", datetime.now(timezone.utc)
+                            result = {"status": "split", "parts": [list(h) for h in halves]}
                 except (ValueError, KeyError) as exc:
                     status, result, error = "quarantined", None, str(exc)[:256]
                 except Exception as exc:
@@ -490,6 +511,11 @@ class Orion:
                     await db.execute(update(IaconWork).where(IaconWork.id == job.id, IaconWork.claim == claim
                     ).values(status=status, result=result, error=error, claim=None,
                              available_at=retry_at, updated_at=datetime.now(timezone.utc)))
+                    for part_start, part_end in halves:
+                        await self.enqueue(user_id=job.user_id, kind="reconcile",
+                            unique_key=f"{job.payload['source_id']}:{part_start}-{part_end}",
+                            payload={"source_id": job.payload["source_id"], "start": part_start, "end": part_end},
+                            db=db)
                     if job.kind != "library_index" and (
                         status in {"held", "quarantined"} or (result or {}).get("status") == "rejected"
                     ):
