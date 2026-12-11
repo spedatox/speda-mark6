@@ -256,3 +256,23 @@ def test_rollback_waits_longer_than_the_candidate(host, tmp_path):
         driver.locked_deploy(tmp_path, {'commit': COMMIT, 'image_id': NEW})
     assert waits == [READY_SECONDS, READY_SECONDS * 2]
     assert ['restore-proxy'] in driver.calls
+
+
+def test_failed_registry_pull_on_postgres_exits_for_the_archive_fallback(tmp_path, monkeypatch, capsys):
+    """The Postgres driver raises the package module's PullUnavailable; the entry point must catch it."""
+    import scripts.deploy_postgres as postgres
+    import scripts.deploy_production as production
+    config = tmp_path / 'config.json'; config.write_text('{"postgres": true}')
+    monkeypatch.setattr(production.os, 'geteuid', lambda: 0, raising=False)
+    monkeypatch.setattr(production.signal, 'SIGHUP', production.signal.SIGINT, raising=False)
+    monkeypatch.setattr(production.signal, 'signal', lambda *args: None)
+    monkeypatch.setattr(production.os, 'umask', lambda mask: 0)
+
+    def unavailable(self, upload):
+        raise production.PullUnavailable('Registry image could not be pulled')
+    monkeypatch.setattr(postgres.PostgresDeployment, '__init__', lambda self, config: None)
+    monkeypatch.setattr(postgres.PostgresDeployment, 'deploy', unavailable)
+    with pytest.raises(SystemExit) as exit:
+        production.main(['/tmp/speda-deploy-' + COMMIT + '-1-1'], config_path=config)
+    assert exit.value.code == production.PULL_UNAVAILABLE_EXIT
+    assert json.loads(capsys.readouterr().out)['pull_unavailable'] is True

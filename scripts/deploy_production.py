@@ -402,15 +402,15 @@ class Deployment:
         return result
 
 
-if __name__ == '__main__':
+def main(argv=None, config_path=Path('/opt/speda-operations/cicd/config.json')):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('upload')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if os.geteuid() != 0: raise SystemExit('Use the installed host deployment command through sudo')
     # A lost SSH transport must not terminate a database/traffic transition.
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     os.umask(0o077)
-    config = json.loads(Path('/opt/speda-operations/cicd/config.json').read_text())
+    config = json.loads(config_path.read_text())
     try:
         if config.get('postgres'):
             from scripts.deploy_postgres import PostgresDeployment
@@ -420,3 +420,11 @@ if __name__ == '__main__':
     except PullUnavailable as failure:
         print(json.dumps({'deployed': False, 'pull_unavailable': True, 'reason': str(failure)}))
         raise SystemExit(PULL_UNAVAILABLE_EXIT)
+
+
+if __name__ == '__main__':
+    # Run through the package module. deploy_postgres imports scripts.deploy_production; a
+    # second copy executing as __main__ has its own PullUnavailable, which would let a failed
+    # registry pull escape as a crash instead of the exit status that starts the archive fallback.
+    from scripts.deploy_production import main as package_main
+    package_main()
