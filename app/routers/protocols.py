@@ -1,10 +1,10 @@
 """Settings > Protocols endpoints for the retained host protocols (Octavius, Lifeboat)."""
 import asyncio
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from app.services.lifeboat import scan
-from app.services.octavius import OctaviusProtocol, Stage
+from app.services.octavius import OctaviusProtocol, Stage, nightly
 
 router = APIRouter(tags=["protocols"])
 
@@ -22,6 +22,14 @@ async def octavius_status():
 async def octavius_backup():
     # Called by the owner's button and by n8n's nightly schedule.
     return await OctaviusProtocol().backup(reason="http")
+
+
+@router.post("/admin/octavius/nightly")
+async def octavius_nightly(request: Request):
+    """n8n's nightly backup: no message when it verifies; Orion reports a failure to the owner."""
+    from app.services.n8n import validate_n8n_secret
+    validate_n8n_secret(request)
+    return await nightly(OctaviusProtocol(), request.app.state.automation_admissions)
 
 
 @router.get("/admin/octavius/backups")

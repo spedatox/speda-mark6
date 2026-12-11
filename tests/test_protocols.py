@@ -124,6 +124,47 @@ def test_lifeboat_reports_unknown_rather_than_healthy_when_nothing_reads(tmp_pat
     assert result["status"] == "error" and result["level"] == "unknown"
 
 
+class Admissions:
+    def __init__(self):
+        self.started = []
+
+    async def start(self, owner, agent, body):
+        self.started.append((owner, agent, body))
+        return {"accepted": True}
+
+
+class Night:
+    def __init__(self, result):
+        self.result = result
+
+    async def backup(self, reason="manual"):
+        assert reason == "schedule"
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+async def test_a_verified_nightly_backup_says_nothing():
+    from app.services.octavius import nightly
+    admissions = Admissions()
+    done = await nightly(Night({"ok": True, "name": "octavius-postgres-x.dump.gz", "mb": 12.0, "retired": 1}), admissions)
+    assert done["ok"] is True and admissions.started == []
+
+
+async def test_a_failed_nightly_backup_goes_to_orion_once_per_night():
+    from app.services.octavius import nightly
+    admissions = Admissions()
+    done = await nightly(Night({"ok": False, "stage": "google", "error": "No Google connection with Drive access."}),
+                         admissions)
+    assert done == {"ok": False, "stage": "google", "reported": True}
+    (owner, agent, body), = admissions.started
+    assert (owner, agent, body.output_mode) == (1, "orion", "push")
+    assert body.payload["failed_stage"] == "google" and "octavius_protocol" in body.payload["instruction"]
+    assert body.idempotency_key.startswith("octavius-failure-")
+    crashed = await nightly(Night(OSError("disk full")), Admissions())
+    assert crashed["stage"] == "unexpected" and crashed["reported"] is True
+
+
 async def test_octavius_tool_belongs_to_orion_only():
     registry = CapabilityRegistry()
     await registry.register_skill(OctaviusProtocolSkill())

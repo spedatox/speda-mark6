@@ -298,3 +298,31 @@ class OctaviusProtocol:
         if state["stale"] and not state["detail"]:
             state["detail"] = f"The newest backup is older than {settings.octavius_stale_hours} hours."
         return state
+
+
+ORION_ON_FAILURE = ("Tonight's scheduled Octavius backup failed at the stage named above. Find out why with your "
+                    "host tools, fix it if that is within your authority, and retry with octavius_protocol. Then "
+                    "tell the owner briefly what broke, what you did, and whether a verified backup now exists.")
+
+
+async def nightly(protocol: OctaviusProtocol, admissions, owner: int = 1) -> dict:
+    """n8n's nightly backup. Silent when Drive confirms it; a failure goes to Orion, who tells the owner."""
+    try:
+        result = await protocol.backup(reason="schedule")
+    except Exception as exc:  # anything backup() did not classify is still a failed night
+        logger.exception("octavius_nightly_unexpected")
+        result = {"ok": False, "stage": "unexpected", "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+    if result.get("ok"):
+        return {"ok": True, **{key: result.get(key) for key in ("name", "mb", "retired", "seconds")}}
+    from app.schemas.trigger import TriggerRequest
+    from app.services.coordination_budget import CoordinationError
+    payload = {"type": "octavius_failure", "job": "Octavius Protocol", "failed_stage": result.get("stage"),
+               "error": str(result.get("error", ""))[:1500], "instruction": ORION_ON_FAILURE}
+    night = datetime.now(timezone.utc).strftime("%Y%m%d")
+    try:
+        await admissions.start(owner, "orion", TriggerRequest(payload=payload, output_mode="push",
+                                                              idempotency_key=f"octavius-failure-{night}"))
+    except CoordinationError as exc:
+        logger.error("octavius_failure_unreported", extra={"code": exc.code})
+        return {"ok": False, "stage": result.get("stage"), "reported": False}
+    return {"ok": False, "stage": result.get("stage"), "reported": True}

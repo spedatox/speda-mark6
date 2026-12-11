@@ -40,6 +40,12 @@ who the owner is. From the 2026-11-08 PostgreSQL cutover until Octavius returned
 **Tool.** Orion: `octavius_protocol` (`status`, `list`, `backup`).
 Settings → Protocols → Octavius has the same backup button.
 
+**Nightly, without a word.** n8n runs a backup every night. A verified one sends
+the owner nothing; he asked not to be told when all is well. A failed one comes
+to Orion as an `octavius_failure` turn: find the cause, fix and retry if that is
+within your authority, then tell the owner what broke, what you did and whether
+a verified backup now exists. Never message him about a successful routine backup.
+
 **Orion takes one unasked when:**
 - the owner says he is about to move, rebuild or shut down the server;
 - Orion is about to do risky host work (a deploy repair, a Doormat retire, a
