@@ -153,8 +153,11 @@ async def test_global_capacity_rejection_does_not_wedge_coordination(memory):
     try:
         room = await bits.coordinator.create(1, CreateRoom())
         blocked = await send(bits, room)
-        assert blocked['status'] == 'failed'
-        assert blocked['calls'][0]['status'] == 'rejected'
+        # Errors are context: the turn is not killed. The tool-less report call is
+        # rejected by the same gate, so the turn ends with the plain-text report.
+        assert blocked['status'] == 'succeeded', blocked
+        assert [c['status'] for c in blocked['calls']] == ['rejected', 'rejected']
+        assert 'global_concurrency' in blocked['steps'][0]['result']
         assert not sent
         await gate.finish(active, 'unknown')
 
