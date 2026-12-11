@@ -59,21 +59,21 @@ class TelegramGateway:
         aid=self.agent(agent)
         if aid == "orion" and self.iacon_followups and self.iacon_followups.matches_native(event):
             from types import SimpleNamespace
+            callback = event.get("callback_query") or {}
             try:
                 result = await self.iacon_followups.receive(
                     SimpleNamespace(user_id=owner, timezone=self.config.owner_timezone), event, native=True)
             except ValueError as exc:
-                raise CoordinationError("iacon_telegram_reply", str(exc), 422) from exc
-            callback = event.get("callback_query") or {}
+                async with self.sessions() as db: principal = await db.get(TelegramOwner, owner)
+                if not callback.get("id") or not principal or principal.sender_id != callback.get("from", {}).get("id"):
+                    raise CoordinationError("iacon_telegram_reply", str(exc), 422) from exc
+                await self.settle_button(aid, callback, "This question can no longer be answered here.", None)
+                return {"accepted": False, "status": "iacon_telegram_reply", "detail": str(exc)}
             if callback.get("id"):
-                feedback = {"accepted": "State updated", "stale_reply": "This question is out of date",
-                    "snoozed": "Question snoozed", "muted": "Follow-up muted"}
-                try:
-                    await self.deliveries.telegram(aid, "answerCallbackQuery", {
-                        "callback_query_id": callback["id"],
-                        "text": feedback.get(result["status"], "Reply recorded")})
-                except (ProviderError, TimeoutError):
-                    pass  # The state receipt is committed even when the button acknowledgement is unavailable.
+                feedback = {"accepted": "Got it", "stale_reply": "This question was already settled.",
+                    "snoozed": "I'll ask again in a week.", "muted": "I'll stop asking about this."}
+                await self.settle_button(aid, callback, feedback.get(result["status"], "Got it"),
+                    None if result["status"] == "stale_reply" else self.pressed_label(callback))
             return {"accepted": True, **result}
         if event.get('callback_query'): return await self.callback(owner,aid,event)
         update_id=event.get('update_id')
@@ -165,11 +165,51 @@ class TelegramGateway:
             raise CoordinationError('telegram_owner','Callback does not belong to the linked owner',403)
         match=re.fullmatch(r'rm:(\d+):(\d+):(\d+)',callback.get('data',''))
         reminders=getattr(self.coordinator,'reminders',None)
-        if not match or not reminders: raise CoordinationError('telegram_callback','Unsupported question callback',422)
+        if not match or not reminders:
+            # A button from an older system or a retired question. Telegram keeps the
+            # spinner and redelivers until it is acknowledged, so it is always settled.
+            await self.settle_button(agent,callback,'This button is from an older question and no longer works.',None)
+            return {'accepted':False,'status':'telegram_callback'}
         cycle,version,index=map(int,match.groups())
-        result=await reminders.answer(owner,cycle,'','telegram',expected_version=version,
-            callback=(agent,sender,message.get('message_id'),index))
+        try:
+            result=await reminders.answer(owner,cycle,'','telegram',expected_version=version,
+                callback=(agent,sender,message.get('message_id'),index))
+        except CoordinationError as exc:
+            await self.settle_button(agent,callback,'This question has changed or closed; it can no longer be answered.',None)
+            return {'accepted':False,'status':exc.code}
+        answered=result.get('status')=='answered' and result.get('via')=='telegram'
+        await self.settle_button(agent,callback,'Got it' if answered else 'This question was already closed.',
+            self.pressed_label(callback) if answered else None)
         return {'accepted':True,**result}
+
+    @staticmethod
+    def pressed_label(callback):
+        data=callback.get('data')
+        for row in ((callback.get('message') or {}).get('reply_markup') or {}).get('inline_keyboard') or []:
+            for button in row:
+                if isinstance(button,dict) and button.get('callback_data')==data:
+                    return str(button.get('text') or '')[:64] or None
+        return None
+
+    async def settle_button(self,agent,callback,toast,answer):
+        """Stop the spinner, then take the buttons off so the question reads as answered."""
+        try:
+            await self.deliveries.telegram(agent,'answerCallbackQuery',{'callback_query_id':callback['id'],'text':toast[:200]})
+        except (ProviderError,TimeoutError,KeyError):
+            pass  # The answer is committed even when the acknowledgement is unavailable.
+        message=callback.get('message') or {}
+        chat=(message.get('chat') or {}).get('id'); identity=message.get('message_id')
+        if not chat or not identity: return
+        text=message.get('text')
+        try:
+            if answer and isinstance(text,str) and text and len(text)+len(answer)<4000:
+                await self.deliveries.telegram(agent,'editMessageText',{'chat_id':chat,'message_id':identity,
+                    'text':f'{text}\n\n→ {answer}','entities':message.get('entities') or []})
+            else:
+                await self.deliveries.telegram(agent,'editMessageReplyMarkup',{'chat_id':chat,'message_id':identity,
+                    'reply_markup':{'inline_keyboard':[]}})
+        except (ProviderError,TimeoutError):
+            pass  # Too old to edit (48h) or already edited: the toast already told the owner.
 
     async def drain(self,owner,limit=8):
         async with self.sessions() as db:

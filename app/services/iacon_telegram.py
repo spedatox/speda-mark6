@@ -18,9 +18,10 @@ def _question_id(text):
 
 
 class TelegramFollowups:
-    def __init__(self, catalogue, budget, config, *, deliveries=None, transport=None):
+    def __init__(self, catalogue, budget, config, *, deliveries=None, transport=None, model_policy=None, prompts=None):
         self.catalogue, self.sessions, self.budget, self.config = catalogue, catalogue.sessions, budget, config
         self.deliveries = deliveries
+        self.model_policy, self.prompts = model_policy, prompts
         self.http = httpx.AsyncClient(timeout=3, transport=transport, follow_redirects=False)
 
     async def close(self):
@@ -39,12 +40,10 @@ class TelegramFollowups:
 
     @staticmethod
     def matches_native(event):
-        if callback := event.get("callback_query"):
-            return isinstance(callback, dict) and str(callback.get("data", "")).startswith("ia:")
-        message = event.get("message")
-        reply = message.get("reply_to_message") if isinstance(message, dict) else None
-        return (isinstance(reply, dict) and reply.get("from", {}).get("is_bot") is True
-                and bool(_question_id(str(reply.get("text", "")))))
+        # Only the buttons are structured answers. A written reply to Orion's question is a
+        # conversation: it goes to Orion with the question as reply context, and he answers.
+        callback = event.get("callback_query")
+        return isinstance(callback, dict) and str(callback.get("data", "")).startswith("ia:")
 
     async def resolve(self, user_id, identity, body):
         async with self.sessions() as db, db.begin():
@@ -136,17 +135,32 @@ class TelegramFollowups:
             ).limit(1))).scalar_one_or_none()
             if pending or reviews:
                 return {"status": "awaiting_new_evidence_review"}
+            prior_status = item.status  # Read before the claim: the update refreshes the loaded row.
             claimed = await db.execute(update(IaconFollowup).where(IaconFollowup.id == item.id,
                 IaconFollowup.status.in_(["scheduled", "snoozed"])).values(status="sending",
                 asked_at=now, attempts=IaconFollowup.attempts + 1))
             if claimed.rowcount != 1:
                 return {"status": "busy"}
             identity, question, title = item.id, item.question, state.title
+            today = now.astimezone(ZoneInfo(context.timezone)).date().isoformat()
+            brief = {"today": today, "title": state.title, "summary": state.payload.get("summary", "")[:1500],
+                "status": state.payload.get("status"), "review_question": question,
+                "last_confirmed": state.payload.get("verified_on"),
+                "owner_words": [s.content[:1200] for s in sources.values()][:4]}
+            work_id = f"followup:{identity}:{item.attempts + 1}"
+        try:
+            text = await self.compose(context, work_id, brief) if not dedicated else None
+        except Exception:
+            # No message is better than a robotic one: put it back and try again on the next pass.
+            async with self.sessions() as db, db.begin():
+                await db.execute(update(IaconFollowup).where(IaconFollowup.id == identity,
+                    IaconFollowup.status == "sending").values(status=prior_status, asked_at=None))
+            return {"status": "compose_failed", "id": identity}
         buttons = [[{"text": label, "callback_data": f"ia:{identity}:{action}"} for label, action in row] for row in [
             [("Completed", "done"), ("Still open", "wait"), ("Cancelled", "cancel")],
             [("Ask in a week", "snooze"), ("Stop asking", "mute")]]]
         try:
-            payload = {"chat_id": chat_id, "text": f"{title}\n{question}\n[Iacon:{identity}]",
+            payload = {"chat_id": chat_id, "text": text or f"{title}\n{question}\n[Iacon:{identity}]",
                        "reply_markup": {"inline_keyboard": buttons}}
             if dedicated:
                 response = await self.http.post(
@@ -167,6 +181,21 @@ class TelegramFollowups:
             await db.execute(update(IaconFollowup).where(IaconFollowup.id == identity,
                 IaconFollowup.status == "sending").values(status="sent", message_id=message_id))
         return {"status": "sent", "id": identity}
+
+    async def compose(self, context, work_id, brief):
+        """Orion writes the check-in himself, from the record and the owner's own words."""
+        if not self.model_policy or not self.prompts:
+            return None
+        _, maintenance = await self.budget.policy(context.user_id)
+        policy = await self.model_policy.resolve(model=maintenance.model, user_id=context.user_id,
+                                                 agent_id="orion", role="background")
+        import json
+        response = await self.budget.call(context, work_id, policy=policy, system=self.prompts("followup"),
+            messages=[{"role": "user", "content": json.dumps(brief, ensure_ascii=False)}], max_tokens=600)
+        text = "\n".join(b.text for b in response.content if b.type == "text").strip()
+        if response.stop_reason != "end_turn" or not text:
+            raise ValueError("Follow-up was not composed")
+        return text[:3500]
 
     async def receive(self, context, event, *, native=False):
         update_id = event.get("update_id")

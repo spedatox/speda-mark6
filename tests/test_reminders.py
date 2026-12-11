@@ -93,3 +93,28 @@ async def test_ambiguous_answer_and_superseded_definition_never_close_wrong_cycl
     assert len([c for c in calls if c[1]=='sendMessage'])==1
     assert {r['status'] for r in await delivery.list(1)}=={'accepted','cancelled'}
     await bits.coordinator.shutdown()
+
+
+async def test_every_owner_button_is_acknowledged_and_answered_question_shows_the_answer(memory):
+    bits,gateway,delivery,calls=await channel(memory)
+    reminders=Reminders(bits.coordinator,delivery); bits.coordinator.reminders=reminders
+    await pair(gateway)
+    owner=12345678901
+    # A button left by an older system used to answer 422 forever: Telegram kept the spinner and redelivered.
+    legacy={'update_id':20,'callback_query':{'id':'old','from':{'id':owner},'data':'aldim',
+        'message':{'message_id':5,'chat':{'id':owner,'type':'private'},'text':'Did you take it?'}}}
+    result=await gateway.receive(1,'sentinel',legacy)
+    assert result=={'accepted':False,'status':'telegram_callback'}
+    assert [c[1] for c in calls[-2:]]==['answerCallbackQuery','editMessageReplyMarkup']
+    await reminders.save(1,'evening',{'text':'Did you take the supplement?','agent':'sentinel','options':['taken','skipped']})
+    await reminders.tick(1,'sentinel',now=datetime(2026,10,26,18,0,tzinfo=timezone.utc).timestamp())
+    await delivery.drain(1)
+    sent=[c for c in calls if c[1]=='sendMessage'][-1]
+    remote=(await delivery.list(1))[-1]['remote_id']
+    press={'update_id':21,'callback_query':{'id':'new','from':{'id':owner},
+        'data':sent[2]['reply_markup']['inline_keyboard'][0][0]['callback_data'],
+        'message':{'message_id':int(remote),'chat':{'id':owner,'type':'private'},'text':sent[2]['text'],
+                   'reply_markup':sent[2]['reply_markup']}}}
+    assert (await gateway.receive(1,'sentinel',press))['answer']=='taken'
+    assert calls[-1][1]=='editMessageText' and calls[-1][2]['text']=='Did you take the supplement?\n\n→ taken'
+    await bits.coordinator.shutdown()

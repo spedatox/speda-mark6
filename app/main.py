@@ -299,7 +299,8 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     coordinator.voice = app.state.voice
     app.state.deliveries = Deliveries(AsyncSessionLocal, settings, profiles, voice=app.state.voice)
     coordinator.deliveries = app.state.deliveries
-    telegram = TelegramFollowups(catalogue, budget, settings, deliveries=app.state.deliveries)
+    telegram = TelegramFollowups(catalogue, budget, settings, deliveries=app.state.deliveries,
+                                 model_policy=model_policy, prompts=orchestrator.build_iacon_prompt)
     app.state.telegram_gateway = TelegramGateway(coordinator, app.state.deliveries, settings, iacon_followups=telegram)
     from app.services.reminders import Reminders
     app.state.reminders = Reminders(coordinator, app.state.deliveries)

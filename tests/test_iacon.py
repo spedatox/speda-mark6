@@ -292,18 +292,23 @@ async def test_native_orion_telegram_prioritizes_and_closes_exact_state(memory):
             await gateway.receive(1, "orion", event)
         event["callback_query"]["from"]["id"] = 456
         event["callback_query"]["message"]["message_id"] = 81
-        with pytest.raises(CoordinationError, match="recorded Telegram message"):
-            await gateway.receive(1, "orion", event)
-        event["callback_query"]["message"]["message_id"] = 80
+        # The owner's own press on a message it does not fit is acknowledged, never left spinning.
+        refused = await gateway.receive(1, "orion", event)
+        assert refused["accepted"] is False
+        assert [m for _, m, _ in outbound[-2:]] == ["answerCallbackQuery", "editMessageReplyMarkup"]
+        event["update_id"] = 14
+        event["callback_query"]["message"] = {"message_id": 80, "chat": {"id": 456, "type": "private"},
+            "text": outbound[0][2]["text"], "reply_markup": outbound[0][2]["reply_markup"]}
         written = {"update_id": 13, "message": {"from": {"id": 456},
             "chat": {"id": 456, "type": "private"}, "text": "It is still ongoing.",
             "reply_to_message": {"message_id": 80, "from": {"is_bot": True},
                                  "text": outbound[0][2]["text"]}}}
-        queued = await gateway.receive(1, "orion", written)
-        assert queued["status"] == "pending_review" and queued["state_id"] == saved["id"]
+        # A written reply is a conversation with Orion, not a silent catalogue entry.
+        assert not followups.matches_native(written)
         result = await gateway.receive(1, "orion", event)
         assert result["id"] == saved["id"] and result["payload"]["status"] == "completed"
-        assert outbound[-1][:2] == ("orion", "answerCallbackQuery")
+        assert [m for _, m, _ in outbound[-2:]] == ["answerCallbackQuery", "editMessageText"]
+        assert outbound[-1][2]["text"].endswith("→ Completed")
         assert (await gateway.receive(1, "orion", event)) == result
         assert (await catalogue.get(1, saved["id"]))["version"] == 2
         packet = await MemoryRuntime(memory.store, prepare_timeout=2).prepare(memory.context("Hello"))
@@ -588,3 +593,51 @@ async def test_a_transcript_slice_that_times_out_is_halved_not_retried(memory):
     assert finished[0][0] == 0 and finished[-1][1] == len(text)
     assert all(a[1] == b[0] for a, b in zip(finished, finished[1:]))
     assert all(text[end - 1] == "\n" for _, end in finished)
+
+
+async def test_orion_writes_the_checkin_himself_and_holds_it_when_he_cannot(memory):
+    today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
+    catalogue = Catalogue(memory.store)
+    old_date = today - timedelta(days=3)
+    record = await command(memory, "Neighbour noise evidence gatherer", kind="state", title="neighbour-noise",
+        payload={"summary": "Owner considering an evidence gatherer", "status": "waiting",
+                 "verified_on": str(old_date), "review_on": str(old_date),
+                 "question": "Is the owner proceeding with the gatherer?"})
+    await catalogue.apply(1, record)
+    async with memory.sessions() as db, db.begin():
+        db.add(TelegramOwner(user_id=1, sender_id=456))
+        db.add(TelegramLink(user_id=1, agent_id="orion", chat_id=456))
+    outbound = []
+
+    class NativeDelivery:
+        def token(self, agent):
+            return "fixture"
+
+        async def telegram(self, agent, method, payload):
+            outbound.append(payload)
+            return {"message_id": 90}
+
+    budget = await funded(memory, FakeClient(), telegram_enabled=True, quiet_start=0, quiet_end=0)
+    config = SimpleNamespace(iacon_telegram_token="", iacon_telegram_chat_id=0, iacon_telegram_owner_id=0,
+        telegram_owner_id=0, owner_timezone="Europe/Istanbul")
+    followups = TelegramFollowups(catalogue, budget, config, deliveries=NativeDelivery())
+    briefs = []
+
+    async def cannot(context, work_id, brief):
+        raise ValueError("model unreachable")
+
+    async def writes(context, work_id, brief):
+        briefs.append(brief)
+        return "Three days ago you were weighing a noise recorder. Did you go ahead with it?"
+    try:
+        followups.compose = cannot
+        assert (await followups.send_due(memory.context()))["status"] == "compose_failed"
+        assert not outbound  # Nothing robotic goes out in its place.
+        followups.compose = writes
+        assert (await followups.send_due(memory.context()))["status"] == "sent"
+        assert outbound[0]["text"] == "Three days ago you were weighing a noise recorder. Did you go ahead with it?"
+        assert "[Iacon:" not in outbound[0]["text"]
+        assert briefs[0]["review_question"] == "Is the owner proceeding with the gatherer?"
+        assert briefs[0]["owner_words"]
+    finally:
+        await followups.close()
