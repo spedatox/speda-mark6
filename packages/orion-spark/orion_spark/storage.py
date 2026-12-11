@@ -303,6 +303,8 @@ class StorageKeeper:
             "Orion Spark: disk is below its free-space target.\n\n" + report.summary()
             + "\n\nWhat is left is in use, tagged, or not attributable to deploys, so it needs your decision."
             + "\n\n" + usage)
+        if self.config.dry_run:  # nothing was sent, so nothing may be throttled
+            return
         try:
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text(json.dumps({"at": self.clock()}), encoding="utf-8")

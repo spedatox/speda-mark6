@@ -169,6 +169,16 @@ def test_dry_run_reports_without_removing(host):
     assert any(a.startswith("would remove 1 stale") for a in report.actions)
 
 
+def test_a_dry_run_alert_does_not_silence_the_real_one(host):
+    config, *_ = host
+    config.dry_run = True
+    keeper(config, Docker([]), free=10, notifier=Notes()).pass_once()
+    config.dry_run = False
+    notes = Notes()
+    keeper(config, Docker([]), free=10, notifier=notes).pass_once()
+    assert len(notes.sent) == 1
+
+
 def test_a_failing_pass_never_reaches_the_watchdog(host):
     config, *_ = host
 
