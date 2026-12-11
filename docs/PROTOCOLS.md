@@ -57,10 +57,10 @@ docker exec -i speda-postgres pg_restore --clean --if-exists --no-owner -U speda
 - **stage**: refuses unless the new hostname resolves to the same address as the current
   domain (`force` only for a proxy). Returns host steps for Orion: write
   `/opt/speda/caddy-sites/doormat.caddy` (same routes as the main site) and
-  `caddy reload`. Also returns the owner's checklist: DNS, and Google and Notion redirect URIs
+  `caddy reload`. Also returns the owner's checklist: DNS, and the redirect URI of every OAuth provider on the current domain
   (ADD, do not replace), with the clients' server address after cutover.
 - **cutover**: requires the new hostname to serve `https://<new>/health/live`. Saves
-  `google_oauth_redirect` and `notion_oauth_redirect` to managed configuration, which needs an
+  every `<provider>_oauth_redirect` (Google, Notion, Microsoft) whose host is the old domain to managed configuration, which needs an
   app restart. Repoints every bot's webhook through `setWebhook`, keeping `allowed_updates`
   and the secret.
 - **retire**: requires cutover loaded by a restart and the new domain serving. Host steps:
@@ -69,6 +69,9 @@ docker exec -i speda-postgres pg_restore --clean --if-exists --no-owner -U speda
   `--no-deps`. It includes rollback commands.
 - **abort**: removes the staged site. After cutover it also restores the old redirects and
   webhooks.
+- Verified against production on 2026-12-11: both Caddy configs validate, the retire recreate dry-runs
+  clean, and the DNS and serving probes work from inside the app container. n8n calls the app on
+  `http://app:8000`, so it is unaffected.
 - Not covered: peer subdomains (`hisar.`, `n8n.`, `onyx.`, `yanki.` on the old base domain)
   and the security watchdog's access log on the new hostname, which takes effect at retire.
 

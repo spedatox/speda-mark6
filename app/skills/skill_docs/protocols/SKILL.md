@@ -104,7 +104,7 @@ working until the new one is proven**. Caddy serves both hostnames at once
 until retire.
 
 **Why it exists.** A domain change touches DNS, the TLS certificate, the
-Google and Notion OAuth redirects, eight Telegram bot webhooks and every
+OAuth redirects (Google, Notion, Microsoft if connected), eight Telegram bot webhooks and every
 client's server address. Done in one step it breaks sign-in and Telegram at
 once, with errors that name nothing useful (`AADSTS50011`, silent webhooks).
 

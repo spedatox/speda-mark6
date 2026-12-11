@@ -14,7 +14,7 @@ class DoormatProtocolSkill(Skill):
     description = (
         "Move the Mark VI server to a new domain in phases so the old address keeps working until the new one is proven. "
         "action=stage (with domain exactly as the owner typed it) checks DNS and returns Caddy host steps to run with "
-        "system_ops plus the owner's checklist; action=cutover repoints the Google/Notion OAuth redirects and every "
+        "system_ops plus the owner's checklist; action=cutover repoints every OAuth redirect on the old domain (Google, Notion, Microsoft) and every "
         "Telegram webhook; action=retire returns the host steps that make the new domain the only one; action=abort "
         "undoes stage or cutover; action=status reports the phase, whether the new domain serves, and the checklist. "
         "Use it only when the owner is moving the domain and is in the conversation; never combine phases, never run "

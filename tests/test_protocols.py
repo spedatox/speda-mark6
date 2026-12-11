@@ -218,6 +218,28 @@ async def test_doormat_abort_after_cutover_restores_the_old_door(tmp_path, monke
     assert result["aborted"] == "cutover" and (await protocol.status())["phase"] == ""
 
 
+async def test_doormat_moves_every_redirect_on_the_old_domain_and_no_other(tmp_path, monkeypatch):
+    protocol, store, _ = doormat(tmp_path, monkeypatch)
+    monkeypatch.setattr(settings, "microsoft_oauth_redirect", "https://old.example.com/oauth/microsoft/callback")
+    staged = await protocol.stage("new.example.org")
+    assert {item["provider"] for item in staged["checklist"]} >= {"Google", "Notion", "Microsoft"}
+    await protocol.cutover()
+    values = store.read()["values"]
+    assert values["microsoft_oauth_redirect"] == "https://new.example.org/oauth/microsoft/callback"
+    assert values["notion_oauth_redirect"] == "https://new.example.org/oauth/notion/callback"
+    await protocol.abort()
+    assert store.read()["values"]["microsoft_oauth_redirect"] == "https://old.example.com/oauth/microsoft/callback"
+
+
+async def test_doormat_leaves_an_unconfigured_provider_alone(tmp_path, monkeypatch):
+    protocol, store, _ = doormat(tmp_path, monkeypatch)
+    monkeypatch.setattr(settings, "microsoft_oauth_redirect", "http://localhost:8000/oauth/microsoft/callback")
+    staged = await protocol.stage("new.example.org")
+    assert "Microsoft" not in {item["provider"] for item in staged["checklist"]}
+    await protocol.cutover()
+    assert "microsoft_oauth_redirect" not in store.read()["values"]
+
+
 async def test_doormat_tool_is_orion_only_and_needs_the_owner_present():
     registry = CapabilityRegistry()
     await registry.register_skill(DoormatProtocolSkill())

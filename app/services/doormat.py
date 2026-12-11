@@ -4,8 +4,9 @@ The old door stays open until the new one is proven. Phases:
 
   stage    - the new hostname resolves to this server; Caddy serves it alongside the
              old one (host steps for Orion). Nothing else changes.
-  cutover  - Google/Notion OAuth redirects move to the new hostname (managed
-             configuration, read at startup) and every Telegram bot's webhook is
+  cutover  - every OAuth redirect on the old domain (Google, Notion, Microsoft)
+             moves to the new hostname (managed configuration, read at
+             startup) and every Telegram bot's webhook is
              repointed (live). Both hostnames still serve, so this is recoverable.
   retire   - Caddy's main site becomes the new hostname and the old one stops
              serving (host steps for Orion). Only after the owner confirms
@@ -36,7 +37,20 @@ from app.config import _DATA_DIR, settings
 HOSTNAME = re.compile(r"^(?=.{4,253}$)(?!-)([a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$")
 SITE_FILE = "/opt/speda/caddy-sites/doormat.caddy"
 CADDY = "speda-caddy-1"
-OAUTH = {"google_oauth_redirect": "/oauth/google/callback", "notion_oauth_redirect": "/oauth/notion/callback"}
+# Every OAuth provider whose redirect URI points at the current domain moves with it.
+PROVIDERS = {
+    "google": ("Google", "Google Cloud Console > APIs & Services > Credentials > OAuth client > Authorized redirect URIs"),
+    "notion": ("Notion", "Notion > My integrations > the SPEDA integration > OAuth > Redirect URIs"),
+    "microsoft": ("Microsoft", "Azure portal > App registrations > the SPEDA app > Authentication > Redirect URIs"),
+}
+
+
+def _redirect_key(provider: str) -> str:
+    return f"{provider}_oauth_redirect"
+
+
+def _callback(provider: str) -> str:
+    return f"/oauth/{provider}/callback"
 
 
 class Refusal(Exception):
@@ -83,7 +97,20 @@ class DoormatProtocol:
         tmp.replace(self.path)
 
     def current_domain(self) -> str:
-        return _host(settings.google_oauth_redirect) or _host(settings.notion_oauth_redirect)
+        return next((host for host in (_host(getattr(settings, _redirect_key(p), "")) for p in PROVIDERS) if host), "")
+
+    @staticmethod
+    def providers_on(*domains: str) -> list[str]:
+        """Providers whose live redirect URI is on one of these domains: the ones this move carries."""
+        wanted = {d for d in domains if d}
+        return [p for p in PROVIDERS if _host(getattr(settings, _redirect_key(p), "")) in wanted]
+
+    async def _save_redirects(self, domain: str, providers: list[str]) -> dict[str, str]:
+        values = {_redirect_key(p): f"https://{domain}{_callback(p)}" for p in providers}
+        if values:
+            revision = (await asyncio.to_thread(self.store.read))["revision"]
+            await asyncio.to_thread(self.store.save, revision, values, f"doormat-{uuid.uuid4().hex}")
+        return values
 
     @property
     def store(self):
@@ -141,12 +168,10 @@ class DoormatProtocol:
         items = [{"provider": "DNS", "where": "Your DNS provider",
                   "field": f"A record for {target}", "value": "the same IP as " + (previous or "the current domain"),
                   "note": "Must exist before stage. Keep the old record until retire."}]
-        for key, path in OAUTH.items():
-            provider = "Google" if key.startswith("google") else "Notion"
-            where = ("Google Cloud Console > APIs & Services > Credentials > OAuth client > Authorized redirect URIs"
-                     if provider == "Google" else "Notion > My integrations > the SPEDA integration > OAuth > Redirect URIs")
-            items.append({"provider": provider, "where": where, "field": "Add redirect URI",
-                          "value": f"https://{target}{path}",
+        for provider in self.providers_on(previous, target):
+            label, where = PROVIDERS[provider]
+            items.append({"provider": label, "where": where, "field": "Add redirect URI",
+                          "value": f"https://{target}{_callback(provider)}",
                           "note": "ADD it, do not replace. The old URI keeps sign-in working until retire."})
         items.append({"provider": "Clients", "where": "Heartbreaker, Striker and SPEDA GO > Settings > Server",
                       "field": "Server address", "value": f"https://{target}",
@@ -154,7 +179,9 @@ class DoormatProtocol:
         if previous:
             items.append({"provider": "Cleanup", "where": "Google, Notion, DNS",
                           "field": "Remove the old redirect URIs and DNS record", "value": previous,
-                          "note": "Only after retire. A stale redirect URI on a domain you no longer own is someone else's login button."})
+                          "note": "Only after retire. A stale redirect URI on a domain you no longer own is someone else's login button. "
+                                  "Remove only this hostname's record: sibling hosts on the same base domain (n8n, H.I.S.A.R., "
+                                  "Onyx, Yanki) are not moved by Doormat and still need theirs."})
         return items
 
     # ── phases ─────────────────────────────────────────────────────────────
@@ -204,11 +231,10 @@ class DoormatProtocol:
         target = state["target"]
         if not await self.serving(target):
             raise Refusal(f"https://{target} is not serving yet. Run the stage host steps and check the certificate.")
-        values = {key: f"https://{target}{path}" for key, path in OAUTH.items()}
-        revision = (await asyncio.to_thread(self.store.read))["revision"]
-        await asyncio.to_thread(self.store.save, revision, values, f"doormat-{uuid.uuid4().hex}")
+        providers = self.providers_on(state["previous"])
+        values = await self._save_redirects(target, providers)
         webhooks = await self._repoint_webhooks(target)
-        state.update(phase="cutover", cutover_at=_now(),
+        state.update(phase="cutover", cutover_at=_now(), redirects=providers,
                      detail="" if all(w["ok"] for w in webhooks) else "Some Telegram webhooks did not repoint.")
         self.save(state)
         return {"ok": True, "phase": "cutover", "oauth_redirects": values, "telegram_webhooks": webhooks,
@@ -239,7 +265,7 @@ class DoormatProtocol:
         ]
         state.update(phase="", detail="", history=[*state.get("history", []),
                      {"from": previous, "to": target, "retired_at": _now()}][-10:])
-        state.update(target="", previous="", staged_at="", cutover_at="")
+        state.update(target="", previous="", staged_at="", cutover_at="", redirects=[])
         self.save(state)
         return {"ok": True, "phase": "retired", "from": previous, "to": target, "host_steps": host_steps,
                 "if_failed": (f"If validation fails, stop and report. If Caddy does not come back: "
@@ -256,11 +282,10 @@ class DoormatProtocol:
         result = {"ok": True, "aborted": phase, "host_steps": [
             f"rm -f {SITE_FILE} && docker exec {CADDY} caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"]}
         if phase == "cutover" and previous:
-            values = {key: f"https://{previous}{path}" for key, path in OAUTH.items()}
-            revision = (await asyncio.to_thread(self.store.read))["revision"]
-            await asyncio.to_thread(self.store.save, revision, values, f"doormat-{uuid.uuid4().hex}")
+            values = await self._save_redirects(previous, state.get("redirects", ["google", "notion"]))
             result.update(oauth_redirects=values, telegram_webhooks=await self._repoint_webhooks(previous),
                           then="Run the host step, then restart the app so the old OAuth redirects load.")
-        state.update(phase="", target="", previous="", staged_at="", cutover_at="", detail=f"Aborted move to {target}.")
+        state.update(phase="", target="", previous="", staged_at="", cutover_at="", redirects=[],
+                     detail=f"Aborted move to {target}.")
         self.save(state)
         return result
