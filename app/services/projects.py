@@ -74,6 +74,17 @@ def snapshot(source, target):
     return before
 
 
+async def revision_of(path, *, tolerant=False):
+    """A folder's content revision. An office folder may outgrow the snapshot bounds or hold
+    tool-made links (build output, caches); it is worked in place, so that is not an error there."""
+    try:
+        return (await asyncio.to_thread(inventory, path))[0]
+    except CoordinationError as exc:
+        if tolerant and exc.code in {"linked_workspace", "snapshot_limit"}:
+            return "unindexed"
+        raise
+
+
 def worker_metadata(task):
     """Server-assigned worker attribution; team leadership is not a forged turn."""
     from app.profiles.workers import worker_spec
@@ -139,7 +150,8 @@ class Projects:
                 raise CoordinationError("host_mismatch", "This executor is not the project's registered host")
             execution = Path(project.path)
             if allow_standalone and (execution == self.state / "standalone" / project.id
-                                     or execution.is_relative_to(self.state / "repositories")):
+                                     or execution.is_relative_to(self.state / "repositories")
+                                     or execution.is_relative_to(self.state / "office")):
                 path = Path(project.path)
                 if not path.is_dir() or path.resolve() != path:
                     raise CoordinationError("project_missing", "Standalone working folder is unavailable", 404)
@@ -550,7 +562,7 @@ class Projects:
                 handoff = await asyncio.to_thread(self.workshop.claim, Path(project.path), source_claim, task.task)
                 claimed = True
                 source = Path(project.path)
-            canonical_revision = (await asyncio.to_thread(inventory, source))[0]
+            canonical_revision = await revision_of(source, tolerant=bool(run.policy.get('office')))
             # A review/change depending on one result receives that exact artifact.
             # Multiple divergent artifacts need explicit integration, not guessed merges.
             artifacts = {d.result.get("workspace") for d in dependencies if d.result and d.result.get("workspace")}
@@ -572,8 +584,12 @@ class Projects:
                     source = self.state / 'artifacts' / previous['task_id']
                     if (await asyncio.to_thread(inventory, source))[0] != previous['artifact_revision']:
                         raise CoordinationError('stale_artifact', 'The published checkpoint artifact changed after verification')
-            target = self.state / "artifacts" / task.id
-            revision = await asyncio.to_thread(snapshot, source, target)
+            # An office round works in the repository's persistent folder itself: installed
+            # dependencies and build caches survive, and the folder is the job's working copy.
+            office = run.policy.get('office')
+            target = source if office else self.state / "artifacts" / task.id
+            revision = (canonical_revision if office
+                        else await asyncio.to_thread(snapshot, source, target))
             policy_data = run.policy
             deadline = call_deadline(run)
             parent_policy = await self.coordinator.policy.resolve(model=policy_data.get("model"),
@@ -603,9 +619,10 @@ class Projects:
                  "project_id": project.id, "revision": revision, "model": ctx.model,
                  "policy_revision": effective.revision, "thinking": effective.requested.model_dump(mode='json')})
             # Carry the authoritative source checkpoint into the isolated execution.
-            staged = await asyncio.to_thread(self.workshop.register, target)
+            if not office:
+                staged = await asyncio.to_thread(self.workshop.register, target)
             checkpoint = handoff["checkpoint"]
-            if checkpoint:
+            if checkpoint and not office:
                 await asyncio.to_thread(self.workshop.checkpoint, target, revision=staged["revision"], state=checkpoint)
             event_failed = False
             async def emit(event):
@@ -634,8 +651,9 @@ class Projects:
                     + "\nWorker role contract:\n" + worker.instructions + project_instructions
                     + '\nContinue from the existing files in this checkout. Before editing, read root AGENTS.md '
                     'and any AGENTS.md files between the root and the file being changed. Preserve existing work.', workspace=target,
-                model_ref=ctx.model, max_iterations=min(30, worker.max_iterations), timeout_s=120,
-                allow_network=False, cell_backend="docker", cell_image=image)
+                model_ref=ctx.model, max_iterations=office['steps'] if office else min(30, worker.max_iterations),
+                timeout_s=office['command_seconds'] if office else 120,
+                allow_network=bool(office and office['network']), cell_backend="docker", cell_image=image)
             runtime_settings = ForgeSettings(workspace_root=self.state, cell_backend="docker", retry_attempts=0,
                 max_tokens=ctx.output_token_cap)
             async with asyncio.timeout(run_timeout(run)):
@@ -655,7 +673,7 @@ class Projects:
                 raise CoordinationError("effect_unknown", "A worker tool has an uncertain outcome; retain its claim")
             if event_failed:
                 raise CoordinationError("event_delivery", "Execution stopped after event persistence failed")
-            final_revision, _ = await asyncio.to_thread(inventory, target)
+            final_revision = await revision_of(target, tolerant=bool(office))
             payload = {"status": result.status, "report": result.report[:16000], "error": result.error,
                 "workspace": str(target), "base_revision": revision, "revision": final_revision,
                 "canonical_source_revision": canonical_revision,

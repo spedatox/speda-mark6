@@ -804,6 +804,12 @@ class Coordinator:
                 'cloud_environment': stored['cloud_environment']}
             if checkpoint := stored.get('cloud_checkpoints', {}).get(step.agent_id):
                 context.extra['project_context']['cloud_checkpoint'] = checkpoint
+        coding = getattr(self, 'coding', None)
+        if coding is not None and 'coding_job' in context.allowed_tools:
+            try:  # Optimus's office is in his head in every chat; a failed read never blocks the turn
+                context.extra['office'] = await coding.index(user.id)
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).exception('office_index_unavailable')
         context.extra['room_state'] = {"lead": room.lead, "members": [
             {"agent_id": aid, "name": run.profiles[aid]["name"]} for aid in room.members],
             "your_agent_id": step.agent_id, "exchange": step.mode,
@@ -943,7 +949,7 @@ class Coordinator:
                                 {'text':'\n'.join(findings), 'mode':step.mode}, step.id)
                     if event.type == SSEEventType.TOOL_RESULT and self.projects:
                         tool = next((t for t in context.extra.get('display_tools', []) if t['id'] == event.data['id']), {})
-                        if tool.get('name') in {'Task', 'project_delegate', 'coding_job'}:
+                        if tool.get('name') in {'Task', 'project_delegate'}:
                             self.projects.kick(run_id)
                 elif event.type == SSEEventType.THINKING:
                     await self.emit(run_id, "thinking", step.agent_id, {"data": event.data}, step.id)

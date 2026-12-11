@@ -1,4 +1,5 @@
-"""Phase C: Optimus coding jobs from any chat, published as a branch and one pull request."""
+"""Optimus's office: persistent desk folders, background rounds, his own repositories and the owner's pull requests."""
+import asyncio
 import json
 import subprocess
 from pathlib import Path
@@ -9,6 +10,8 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from app.models.coding_job import CodingJob
+from app.models.coordination import CoordinationRun, ProjectTask
+from app.models.office import OfficeProject, OfficeRound
 from app.schemas.coordination import CreateRoom
 from app.schemas.llm import Block, LLMMessage
 from app.services.coding_jobs import CodingJobs, included
@@ -27,8 +30,10 @@ def git(cwd, *args, check=True):
 @pytest.fixture
 def upstream(tmp_path):
     """A bare 'GitHub' remote whose main branch has files, an excluded .env.local and a symlink entry."""
-    remote = tmp_path / 'remote.git'
+    remote = tmp_path / 'remotes' / 'acme' / 'widgets.git'
+    remote.parent.mkdir(parents=True)
     git(tmp_path, 'init', '--bare', '-q', '-b', 'main', str(remote))
+    git(tmp_path, 'init', '--bare', '-q', '-b', 'main', str(remote.parent / 'fresh.git'))  # empty, for 'new'
     seed = tmp_path / 'seed'
     seed.mkdir()
     git(seed, 'init', '-q', '-b', 'main')
@@ -61,6 +66,11 @@ def github_api(calls):
         if request.url.path == '/repos/acme/widgets':
             return httpx.Response(200, json={'full_name': 'acme/widgets', 'default_branch': 'main',
                                              'permissions': {'pull': True, 'push': True}})
+        if request.url.path == '/orgs/optimus-works/repos' and request.method == 'POST':
+            return httpx.Response(201, json={'full_name': 'optimus-works/fresh', 'default_branch': 'main',
+                                             'html_url': 'https://github.com/optimus-works/fresh'})
+        if request.url.path == '/repos/optimus-works/fresh':
+            return httpx.Response(200, json={'full_name': 'optimus-works/fresh', 'default_branch': 'main'})
         if request.url.path == '/user/repos':
             return httpx.Response(200, json=[{'full_name': 'acme/widgets'}, {'full_name': 'acme/other'}])
         if request.url.path == '/repos/acme/widgets/pulls' and request.method == 'GET':
@@ -85,7 +95,12 @@ async def coding_fixture(memory, tmp_path, upstream, script, executor):
     settings.optimus_github_mirror_root = str(tmp_path / 'mirrors')
     calls = []
     access = GitHubAccess(settings, transport=github_api(calls))
-    access.mirrors.remote = str(upstream).replace('\\', '/')
+    # Each owner/name maps to its own bare repository; optimus-works is Optimus's own organization.
+    access.mirrors.remote = str(tmp_path / 'remotes').replace('\\', '/') + '/{}.git'
+    (tmp_path / 'remotes' / 'optimus-works').mkdir(exist_ok=True)
+    fresh = tmp_path / 'remotes' / 'acme' / 'fresh.git'
+    if fresh.exists():
+        fresh.rename(tmp_path / 'remotes' / 'optimus-works' / 'fresh.git')
     bits.coordinator.github = access
     bits.coordinator.coding = CodingJobs(memory.sessions, bits.projects, access, settings)
     await bits.engine._registry.register_skill(CodingJobSkill())
@@ -93,59 +108,214 @@ async def coding_fixture(memory, tmp_path, upstream, script, executor):
     return bits
 
 
-async def test_a_chat_without_a_project_changes_a_repository_and_opens_one_pull_request(memory, tmp_path, upstream):
+async def settle(bits):
+    """Wait for background rounds and the report turns they start."""
+    jobs = bits.coordinator.coding
+    for _ in range(40):
+        pending = [t for t in [*jobs._driving.values(), *bits.coordinator.live.values()] if not t.done()]
+        if not pending:
+            return
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+async def only_job(memory):
+    async with memory.sessions() as db:
+        return (await db.execute(select(CodingJob).order_by(CodingJob.created_at))).scalars().all()
+
+
+async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_request(memory, tmp_path, upstream):
     rounds = []
 
     async def executor(spec, **kwargs):
         folder = spec.workspace
-        rounds.append(sorted(p.name for p in folder.iterdir()))
+        rounds.append(spec)
+        assert folder == bits.projects.state / 'office' / 'acme' / 'widgets'
+        assert spec.allow_network and spec.max_iterations == 80 and spec.timeout_s == 600
         if len(rounds) == 1:
             assert 'Repository acme/widgets' in spec.task and not (folder / '.git').exists()
             (folder / 'app.py').write_text('print("hello, world")\n', encoding='utf-8')
             (folder / 'old.txt').unlink()
             (folder / 'tests').mkdir()
             (folder / 'tests' / 'test_app.py').write_text('def test_ok():\n    assert True\n', encoding='utf-8')
+            (folder / '.gitignore').write_text('dist/\n', encoding='utf-8')
+            (folder / 'dist').mkdir()
+            (folder / 'dist' / 'bundle.js').write_text('built\n', encoding='utf-8')
+            (folder / 'node_modules' / 'left-pad').mkdir(parents=True)
+            (folder / 'node_modules' / 'left-pad' / 'index.js').write_text('module.exports = 1\n', encoding='utf-8')
+            (folder / '.env').write_text('LOCAL=1\n', encoding='utf-8')
         else:
+            # Same job, same folder: the last round's files and installed dependencies are still there.
             assert (folder / 'app.py').read_text(encoding='utf-8') == 'print("hello, world")\n'
+            assert (folder / 'node_modules' / 'left-pad' / 'index.js').exists() and (folder / 'dist' / 'bundle.js').exists()
             (folder / 'app.py').write_text('print("hello, world!")\n', encoding='utf-8')
         return ExecutionResult(spec.job_id, 'succeeded', f'Round {len(rounds)} done; python -m pytest passed')
 
     start = coding_call('code1', action='start', repository='widgets', goal='Greet the world',
                         acceptance=['python -m pytest passes'])
-    bits = await coding_fixture(memory, tmp_path, upstream, [start, reply('Started; I will report the PR.')], executor)
+    bits = await coding_fixture(memory, tmp_path, upstream,
+                                [start, reply('Started; I will report back.'), reply('Round one is up as a PR.')], executor)
     room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))  # no project selected
     result = await send(bits, room, message='Make widgets greet the world')
     assert result['status'] == 'succeeded', await bits.coordinator.events(1, room['id'])
+    assert result['reserved']['calls'] == 2  # the chat did not wait for the round
+    await settle(bits)
 
-    async with memory.sessions() as db:
-        job = (await db.execute(select(CodingJob))).scalar_one()
+    [job] = await only_job(memory)
     assert job.status == 'published' and job.repository == 'acme/widgets', job.detail
     assert job.pr_url == 'https://github.com/acme/widgets/pull/5' and job.branch.startswith('optimus/greet-the-world-')
     base = git(upstream, 'rev-parse', 'main').stdout.strip()
-    assert job.base_commit == base  # the default branch was never pushed to
+    assert job.base_commit == base  # the owner's default branch was never pushed to
     files = tree(upstream, job.branch)
-    assert 'old.txt' not in files and 'tests/test_app.py' in files
+    assert 'old.txt' not in files and 'tests/test_app.py' in files and '.gitignore' in files
+    assert not any(p.startswith(('dist/', 'node_modules/')) or p == '.env' for p in files)  # local only
     assert files['link.py'] == '120000' and files['.env.local'] == '100644'  # carried over untouched
     assert show(upstream, job.branch, 'app.py') == 'print("hello, world")\n'
-    assert show(upstream, job.branch, '.env.local') == 'SECRET=kept\n'
     assert git(upstream, 'log', '-1', '--format=%an <%ae>|%P', job.branch).stdout.strip() == \
         f'optimus-mk3 <7+optimus-mk3@users.noreply.github.com>|{base}'
     posts = [c for c in bits.calls if c[0] == 'POST']
     assert len(posts) == 1 and posts[0][3]['head'] == job.branch and posts[0][3]['base'] == 'main'
 
-    # A second round from another chat lands on the same branch and pull request.
+    # The round had a run of its own, and its report came back to the chat as an office turn.
+    async with memory.sessions() as db:
+        office_round = await db.get(OfficeRound, job.task_ids[0])
+        own_run = await db.get(CoordinationRun, office_round.run_id)
+    assert office_round.reported and office_round.status == 'finished'
+    assert own_run.status == 'succeeded' and own_run.policy['office']['job_id'] == job.id
+    report_call = bits.client.calls[-1]
+    assert 'Office report: round 1' in str(report_call['messages']) and 'pull/5' in str(report_call['messages'])
+    seen = str(report_call['system']) + str(report_call['messages'])  # per-turn context may ride in the message
+    assert '<office>' in seen and '"repository": "acme/widgets"' in seen
+
+    # A second round from another chat continues in place, on the same branch and pull request.
     first_head = job.head_commit
-    assert not bits.client.script  # the first chat's turns are all spent
     bits.client.script.extend([coding_call('code2', action='continue', job_id=job.id, goal='Add an exclamation mark',
-                                           acceptance=['python -m pytest passes']), reply('Continuing.')])
+                                           acceptance=['python -m pytest passes']), reply('Continuing.'), reply('Done.')])
     other = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
     assert (await send(bits, other, message='Add an exclamation mark'))['status'] == 'succeeded'
-    async with memory.sessions() as db:
-        job = await db.get(CodingJob, job.id)
+    await settle(bits)
+    [job] = await only_job(memory)
     assert job.status == 'published' and len(job.task_ids) == 2
     assert git(upstream, 'log', '-1', '--format=%P', job.branch).stdout.strip() == first_head
     assert show(upstream, job.branch, 'app.py') == 'print("hello, world!")\n'
     assert len([c for c in bits.calls if c[0] == 'POST']) == 1
+    assert not bits.client.script
+
+
+async def test_a_new_job_resets_tracked_files_but_keeps_installed_dependencies(memory, tmp_path, upstream):
+    seen = []
+
+    async def executor(spec, **kwargs):
+        folder = spec.workspace
+        seen.append({p.name for p in folder.iterdir()})
+        if len(seen) == 1:
+            (folder / 'app.py').write_text('print("job one")\n', encoding='utf-8')
+            (folder / 'node_modules').mkdir()
+            (folder / 'node_modules' / 'cache.js').write_text('x\n', encoding='utf-8')
+            (folder / '.env').write_text('LOCAL=1\n', encoding='utf-8')
+        else:
+            assert (folder / 'app.py').read_text(encoding='utf-8') == 'print("hello")\n'  # back on main
+            assert (folder / 'node_modules' / 'cache.js').exists() and (folder / '.env').exists()
+        return ExecutionResult(spec.job_id, 'succeeded', 'ok')
+
+    script = [coding_call('a', action='start', repository='acme/widgets', goal='Job one', acceptance=['ok']),
+              reply('Started.'), reply('Reported.'),
+              coding_call('b', action='start', repository='acme/widgets', goal='Job two', acceptance=['ok']),
+              reply('Started.'), reply('Reported.')]
+    bits = await coding_fixture(memory, tmp_path, upstream, script, executor)
+    room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
+    await send(bits, room, message='Job one')
+    await settle(bits)
+    await send(bits, room, message='Job two', input_id='two')
+    await settle(bits)
+    first, second = await only_job(memory)
+    assert first.status == 'published' and second.status == 'no_changes', (first.detail, second.detail)
+    async with memory.sessions() as db:
+        desks = (await db.execute(select(OfficeProject))).scalars().all()
+    assert len(desks) == 1 and desks[0].folder_job == second.id and desks[0].project_id == first.project_id
+
+
+async def test_optimus_pushes_his_own_repositories_and_builds_new_ones_from_scratch(memory, tmp_path, upstream):
+    async def executor(spec, **kwargs):
+        folder = spec.workspace
+        if 'is empty' in spec.task:
+            assert not any(folder.iterdir()) and 'straight to main' in spec.task
+            (folder / 'README.md').write_text('# Fresh\n', encoding='utf-8')
+            (folder / 'main.py').write_text('print("fresh")\n', encoding='utf-8')
+        else:
+            (folder / 'app.py').write_text('print("mine now")\n', encoding='utf-8')
+        return ExecutionResult(spec.job_id, 'succeeded', 'Built it')
+
+    script = [coding_call('n', action='new', name='fresh', description='A fresh app', goal='Build a fresh app',
+                          acceptance=['python main.py prints fresh']), reply('Building.'), reply('Fresh is live.')]
+    bits = await coding_fixture(memory, tmp_path, upstream, script, executor)
+    bits.projects.settings.optimus_github_org = 'optimus-works'
+    room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
+    await send(bits, room, message='Build yourself a fresh app')
+    await settle(bits)
+    [job] = await only_job(memory)
+    fresh = tmp_path / 'remotes' / 'optimus-works' / 'fresh.git'
+    assert job.repository == 'optimus-works/fresh' and job.status == 'published' and job.base_commit == '', job.detail
+    assert show(fresh, 'main', 'main.py') == 'print("fresh")\n'
+    assert git(fresh, 'log', '-1', '--format=%P', 'main').stdout.strip() == ''  # its first commit
+    assert job.pr_url is None and not [c for c in bits.calls if c[0] == 'POST' and c[1].endswith('/pulls')]
+    create = next(c for c in bits.calls if c[1] == '/orgs/optimus-works/repos')
+    assert create[3]['private'] is True and create[3]['name'] == 'fresh'
+    async with memory.sessions() as db:
+        desk = (await db.execute(select(OfficeProject))).scalar_one()
+    assert desk.mine and desk.summary == 'A fresh app' and desk.folder_commit == job.head_commit
+
+
+async def test_a_round_interrupted_by_a_restart_is_released_and_reported(memory, tmp_path, upstream):
+    started = asyncio.Event()
+
+    async def executor(spec, **kwargs):
+        (spec.workspace / 'app.py').write_text('print("half done")\n', encoding='utf-8')
+        started.set()
+        await asyncio.Event().wait()  # still working when the backend stops
+
+    script = [coding_call('a', action='start', repository='acme/widgets', goal='Long job', acceptance=['ok']),
+              reply('Started.'), reply('The restart interrupted it; continuing next round.')]
+    bits = await coding_fixture(memory, tmp_path, upstream, script, executor)
+    room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
+    await send(bits, room, message='Long job')
+    await started.wait()
+    jobs = bits.coordinator.coding
+    bits.coordinator.closing = True  # shutdown cancels the round mid-flight
+    for task in list(jobs._driving.values()):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    bits.coordinator.closing = False
+    [job] = await only_job(memory)
+    async with memory.sessions() as db:
+        assert not (await db.get(OfficeRound, job.task_ids[0])).reported  # nobody can be told during shutdown
+    await jobs.recover()
+    await settle(bits)
+    [job] = await only_job(memory)
+    async with memory.sessions() as db:
+        office_round = await db.get(OfficeRound, job.task_ids[0])
+        task = await db.get(ProjectTask, job.task_ids[0])
+    assert job.status == 'failed' and task.status == 'cancelled'
+    assert office_round.status == 'interrupted' and office_round.reported
+    # The folder keeps the partial work and is free for the next round.
+    assert (bits.projects.state / 'office' / 'acme' / 'widgets' / 'app.py').read_text(encoding='utf-8') == 'print("half done")\n'
+    assert (await asyncio.to_thread(bits.projects.workshop.run_status, f'source-{task.id}'))['status'] == 'cancelled'
+
+
+async def test_optimus_cannot_chain_rounds_forever_on_his_own(memory, tmp_path, upstream):
+    async def executor(spec, **kwargs):
+        return ExecutionResult(spec.job_id, 'succeeded', 'ok')
+
+    bits = await coding_fixture(memory, tmp_path, upstream, [], executor)
+    bits.projects.settings.optimus_office_max_rounds = 1
+    job_id = 'a' * 32
+    async with memory.sessions() as db, db.begin():
+        db.add(CodingJob(id=job_id, user_id=1, agent_id='optimus', repository='acme/widgets', default_branch='main',
+                         base_commit='', branch='optimus/x-aaaaaaaa', project_id=bits.project['id'], goal='x',
+                         acceptance=['y'], status='published', task_ids=['b' * 32]))
+    from app.services.coordination_budget import CoordinationError
+    automated = type('C', (), {'user_id': 1, 'agent_id': 'optimus', 'room_id': None, 'triggered_by': 'n8n'})()
+    with pytest.raises(CoordinationError, match='ask before running more'):
+        await bits.coordinator.coding.proceed(automated, job_id, 'more', ['ok'])
 
 
 async def test_a_worker_that_changes_nothing_publishes_nothing(memory, tmp_path, upstream):
@@ -156,6 +326,7 @@ async def test_a_worker_that_changes_nothing_publishes_nothing(memory, tmp_path,
     bits = await coding_fixture(memory, tmp_path, upstream, [start, reply('Started.'), reply('Nothing to change.')], executor)
     room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
     await send(bits, room, message='Check widgets')
+    await settle(bits)
     async with memory.sessions() as db:
         job = (await db.execute(select(CodingJob))).scalar_one()
     assert job.status == 'no_changes' and job.head_commit is None
@@ -187,6 +358,7 @@ async def test_a_moved_remote_branch_blocks_instead_of_forcing(memory, tmp_path,
     try:
         room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
         await send(bits, room, message='Change widgets')
+        await settle(bits)
     finally:
         CodingJobs._publish = original
     async with memory.sessions() as db:
@@ -227,4 +399,4 @@ def test_only_optimus_has_coding_job_and_it_is_explained():
     skill = CodingJobSkill()
     assert not skill.read_only and skill.description.count('. ') >= 3
     prompt = Path('app/profiles/characters/optimus.md').read_text(encoding='utf-8')
-    assert 'coding_job' in prompt and 'does not have to select a project' in prompt
+    assert 'coding_job' in prompt and 'selected or not' in prompt and 'action=\"new\"' in prompt

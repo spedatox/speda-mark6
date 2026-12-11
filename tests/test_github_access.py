@@ -17,7 +17,7 @@ PAT = 'github_pat_' + 'A' * 40
 
 def settings(**overrides):
     values = dict(optimus_github_app_id='', optimus_github_app_private_key=SecretStr(''),
-                  optimus_github_workspace_token=SecretStr(''), optimus_github_account='optimus-mk3',
+                  optimus_github_workspace_token=SecretStr(''), optimus_github_account='optimus-mk3', optimus_github_org='',
                   optimus_github_mirror_root='', optimus_github_mirror_fetch_seconds=60,
                   project_state_root='', temp_outputs_dir='/tmp/speda_outputs')
     values.update(overrides)
@@ -62,6 +62,8 @@ async def test_broker_prefers_app_then_token_then_anonymous():
 
     def handler(request):
         calls.append(request)
+        if request.url.path == '/app':
+            return httpx.Response(200, json={'owner': {'login': 'spedatox'}})
         if request.url.path == '/users/spedatox/installation':
             return httpx.Response(200, json={'id': 77})
         if request.url.path == '/app/installations/77/access_tokens':
@@ -85,6 +87,8 @@ async def test_app_falls_back_to_token_for_a_repository_outside_the_installation
     _, pem = rsa_pem()
 
     def handler(request):
+        if request.url.path == '/app':
+            return httpx.Response(200, json={'owner': {'login': 'spedatox'}})
         return httpx.Response(404)
 
     broker = GitHubBroker(settings(optimus_github_app_id='1', optimus_github_app_private_key=SecretStr(pem),
@@ -268,18 +272,23 @@ async def test_app_lists_repositories_from_every_installation():
 
     def handler(request):
         path = request.url.path
-        if path == '/app/installations':
-            return httpx.Response(200, json=[{'id': 1, 'account': {'login': 'spedatox'}}, {'id': 2, 'account': {'login': 'acme'}}])
+        if path == '/app':
+            return httpx.Response(200, json={'owner': {'login': 'spedatox'}})
+        if path == '/app/installations':  # mallory installed the public App too; that is not Optimus's workspace
+            return httpx.Response(200, json=[{'id': 1, 'account': {'login': 'spedatox'}}, {'id': 2, 'account': {'login': 'acme'}},
+                                             {'id': 3, 'account': {'login': 'mallory'}}])
         if path.startswith('/app/installations/') and path.endswith('/access_tokens'):
             number = path.split('/')[3]
             return httpx.Response(201, json={'token': f'ghs_{number}' + 'X' * 36, 'expires_at': '2099-01-01T00:00:00Z'})
         if path == '/installation/repositories':
+            assert not request.headers['authorization'].startswith('Bearer ghs_3')
             owner = 'spedatox' if request.headers['authorization'].startswith('Bearer ghs_1') else 'acme'
             return httpx.Response(200, json={'repositories': [{'full_name': f'{owner}/repo', 'private': True}]})
         return httpx.Response(404)
 
-    access = GitHubAccess(settings(optimus_github_app_id='9', optimus_github_app_private_key=SecretStr(text)),
-                          transport=httpx.MockTransport(handler))
+    access = GitHubAccess(settings(optimus_github_app_id='9', optimus_github_app_private_key=SecretStr(text),
+                                   optimus_github_org='acme'), transport=httpx.MockTransport(handler))
     result = json.loads(await GitHubReadSkill().execute({'action': 'repos'}, context(access)))
+    assert (await access.broker.credential('mallory/secrets')).source == 'anonymous'
     assert result['source'] == 'app'
     assert [r['repository'] for r in result['repositories']] == ['spedatox/repo', 'acme/repo']

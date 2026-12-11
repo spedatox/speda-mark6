@@ -68,7 +68,7 @@ class GitHubBroker:
 
     def __init__(self, settings, *, transport=None, clock=time.time):
         self.settings, self.transport, self.clock = settings, transport, clock
-        self._installations, self._tokens = {}, {}
+        self._installations, self._tokens, self._allowed = {}, {}, None
         self._lock = asyncio.Lock()
 
     @property
@@ -113,9 +113,25 @@ class GitHubBroker:
                 raise GitHubAccessError('unreachable', 'GitHub could not be reached.') from exc
         return response
 
+    async def allowed(self):
+        """Accounts whose installations Optimus uses: the App's owner, his organization and his account.
+
+        A public App can be installed by anyone; an installation elsewhere never becomes part of his workspace.
+        """
+        if self._allowed is None:
+            response = await self._app_call('GET', '/app')
+            if response.status_code >= 300:
+                raise GitHubAccessError('app_auth', f'GitHub rejected the Optimus App ({response.status_code}).', response.status_code)
+            owner = str((response.json().get('owner') or {}).get('login', ''))
+            self._allowed = {a.strip().lower() for a in (owner, self.settings.optimus_github_org,
+                                                         self.settings.optimus_github_account) if a and a.strip()}
+        return self._allowed
+
     async def _installation(self, owner):
         if owner in self._installations:
             return self._installations[owner]
+        if owner not in await self.allowed():
+            return None
         response = await self._app_call('GET', f'/users/{owner}/installation')
         if response.status_code == 404:
             response = await self._app_call('GET', f'/orgs/{owner}/installation')
@@ -141,10 +157,12 @@ class GitHubBroker:
         response = await self._app_call('GET', '/app/installations', params={'per_page': 100})
         if response.status_code >= 300:
             raise GitHubAccessError('app_auth', f'GitHub rejected the Optimus App ({response.status_code}).', response.status_code)
-        credentials = []
+        credentials, allowed = [], await self.allowed()
         async with self._lock:
             for item in response.json():
                 owner = str((item.get('account') or {}).get('login', '')).lower()
+                if owner not in allowed:
+                    continue
                 self._installations[owner] = item['id']
                 key = (owner, None)
                 cached = self._tokens.get(key)
@@ -156,10 +174,10 @@ class GitHubBroker:
                 credentials.append(Credential(cached[0], 'app'))
         return credentials
 
-    async def credential(self, repository=None):
-        """The credential to read `repository` (or to list repositories when None)."""
+    async def credential(self, repository=None, owner=None):
+        """The credential for `repository`, or for an account's whole installation (`owner`) when None."""
         if self.app_configured:
-            owner = (repository or self.settings.optimus_github_account or '').split('/')[0].lower()
+            owner = ((repository or '').split('/')[0] or owner or self.settings.optimus_github_account or '').lower()
             if owner:
                 async with self._lock:
                     key = (owner, repository)
@@ -216,9 +234,9 @@ class GitHubAPI:
             raise GitHubAccessError('github', 'GitHub returned a malformed response.') from exc
 
 
-    async def send(self, method, path, repository, body=None):
+    async def send(self, method, path, repository, body=None, *, credential=None):
         """One GitHub write. A transport failure is reported as unknown: the caller reconciles before retrying."""
-        credential = await self.broker.credential(repository)
+        credential = credential or await self.broker.credential(repository)
         if not credential.token:
             raise GitHubAccessError('unconfigured', 'No Optimus GitHub credential is configured for writes.')
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
@@ -375,10 +393,22 @@ class RepoMirrors:
         Returns the new commit, or None when the folder matches the parent.
         """
         folder = Path(folder)
-        base = await self.entries(repository, parent)
+        base = await self.entries(repository, parent) if parent else {}
         files = await asyncio.to_thread(_files, folder, include)
         if any('\n' in path for path in files):
             raise GitHubAccessError('path', 'A file name contains a line break and cannot be committed.')
+        # Honour the folder's .gitignore files, as a checkout would: build output and caches stay
+        # local. git only reads them as patterns; an ignored path keeps its parent-tree entry.
+        if files:
+            code, out, err = await self.run(repository, ['--work-tree', str(folder), 'check-ignore', '--no-index', '-z', '--stdin'],
+                                            input=b'\0'.join(p.encode('utf-8', 'surrogateescape') for p in sorted(files)) + b'\0',
+                                            cwd=str(folder), timeout=300, maximum=64 * 1024 * 1024)
+            if code not in (0, 1):
+                raise GitHubAccessError('git', 'Could not read the folder\'s ignore rules: ' + err.strip()[-300:])
+            ignored = {p.decode('utf-8', 'surrogateescape') for p in out.split(b'\0') if p}
+            if ignored:
+                files = {p: x for p, x in files.items() if p not in ignored}
+                include = (lambda rule: lambda p: rule(p) and p not in ignored)(include)
         entries = {path: value for path, value in base.items()
                    if not (value[0] in ('100644', '100755') and include(path))}
         if files:
@@ -403,12 +433,16 @@ class RepoMirrors:
                 raise GitHubAccessError('git', 'Could not build the commit tree: ' + err.strip()[-300:])
         finally:
             index.unlink(missing_ok=True)
-        _, parent_tree, _ = await self.run(repository, ['rev-parse', parent + '^{tree}'])
-        if tree.strip() == parent_tree.strip():
-            return None
+        if parent:
+            _, parent_tree, _ = await self.run(repository, ['rev-parse', parent + '^{tree}'])
+            if tree.strip() == parent_tree.strip():
+                return None
+        elif not entries:
+            return None  # an empty folder on an empty repository: nothing to start history with
         identity = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email,
                     'GIT_COMMITTER_NAME': name, 'GIT_COMMITTER_EMAIL': email}
-        code, commit, err = await self.run(repository, ['commit-tree', tree.decode().strip(), '-p', parent, '-F', '-'],
+        code, commit, err = await self.run(repository, ['commit-tree', tree.decode().strip(),
+                                                        *(['-p', parent] if parent else []), '-F', '-'],
                                            input=message.encode(), env_extra=identity)
         if code != 0:
             raise GitHubAccessError('git', 'Could not create the commit: ' + err.strip()[-300:])
@@ -470,6 +504,41 @@ class GitHubAccess:
         data, used = await self.api.get('/user/repos', params={'per_page': 100, 'sort': 'pushed',
                                                               'affiliation': 'owner,collaborator,organization_member'})
         return data, used
+
+    @property
+    def home(self):
+        """The account Optimus owns repositories under: his organization, else his own account."""
+        return (self.settings.optimus_github_org.strip() or self.settings.optimus_github_account.strip()).lower()
+
+    def mine(self, repository):
+        owner = repository.split('/')[0].lower()
+        return bool(owner) and owner in {self.settings.optimus_github_org.strip().lower(),
+                                         self.settings.optimus_github_account.strip().lower()}
+
+    async def create_repository(self, name, description=''):
+        """A new private repository of Optimus's own, empty, ready for its first push."""
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}', name or '') or name.endswith('.git'):
+            raise GitHubAccessError('repository', 'A repository name uses letters, digits, dot, dash or underscore.')
+        org = self.settings.optimus_github_org.strip()
+        home = self.home
+        if not home:
+            raise GitHubAccessError('unconfigured', 'Set the Optimus GitHub organization (or account) before creating repositories.')
+        credential = await self.broker.credential(owner=home)
+        if not credential.token:
+            raise GitHubAccessError('unconfigured', 'No Optimus GitHub credential can create repositories.')
+        body = {'name': name, 'description': str(description or '')[:350], 'private': True,
+                'auto_init': False, 'has_wiki': False}
+        try:
+            return await self.api.send('POST', f'/orgs/{org}/repos' if org else '/user/repos', None, body,
+                                       credential=credential)
+        except GitHubAccessError as exc:
+            if exc.status == 422:  # usually: the name already exists there
+                data, _ = await self.api.get(f'/repos/{home}/{name}', f'{home}/{name}')
+                return {**data, 'existing': True}
+            if exc.status in (403, 404):
+                raise GitHubAccessError('create_denied', (f'GitHub refused to create {home}/{name}. Install the Optimus App '
+                                        f'on {home} with Administration write access.'), exc.status) from exc
+            raise
 
     async def resolve(self, name):
         """GitHub's record for `owner/name`, or for a bare name that exactly one reachable repository has."""

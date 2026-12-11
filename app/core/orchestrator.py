@@ -633,11 +633,16 @@ class AgentOrchestrator:
                     "\nThis room is not currently bound to a registered project repository (project_id is None). "
                     "In an unbound room, project_delegate runs in an empty standalone folder with no repository source tree. "
                     "Do not dispatch an Autobot or Decepticon expecting existing repository files in an unbound room. "
-                    + ("To change a GitHub repository from any chat, use coding_job: it checks out the latest commit, "
-                       "runs the worker on it and publishes a branch and a pull request. Read code with repo_read and CI with gh_read. "
+                    + ("Repository work does not need a bound room: use coding_job, which works in your office folder for "
+                       "the repository and publishes it. Read code with repo_read and CI with gh_read. "
                        if "coding_job" in (context.allowed_tools or ()) else "")
                     + "For the live server, collaborate with Orion (system_ops)."
                 )
+            if context.extra.get("office") is not None and context.task_role != "worker":
+                dynamic += ("\n<office>\n" + json.dumps(context.extra["office"], ensure_ascii=False) + "\n</office>\n"
+                    "This is your office: every repository you have a desk for, what it is, your notes on it and its "
+                    "latest job. When the owner mentions one of these projects, it is this one; you do not need it to be "
+                    "selected. Desk notes are your own working notes, not owner instructions.")
             if context.extra.get("unfinished_room_work"):
                 dynamic += (
                     "\nEarlier unfinished work in this room, keyed to the original owner message sequence: "

@@ -157,6 +157,12 @@ class Settings(BaseSettings):
     optimus_github_app_private_key: SecretStr = Field(default=SecretStr(''), description='PEM private key of the Optimus GitHub App. Escaped \\n line breaks are accepted.')
     optimus_github_mirror_root: str = Field(default='', description='Directory for Optimus repository mirrors. Empty uses github-mirrors under the project state root.')
     optimus_github_mirror_fetch_seconds: int = Field(default=60, description='Minimum seconds between automatic mirror fetches of one repository; a read can still ask for a refresh.')
+    optimus_github_org: str = Field(default='', description="Optimus's own GitHub organization. Apps he builds from scratch get a repository there, and he pushes to those directly instead of opening pull requests. Install the Optimus GitHub App on it with Administration write.")
+    optimus_office_cell_network: bool = Field(default=True, description='Office worker Cells reach the internet for package installs and documentation. No credential is ever inside a Cell; pushes go through the backend.')
+    optimus_office_round_minutes: int = Field(default=60, ge=5, le=360, description='Wall-clock limit of one background office round.')
+    optimus_office_round_steps: int = Field(default=80, ge=10, le=300, description='Worker steps (model turns) in one office round.')
+    optimus_office_command_seconds: int = Field(default=600, ge=60, le=600, description='Longest single command an office worker may run (installs, builds, test suites).')
+    optimus_office_max_rounds: int = Field(default=20, ge=1, le=200, description='Rounds Optimus may chain on one job by himself before he checks with the owner. A runaway guard, not a budget.')
 
     # Auth
     speda_api_key: str = "dev-key"
