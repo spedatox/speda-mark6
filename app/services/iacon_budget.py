@@ -1,4 +1,4 @@
-"""Durable, shared, pessimistic reservations before every paid maintenance call."""
+"""Durable usage records for every maintenance call. Only the owner's pause stops them."""
 import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -39,8 +39,6 @@ class MaintenanceBudget:
         if policy.model:
             from app.services.model_policy import parse_model_ref
             parse_model_ref(policy.model)
-            if not policy.paused and policy.model not in policy.prices:
-                raise ValueError("The selected maintenance model needs a configured conservative rate")
         async with self.sessions() as db, db.begin():
             insert = sqlite_insert if db.bind.dialect.name == "sqlite" else pg_insert
             stored = policy.model_dump(exclude={"model"})
@@ -80,15 +78,12 @@ class MaintenanceBudget:
             insert = sqlite_insert if db.bind.dialect.name == "sqlite" else pg_insert
             await db.execute(insert(IaconAllowance).values(user_id=context.user_id, day=day,
                 calls=0, tokens=0, microdollars=0).on_conflict_do_nothing(index_elements=["user_id", "day"]))
-            accepted = await db.execute(update(IaconAllowance).where(
+            # Usage is recorded for visibility only. Memory upkeep is never refused for
+            # cost: a ceiling here parked every new conversation until the next midnight.
+            await db.execute(update(IaconAllowance).where(
                 IaconAllowance.user_id == context.user_id, IaconAllowance.day == day,
-                IaconAllowance.calls + 1 <= limits.daily_calls,
-                IaconAllowance.tokens + tokens <= limits.daily_tokens,
-                IaconAllowance.microdollars + cost <= limits.daily_microdollars
             ).values(calls=IaconAllowance.calls + 1, tokens=IaconAllowance.tokens + tokens,
                      microdollars=IaconAllowance.microdollars + cost))
-            if accepted.rowcount != 1:
-                raise BudgetDenied("Daily maintenance budget exhausted", code="daily_limit")
             row = IaconCall(user_id=context.user_id, work_id=work_id, day=day,
                             route={**policy.receipt(), "maintenance_revision": control.version if control else 0},
                             reserved_tokens=tokens, reserved_microdollars=cost)
@@ -164,9 +159,10 @@ class MaintenanceBudget:
     def rate(limits, model):
         if limits.paused:
             raise BudgetDenied("Maintenance is paused", code="paused")
+        # A rate only prices the usage record; an unpriced model is recorded at zero cost.
         price = limits.prices.get(model)
         if price is None or not math.isfinite(price) or price <= 0:
-            raise BudgetDenied(f"No conservative maintenance rate configured for {model}", code="missing_rate")
+            return 0.0
         return price
 
     async def status(self, user_id):

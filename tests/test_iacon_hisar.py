@@ -117,7 +117,9 @@ async def test_hisar_original_ids_editions_citations_and_live_denial(memory):
     assert error.value.status_code == 403
 
 
-async def test_hisar_and_personal_lookup_share_one_batch(memory):
+async def test_hisar_and_personal_lookup_share_one_batch(memory, monkeypatch):
+    from app.config import settings as _settings
+    monkeypatch.setattr(_settings, 'memory_lookup_batches_per_turn', 1)  # exercises exhaustion itself
     client = Catalog()
     doc, revision = client.add("Course", "Calculus homework is due Friday.")
     indexer = LibraryIndexer(client, memory.sessions, enqueue=client.enqueue,
@@ -328,6 +330,8 @@ async def test_catalog_and_exact_document_reads_use_the_existing_shared_lookup_b
 
 
 async def test_menu_lookup_recovers_the_exact_date_within_the_byte_budget(memory, monkeypatch):
+    from app.config import settings as _settings
+    monkeypatch.setattr(_settings, 'memory_lookup_budget_bytes', 4000)  # the budget this recovery is measured against
     from datetime import date, datetime
     from types import SimpleNamespace
     from app.services import library

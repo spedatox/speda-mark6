@@ -303,7 +303,7 @@ class OpenLoops:
             MailFollowUp.due_at <= now).order_by(MailFollowUp.due_at).limit(limit)))
         return [{"id": f"followup:{r.id}:{r.fired_count + 1}", "kind": "follow_up", "follow_up_id": r.id,
                  "thread_id": r.thread_id or "", "from": "Scheduled follow-up", "from_email": "",
-                 "subject": r.subject, "date": r.created_at.isoformat(timespec="minutes"),
+                 "subject": r.subject, "date": r.created_at.isoformat(timespec="minutes") + "Z",
                  "snippet": r.about[:500], "body": "Follow-up you scheduled: " + r.about,
                  "session_id_hint": r.session_id} for r in rows]
 

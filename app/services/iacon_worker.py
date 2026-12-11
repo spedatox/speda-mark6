@@ -15,6 +15,7 @@ from app.schemas.iacon import Command
 from app.services.iacon_budget import BudgetDenied
 from app.services.iacon_catalogue import Conflict
 from app.services.memory_store import bump_epoch, digest, fold
+from app.services.owner_time import owner_iso
 
 
 logger = logging.getLogger(__name__)
@@ -27,13 +28,6 @@ RECONCILE_CHUNK = 40000
 INTERPRET_OPEN = 30
 # Transient failures retry with backoff (2, 4, 8, 16, 32 min) before parking.
 MAX_ATTEMPTS = 6
-
-
-def _next_local_midnight(tz: str):
-    from zoneinfo import ZoneInfo
-    zone = ZoneInfo(tz or "UTC")
-    tomorrow = datetime.now(zone).date() + timedelta(days=1)
-    return datetime.combine(tomorrow, datetime.min.time(), zone).astimezone(timezone.utc)
 
 
 def _retry(attempts: int):
@@ -476,9 +470,6 @@ class Orion:
                     status, result, error = "pending", {"code": exc.code}, str(exc)
                     if exc.code == "reconciling":
                         status, retry_at = _retry(job.attempts)
-                    elif exc.code == "daily_limit":
-                        # Wait for tomorrow's allowance; units with saved answers behind it still run.
-                        retry_at = _next_local_midnight(context.timezone)
                 except Conflict as exc:
                     # A queued proposal against an older version is stale for good;
                     # anything else re-reads the record on its next try.
@@ -528,8 +519,6 @@ class Orion:
             client = self.budget.client
             if hasattr(client, "configured") and not client.configured(route.spec.ref):
                 raise BudgetDenied("Maintenance provider is not configured", code="provider_unconfigured")
-            if not settings.daily_calls or not settings.daily_tokens or not settings.daily_microdollars:
-                raise BudgetDenied("Daily maintenance allowance is zero", code="daily_limit")
         except BudgetDenied as exc:
             view.update(status=exc.code, reason=str(exc))
         except ValueError:
@@ -620,7 +609,7 @@ class Orion:
                 "source": passage,
                 "prior_context_only": source.provenance.get("prior_context"),
                 "state_binding": binding, "existing_records": hints, "open_states": open_states,
-                "recorded_at": source.created_at.isoformat(), "timezone": context.timezone}
+                "recorded_at": owner_iso(source.created_at, context.timezone), "timezone": context.timezone}
         _, maintenance = await self.budget.policy(context.user_id)
         policy = await self.model_policy.resolve(model=maintenance.model, user_id=context.user_id,
                                                  agent_id="orion", role="background")

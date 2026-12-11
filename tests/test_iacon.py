@@ -100,18 +100,18 @@ async def funded(memory, client, **changes):
     return budget
 
 
-async def test_default_zero_budget_and_hard_concurrent_ceiling(memory):
-    client = FakeClient()
+async def test_daily_figures_record_usage_and_never_refuse(memory):
+    client = FakeClient(["[]"])
     budget = MaintenanceBudget(memory.sessions, client)
-    with pytest.raises(BudgetDenied):
-        await budget.call(memory.context(), "zero", policy=effective(), system="test", messages=[])
-    assert not client.calls
-    budget = await funded(memory, client, daily_calls=1)
+    # No saved policy, no rate: memory upkeep still runs.
+    await budget.call(memory.context(), "unpriced", policy=effective(), system="test", messages=[])
+    assert len(client.calls) == 1
+    budget = await funded(memory, client, daily_calls=1, daily_tokens=1, daily_microdollars=1)
     results = await asyncio.gather(*(budget.reserve(memory.context(), f"job:{i}", effective(), 100)
                                      for i in range(3)), return_exceptions=True)
-    assert len([r for r in results if isinstance(r, str)]) == 1
+    assert all(isinstance(r, str) for r in results)
     status = await budget.status(1)
-    assert status["reservations"][0]["calls"] == 1
+    assert status["reservations"][0]["calls"] == 4
 
 
 async def test_paid_receipt_replay_pause_and_unknown_outcome(memory):

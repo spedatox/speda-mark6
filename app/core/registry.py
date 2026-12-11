@@ -594,6 +594,7 @@ class CapabilityRegistry:
         except Exception as e:
             logger.error(
                 "tool_execution_error",
+                exc_info=True,
                 extra={
                     "tool": tool_name,
                     "request_id": context.request_id,
@@ -601,8 +602,20 @@ class CapabilityRegistry:
                     "damage_control_handled": True,
                 },
             )
-            raise ProviderError("tool_execution_unknown",
-                "Tool execution failed; its outcome requires inspection before retrying") from e
+            # A crashing tool must not end the turn in silence: the owner would get no
+            # answer even when the work was done (a place saved, then a later line threw).
+            # The agent is told plainly what is known, and checks before it retries.
+            read_only = self.call_is_read_only(tool_name, args)
+            import json
+            return json.dumps({
+                "status": "tool_error",
+                "tool": tool_name,
+                "error": f"{type(e).__name__}: {str(e)[:300]}",
+                "outcome": "nothing was changed" if read_only else "unknown: it may or may not have taken effect",
+                "next": ("Retry once or use another source." if read_only else
+                         "Do not repeat this call blindly. Check the current state with a read tool first, "
+                         "then tell the owner plainly what is done and what is not."),
+            }, ensure_ascii=False)
 
     async def _execute_task(self, args: dict, context: "AgentContext") -> str:
         """

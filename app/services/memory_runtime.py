@@ -10,9 +10,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.schemas.memory_runtime import Deadline, EvidenceSection, MemoryPacket, token_upper_bound
 from app.services.memory_store import fold
+from app.services.owner_time import owner_iso
 from app.services.semantic_index import rrf_fuse, mmr_order
 from app.services.memory_query import (
-    async_turn_query, conversation_content, query_terms, turn_query, withdrawal_reply,
+    async_turn_query, conversation_content, query_terms, turn_query,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,7 +116,7 @@ class MemoryRuntime:
         person. Deduplication lands with the L2 work (design §8, Phase 4).
         """
         extra = getattr(context, "extra", None)
-        if extra is None or withdrawal_reply(context):
+        if extra is None:
             return await self._prepare(context)
         (block, log, loops), packet = await asyncio.gather(
             asyncio.gather(self.owner_model.get(context), self.continuity_log.get(context),
@@ -138,8 +139,6 @@ class MemoryRuntime:
             return []
 
     async def _prepare(self, context) -> MemoryPacket:
-        if withdrawal_reply(context):
-            return MemoryPacket(request_id=context.request_id, user_id=context.user_id)
         query = await async_turn_query(context)
         owner_chat = context.triggered_by == "user"
         # Every automated job speaks to the owner, so every one gets the recent conversations
@@ -180,6 +179,13 @@ class MemoryRuntime:
         return packet
 
     async def _recent(self, context, query, seconds, *, reference_ids=()):
+        """The latest owner conversation by recency, then earlier ones close in meaning.
+
+        Recency comes first and does not depend on the new message: "hey bud" after a
+        night's talk must still see that talk. It also does not wait for the background
+        interpreter, so a conversation is in front of the agent the moment it ends.
+        """
+        from datetime import timezone as utc_zone
         from app.services.history_lookup import search_archive
 
         deadline = Deadline.after(seconds)
@@ -187,10 +193,32 @@ class MemoryRuntime:
         try:
             async with asyncio.timeout(deadline.remaining()):
                 async with self.store.reader(deadline) as db:
-                    result = await search_archive(db, context, query, index=self.store.archive,
-                                                  limit=4, continuity=True, reference_ids=reference_ids, deadline=deadline)
-                    return (result.get("results", []), result.get("coverage", result["status"]),
-                            (monotonic() - started) * 1000)
+                    if reference_ids:
+                        result = await search_archive(db, context, query, index=self.store.archive,
+                            limit=len(reference_ids), continuity=True, reference_ids=reference_ids, deadline=deadline)
+                        return (result.get("results", []), result.get("coverage", result["status"]),
+                                (monotonic() - started) * 1000)
+                    tail_size = self.settings.memory_recent_tail_messages
+                    tail = []
+                    if tail_size:
+                        now = (datetime.fromisoformat(context.prompt_datetime.replace("Z", "+00:00"))
+                               if context.prompt_datetime else datetime.now(utc_zone.utc))
+                        if now.tzinfo is None:
+                            now = now.replace(tzinfo=utc_zone.utc)
+                        since = now - timedelta(hours=self.settings.memory_recent_tail_hours)
+                        latest = await search_archive(db, context, "", limit=tail_size, continuity=True,
+                                                      since=since, deadline=deadline)
+                        # Newest first from the archive; the agent reads a conversation in order.
+                        tail = list(reversed(latest.get("results", [])))
+                        for item in tail:
+                            item["continuity"] = "latest_conversation"
+                    related = await search_archive(db, context, query, index=self.store.archive,
+                                                   limit=4, continuity=True, deadline=deadline) if query.strip() else {}
+                    seen = {item["message_id"] for item in tail}
+                    merged = tail + [item for item in related.get("results", []) if item["message_id"] not in seen]
+                    coverage = ("recent_episodes" if tail else
+                                related.get("coverage", related.get("status", "not_requested")))
+                    return merged, coverage, (monotonic() - started) * 1000
         except Exception as exc:
             logger.info("recent_context_unavailable", extra={"request_id": context.request_id,
                 "error_type": type(exc).__name__})
@@ -270,10 +298,10 @@ class MemoryRuntime:
             async with asyncio.timeout(deadline.remaining()):
                 terms = query_terms(query)
                 aid_term = fold(getattr(context, "agent_id", "") or "")
+                # The agent being addressed is the scope of the search, never a topic in it,
+                # wherever its name sits ("hey speda what's my brother's name").
                 if aid_term and aid_term in terms and len(terms) > 1:
-                    primary_words = fold(query.partition("\n")[0]).strip().split()
-                    if primary_words and primary_words[-1].strip("@,.:;!?()") == aid_term:
-                        terms = [t for t in terms if t != aid_term]
+                    terms = [t for t in terms if t != aid_term]
                 result = await self.store.read(context, terms, source_ids=source_ids,
                                                include_recent=automatic, deadline=deadline, raw_query=query, as_of=as_of,
                                                **({"research_clue": research_clue} if research_clue else {}))
@@ -721,7 +749,7 @@ class MemoryRuntime:
                 vec_ref = ("source", source["id"], 0)
                 candidates.append((int(source["id"] in requested_sources), sem_score, 0.0, bool(span.historical), span.attribution, vec_ref,
                                    f"raw:{source['id']}",
-                                   f"{source['role']} source ({source['created_at']}; event date may differ; claim level {source['provenance'].get('observation_level','source')})",
+                                   f"{source['role']} source (recorded {owner_iso(source['created_at'], context.timezone)}; event date may differ; claim level {source['provenance'].get('observation_level','source')})",
                                    span.model_dump(mode="json"), 0))
         # Fuse dense semantic relevance and the graph reached from semantic seeds.
         has_semantic = any(c[1] > 0.0 or c[2] > 0.0 for c in candidates)
@@ -730,6 +758,10 @@ class MemoryRuntime:
             sem_ranked = [(i, c[1]) for i, c in sorted(indexed, key=lambda pair: (-pair[1][1], pair[1][6], pair[1][8]["start"])) if c[1] > 0.0]
             ppr_ranked = [(i, c[2]) for i, c in sorted(indexed, key=lambda pair: (-pair[1][2], pair[1][6], pair[1][8]["start"])) if c[2] > 0.0]
             fused = rrf_fuse(sem_ranked, ppr_ranked, k=40.0, w_sem=1.0, w_lex=0.90)
+            # Literal matches of the owner's words are a third ranking in the same fusion.
+            for i, c in indexed:
+                if c[6] in lexical_ranks:
+                    fused[i] = fused.get(i, 0.0) + 0.90 / (40.0 + lexical_ranks[c[6]] + 1)
             sem_index = getattr(self.store, "semantic", None)
             mmr_inputs = []
             rel_keys = set(result.get("relation_keys") or ())

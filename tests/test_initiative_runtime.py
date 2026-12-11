@@ -149,12 +149,12 @@ def test_interactive_calendar_create_does_not_require_timing_evidence(memory):
     )
 
 
-async def test_maintenance_model_is_priced_locally_and_rollback_compatible(memory):
+async def test_maintenance_model_saves_without_rate_and_rollback_compatible(memory):
     client = FakeClient()
     budget = await funded(memory, client)
     version, policy = await budget.policy(1)
-    with pytest.raises(ValueError, match="conservative rate"):
-        await budget.save(1, version, policy.model_copy(update={"model": "openai:unrated"}))
+    await budget.save(1, version, policy.model_copy(update={"model": "openai:unrated"}))
+    version, _ = await budget.policy(1)
     saved = await budget.save(1, version, policy.model_copy(update={"model": "kimi:test"}))
     assert (await budget.policy(1))[1].model == "kimi:test"
     async with memory.sessions() as db:
@@ -167,7 +167,7 @@ async def test_maintenance_model_is_priced_locally_and_rollback_compatible(memor
     assert status["calls"][0]["route"]["maintenance_revision"] == saved["version"]
 
 
-async def test_pending_source_resumes_when_maintenance_route_is_corrected(memory):
+async def test_unpriced_maintenance_route_still_interprets(memory):
     from app.schemas.llm import ModelSpec
 
     class ModelPolicy:
@@ -178,11 +178,8 @@ async def test_pending_source_resumes_when_maintenance_route_is_corrected(memory
     client = FakeClient()
     budget = await funded(memory, client)
     orion = Orion(Catalogue(memory.store), budget, ModelPolicy(), lambda stage: stage)
-    assert (await orion.maintenance_health(1))["status"] == "missing_rate"
-    assert (await orion.drain(memory.context()))["outcomes"][0]["status"] == "pending"
-    assert not client.calls
-    version, policy = await budget.policy(1)
-    await budget.save(1, version, policy.model_copy(update={"model": "kimi:test"}))
+    # An unpriced maintenance model is recorded at zero cost, never parked.
+    assert (await orion.maintenance_health(1))["status"] == "ready"
     assert (await orion.drain(memory.context()))["outcomes"][0]["status"] == "done"
     async with memory.sessions() as db:
         assert (await db.get(MemoryChange, source_id)).outcome == "iacon_interpreted"
@@ -354,13 +351,14 @@ async def test_attention_items_validate_sources_dedupe_and_resolve(memory, kind)
             assert not await active_items(db, 1, "speda", "ask", cutoff)
 
 
-@pytest.mark.parametrize(("message", "withdrawn"), [
-    ("Oh for gods sake. Forget I asked.", True), ("Boş ver!", True),
-    ("Never mind the agenda. Please check the schedule instead.", False),
-    ('My friend wrote "forget I asked".', False),
+@pytest.mark.parametrize("message", [
+    "Oh for gods sake. Forget I asked.", "Boş ver!", "clear it",
+    "Never mind the agenda. Please check the schedule instead.",
 ])
-async def test_withdrawal_stops_at_owner_turn_boundary(memory, message, withdrawn):
-    bits = await setup(memory, [] if withdrawn else [reply("Here is my response.")])
+async def test_every_owner_message_reaches_the_model(memory, message):
+    # A canned acknowledgement once answered "clear it" (delete the event) with 👍
+    # and did nothing. Short or dismissive, the owner's words always go to the agent.
+    bits = await setup(memory, [reply("Here is my response.")])
     runtime = MemoryRuntime(memory.store)
     bits.engine._memory_runtime = runtime
     await bits.engine._registry.register_skill(MemoryLookupSkill(runtime))
@@ -368,10 +366,8 @@ async def test_withdrawal_stops_at_owner_turn_boundary(memory, message, withdraw
         room = await bits.coordinator.create(1, CreateRoom())
         result = await send(bits, room, message)
         assert result["status"] == "succeeded"
-        assert len(bits.client.calls) == (0 if withdrawn else 1)
-        if withdrawn:
-            assert not result["calls"]
-            assert result["steps"][0]["result"] == "👍"
+        assert len(bits.client.calls) == 1
+        assert result["steps"][0]["result"] != "👍"
     finally:
         await bits.coordinator.shutdown()
 

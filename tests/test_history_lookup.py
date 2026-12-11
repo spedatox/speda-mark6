@@ -40,6 +40,9 @@ async def test_archive_uses_real_text_owner_agent_scope_and_one_shared_batch(mem
     assert result['results'][0]['source_id']==source
     assert context.memory_budget.lookup_batches==1 and lookup.offered(context)
     assert context.memory_budget.lookup_results
+    from app.config import settings
+    for _ in range(settings.memory_lookup_batches_per_turn - 1):
+        await lookup.execute({'query':'İlayda'},context)
     assert json.loads(await lookup.execute({'query':'İlayda'},context))['status'] == 'budget_exhausted'
 
 

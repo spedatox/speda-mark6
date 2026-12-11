@@ -54,8 +54,14 @@ async def setup(memory, handler):
 
 async def test_kimi_actual_answer_loop_tool_receipts_and_reload(memory):
     seen = []
+    audits = []
     def handler(request):
         body = json.loads(request.content)
+        if "You audit one reply" in json.dumps(body["messages"][:1]):
+            # The end-of-turn promise check: a reply with nothing promised passes.
+            audits.append(body)
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text=chat_events(reasoning=False))
         seen.append(body)
         if len(seen) == 1:
             assert body["thinking"] == {"type": "enabled"}
@@ -82,6 +88,7 @@ async def test_kimi_actual_answer_loop_tool_receipts_and_reload(memory):
         next_context = await bits.turns.start(db, ChatRequest(message="Continue.", session_id=context.session_id))
         _ = [value async for value in bits.turns.stream(next_context)]
     assert len(seen) == 3
+    assert len(audits) == 2  # one promise check per owner turn
     await bits.client.close()
 
 

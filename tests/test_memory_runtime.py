@@ -54,16 +54,20 @@ async def test_ambiguous_alias_is_not_merged(memory):
     assert packet.ambiguities
 
 
-async def test_one_lookup_batch_shared_across_registry_calls(memory):
+async def test_a_turn_may_retry_lookups_up_to_its_configured_count(memory):
+    # One lookup per turn stopped the retry that would have found the snow-day
+    # conversation. Retries are counted and bounded, not refused after the first.
     await memory.seed("Nora enjoys hiking.", title="Nora", aliases=("Nora",))
     runtime = MemoryRuntime(memory.store)
     skill = MemoryLookupSkill(runtime)
     ctx = memory.context("Nora")
     first = json.loads(await skill.execute({"query": "Nora"}, ctx))
     second = json.loads(await skill.execute({"query": "Nora hiking"}, ctx))
-    assert first["evidence"]
-    assert not second["evidence"]
-    assert ctx.memory_budget.lookup_batches == 1
+    assert first["evidence"] and second.get("status") != "budget_exhausted"
+    assert ctx.memory_budget.lookup_batches == 2
+    for _ in range(runtime.lookup_batches - 2):
+        await skill.execute({"query": "Nora"}, ctx)
+    assert json.loads(await skill.execute({"query": "Nora"}, ctx))["status"] == "budget_exhausted"
 
 
 async def test_timeout_cancels_read_instead_of_leaving_work_running(memory):
@@ -144,7 +148,7 @@ async def test_default_automatic_deadlines_respect_the_remaining_turn_budget(mem
         packet = await runtime.prepare(memory.context())
         assert packet.status not in {'unavailable', 'deadline'}
     limited = memory.context()
-    limited.memory_budget.elapsed_seconds = 11.9
+    limited.memory_budget.elapsed_seconds = runtime.turn_seconds - 0.1
     await runtime.prepare(limited)
     # Each read keeps a freshness-check reserve: min(300 ms, half the remaining time).
     assert budgets == pytest.approx([3.7, 3.7, 0.05])

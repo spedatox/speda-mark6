@@ -58,26 +58,6 @@ def conversation_content(context):
     return result
 
 
-def withdrawal_reply(context):
-    """Recognize a standalone withdrawal on a fresh, direct owner turn."""
-    if (context.triggered_by != "user" or context.parent_step_id or context.model_call_index
-            or context.system_prompt or context.task_role != "interactive"):
-        return None
-    for msg in reversed(context.conversation_history):
-        raw = source_text(msg.get("content", ""))
-        if context.room_id:
-            if raw.startswith('{"recorded_room_decisions":'):
-                continue
-            raw = _owner_envelope(raw)
-            if not raw or "\n" in raw:
-                return None
-        if msg.get("role") != "user":
-            return None
-        from app.services.episodic_cortex import is_withdrawal
-        # Language-neutral acknowledgement; anything unclear goes to the model instead.
-        return "👍" if len(raw) <= 200 and is_withdrawal(raw.strip()) else None
-
-
 def planning_window(query, today):
     """Inclusive owner-local dates for common personal planning questions."""
     text = fold(query.partition("\n")[0])

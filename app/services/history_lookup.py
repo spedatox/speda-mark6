@@ -12,15 +12,16 @@ from app.models.memory_serving import MemoryChange
 from app.models.message import Message
 from app.models.session import Session
 from app.services.archive_semantic import PASSAGE_SIZE, message_text
+from app.services.owner_time import owner_iso
 
 
 async def search_archive(
     db, context, query, *, index=None, after=None, before=None, limit=6, cursor=None,
-    continuity=False, reference_ids=(), deadline=None, peer_agent=None,
+    continuity=False, reference_ids=(), deadline=None, peer_agent=None, since=None,
 ):
     """Rank text by vector similarity. Date ranges and reference IDs constrain scope."""
     query = query.strip()
-    if not (query or after or before or reference_ids):
+    if not (query or after or before or reference_ids or since):
         return {"status": "needs_query", "detail": "Supply a topic or an owner-local date range."}
     if after and before and date.fromisoformat(after) > date.fromisoformat(before):
         return {"status": "invalid_date", "detail": "The date range is reversed."}
@@ -93,6 +94,8 @@ async def search_archive(
             bound = datetime.combine(day, time.min, local_zone).astimezone(timezone.utc)
             query_scope = query_scope.where(Message.created_at >= bound if lower else Message.created_at < bound)
 
+    if since is not None:
+        query_scope = query_scope.where(Message.created_at >= since.astimezone(timezone.utc).replace(tzinfo=None))
     semantic = bool(query and not reference_ids)
     if semantic:
         from app.config import settings
@@ -122,7 +125,7 @@ async def search_archive(
         by_id = {message.id: (message, session) for message, session in rows}
         ordered_rows = [by_id[identity] for identity in spans if identity in by_id]
     elif reference_ids:
-        refs = {message_id: (start, length) for message_id, start, length in reference_ids[:4]}
+        refs = {message_id: (start, length) for message_id, start, length in reference_ids[:max(4, limit)]}
         rows = (await db.execute(query_scope.where(Message.id.in_(refs)))).all()
         by_id = {message.id: (message, session) for message, session in rows}
         ordered_rows = [by_id[identity] for identity in refs if identity in by_id]
@@ -172,7 +175,7 @@ async def search_archive(
         results.append({
             "message_id": message.id, "reference": f"message:{message.id}", "source_id": sources.get(message.id),
             "session_id": session.id, "session_title": session.title, "agent_id": speaker.get("agent_id") or session.agent_id,
-            "role": message.role, "attribution": attribution, "recorded_at": message.created_at.isoformat(),
+            "role": message.role, "attribution": attribution, "recorded_at": owner_iso(message.created_at, context.timezone),
             "text": excerpt, "offset_in_plain_text": start, "partial_message": start > 0 or start + len(excerpt) < len(text),
         })
         if len(results) > limit:

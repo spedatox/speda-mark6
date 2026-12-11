@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 import pytest
 from sqlalchemy import select
@@ -32,7 +33,7 @@ async def test_push_uses_request_database_and_records_delivery_once(memory, monk
     assert len(calls) == 1
 
 
-async def test_tool_exception_is_unknown_and_not_a_completed_error_string(memory):
+async def test_tool_exception_reaches_the_agent_as_unknown_and_never_runs_twice(memory):
     class Effect(Skill):
         name, description = 'effect', 'Fixture effect'
         input_schema = {'type':'object', 'properties':{}}
@@ -44,11 +45,9 @@ async def test_tool_exception_is_unknown_and_not_a_completed_error_string(memory
     await registry.register_skill(effect)
     context = memory.context()
     call = Block(type='tool_use', id='effect', name='effect', input={})
-    with pytest.raises(ProviderError, match='inspection'):
-        await registry.execute_recorded(call, context)
-    with pytest.raises(ProviderError, match='unknown outcome'):
-        await registry.execute_recorded(call, context)
+    first = json.loads(await registry.execute_recorded(call, context))
+    assert first['status'] == 'tool_error' and first['outcome'].startswith('unknown')
+    assert 'Check the current state' in first['next']
+    # The same call is answered from its receipt, never dispatched again.
+    assert json.loads(await registry.execute_recorded(call, context)) == first
     assert effect.calls == 1
-    async with memory.sessions() as db:
-        receipt = await db.scalar(select(ToolExecutionReceipt))
-        assert receipt.status != 'completed' and receipt.result is None

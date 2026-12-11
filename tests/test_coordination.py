@@ -119,7 +119,9 @@ async def test_direct_chat_single_call_owner_scope_and_alias(memory):
     await bits.coordinator.shutdown()
 
 
-async def test_parallel_memory_requests_keep_the_first_result_and_finish_the_turn(memory):
+async def test_parallel_memory_requests_keep_the_first_result_and_finish_the_turn(memory, monkeypatch):
+    from app.config import settings as _settings
+    monkeypatch.setattr(_settings, 'memory_lookup_batches_per_turn', 1)  # exercises exhaustion itself
     import json
 
     from app.services.memory_runtime import MemoryRuntime

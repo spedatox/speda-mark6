@@ -206,9 +206,7 @@ class MemoryStore:
             source = sources.get(section.source_id)
             if not source or source.content[section.start:section.end] != section.text:
                 raise ValueError("Serving text must be an exact owner-scoped source span")
-            expected = {"owner": "owner_statement", "canonical": "canonical_record",
-                        "quoted": "quoted_material", "action": "agent_action",
-                        "transcript": "conversation_transcript"}[source.source_role]
+            expected = SOURCE_ATTRIBUTION[source.source_role]
             if section.attribution != expected:
                 raise ValueError("Source authority cannot be promoted by a projection")
             if not source.provenance.get("eligible_for_context", True) and not (
@@ -441,7 +439,10 @@ class MemoryStore:
                 ).order_by(IaconWork.updated_at.desc(), IaconWork.id).limit(12))).scalars().all()
             recent_ids = set()
             lexical_ranks = {}
-            if self.semantic.enabled and not semantic_complete and terms and not source_ids:
+            # Exact words run beside meaning, never only as its fallback: a formal
+            # notice signed 'Rektör' is far from 'rector's message' in a small
+            # embedding space and a literal match in the owner's own words.
+            if self.semantic.enabled and terms and not source_ids:
                 lexical_units = await self._search(db, MemoryServingUnit, "units", context.user_id, terms, limit)
                 lexical_sources = await self._search(db, MemoryChange, "sources", context.user_id, terms, limit)
                 units.extend(lexical_units)
@@ -890,10 +891,16 @@ def scoped_sections(unit, dependencies):
     return result
 
 
+# One authority per source role. A second, shorter copy of this map once lacked
+# "action", so any agent-recorded source in a search result failed the whole read.
+SOURCE_ATTRIBUTION = {"owner": "owner_statement", "canonical": "canonical_record",
+                      "quoted": "quoted_material", "action": "agent_action",
+                      "transcript": "conversation_transcript"}
+
+
 def exact_sections(source: MemoryChange, *, max_chars=1400) -> list[EvidenceSection]:
     """Paragraph spans; oversized paragraphs remain clearly labeled source fragments."""
-    attribution = {"owner": "owner_statement", "canonical": "canonical_record",
-                   "quoted": "quoted_material"}[source.source_role]
+    attribution = SOURCE_ATTRIBUTION[source.source_role]
     result = []
     boundaries = [0]
     offset = 0

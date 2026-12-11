@@ -42,7 +42,9 @@ async def test_retirement_between_review_and_apply(memory):
     assert (await Catalogue(memory.store).get(1, row["id"]))["version"] == 1
 
 
-async def test_retained_lookup_and_saved_packet_after_withdrawal(memory):
+async def test_retained_lookup_and_saved_packet_after_withdrawal(memory, monkeypatch):
+    from app.config import settings as _settings
+    monkeypatch.setattr(_settings, 'memory_lookup_batches_per_turn', 1)  # exercises exhaustion itself
     row, command = await preference(memory, "Vermilion glaze")
     runtime = MemoryRuntime(memory.store)
     skill = MemoryLookupSkill(runtime, catalogue=Catalogue(memory.store))
