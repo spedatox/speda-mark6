@@ -71,3 +71,20 @@ def test_read_preloading_ranks_by_meaning_not_words(monkeypatch):
              {'name': 'weather', 'description': 'Current weather forecast.'}]
     assert registry._semantic_reads('Uyku düzeni birazzzz bozuldu', tools) == ['health_data']
     assert registry._semantic_reads('', tools) == []
+
+
+async def test_live_whereabouts_sit_beside_the_calendar_so_plans_are_weighed_not_assumed():
+    class Places:
+        async def context_data(self, context):
+            return {"owner_location": "At Yurt (dorm) (~12 m from its saved point).",
+                    "device_area_label": "Çalışkanlar Mahallesi", "accuracy_m": 9}
+
+    registry = FakeRegistry({'speda': ['mcp_google_calendar_calendar_list_events_ab12', 'known_places']})
+    registry._skills = {'known_places': Places()}
+    text = await Situation(registry).snapshot(ctx('speda'))
+    assert 'At Yurt (dorm)' in text and 'MIS 215' in text
+    assert text.index('At Yurt') < text.index('MIS 215')  # where they are, before what was planned
+    assert 'not proof of attendance' in text
+    unauthorized = FakeRegistry({'friday': ['mcp_google_calendar_calendar_list_events_ab12']})
+    unauthorized._skills = {'known_places': Places()}
+    assert 'Yurt' not in await Situation(unauthorized).snapshot(ctx('friday'))

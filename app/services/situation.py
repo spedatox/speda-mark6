@@ -22,7 +22,7 @@ MAX_CHARS = 2500
 def _reads(now):
     start = now.astimezone(timezone.utc).replace(microsecond=0)
     return (
-        ("calendar_list_events", "next 36 hours of calendar",
+        ("calendar_list_events", "calendar for the next 36 hours (plans, not proof of attendance)",
          {"time_min": start.isoformat().replace("+00:00", "Z"),
           "time_max": (start + timedelta(hours=36)).isoformat().replace("+00:00", "Z"), "max_results": 15}),
         ("health_data", "last 7 days of sleep, steps and exercise",
@@ -63,6 +63,27 @@ class Situation:
         self.cache[key] = (monotonic(), text)
         return text
 
+    async def _whereabouts(self, context):
+        """Where the live location puts the owner among their saved places, if it was shared."""
+        skill = getattr(self.registry, "_skills", {}).get("known_places")
+        if skill is None or not self._authorized(context, "known_places"):
+            return None
+        try:
+            async with asyncio.timeout(READ_SECONDS):
+                packet = await skill.context_data(context)
+        except Exception as exc:
+            logger.info("situation_read_skipped", extra={"request_id": context.request_id, "tool": "known_places",
+                                                         "reason": getattr(exc, "code", type(exc).__name__)})
+            return None
+        if not packet:
+            return None
+        lines = [packet.get("owner_location", "")]
+        if packet.get("device_area_label"):
+            lines.append(f"Device area: {packet['device_area_label']}")
+        if packet.get("accuracy_m") is not None:
+            lines.append(f"Accuracy: ~{packet['accuracy_m']} m")
+        return "\n".join(line for line in lines if line)
+
     async def snapshot(self, context) -> str:
         """A compact <now> block, or "" when nothing could be read."""
         try:
@@ -71,8 +92,12 @@ class Situation:
             zone = timezone.utc
         now = datetime.now(zone)
         reads = _reads(now)
-        results = await asyncio.gather(*(self._read(context, original, args) for original, _, args in reads))
+        where, *results = await asyncio.gather(self._whereabouts(context),
+                                               *(self._read(context, original, args) for original, _, args in reads))
         parts = [f"Local time: {now.strftime('%A %Y-%m-%d %H:%M')} ({context.timezone})"]
+        if where:
+            # Evidence of where the owner is comes first; the calendar only says what was planned.
+            parts.append(f"## where the owner is right now (live location)\n{where}")
         for (original, label, _), text in zip(reads, results):
             if text:
                 parts.append(f"## {label}\n{text}")
