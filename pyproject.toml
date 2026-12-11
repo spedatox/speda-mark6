@@ -31,6 +31,7 @@ dependencies = [
     "psutil>=6.0",
     "numpy>=1.26.0",
     "fastembed>=0.6.0",
+    "lingua-language-detector>=2.1.0",
 ]
 
 [project.optional-dependencies]

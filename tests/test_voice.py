@@ -89,3 +89,16 @@ async def test_transcription_silence_and_real_duration_validation(memory,tmp_pat
     with pytest.raises(CoordinationError): await voice.listen(1,b'not wav')
     assert len(calls)==1
     await bits.coordinator.shutdown()
+
+
+async def test_elevenlabs_hears_turkish_numbers_in_turkish_under_an_english_toggle(memory,tmp_path,monkeypatch):
+    bits,voice,budget=await service(memory,tmp_path); await enable(budget)
+    calls=[]
+    async def transport(method,url,**kwargs): calls.append(kwargs); return 200,b'ID3fixture-audio'
+    monkeypatch.setattr('app.services.voice.request_bytes',transport)
+    await voice.speak(1,SpeakRequest(text='Kritik uyarı: 7. günü geçmeden iptal etmezsen otomatik ücret çekiyorlar.',
+        voice='elevenlabs:eleven_v4:fixturevoice',locale='en-US'))
+    payload=calls[-1]['json']
+    assert payload['language_code']=='tr'
+    assert payload['text']=='Kritik uyarı: yedinci günü geçmeden iptal etmezsen otomatik ücret çekiyorlar.'
+    await bits.coordinator.shutdown()

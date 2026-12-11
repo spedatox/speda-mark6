@@ -12,7 +12,7 @@ from urllib.parse import quote
 from sqlalchemy import select,update
 from app.models.voice import VoicePreference,SpeechAttempt
 from app.models.user import User
-from app.services.speech_text import strip_for_speech,build_ssml,parse_voice_ref,MAX_CHARS
+from app.services.speech_text import prepare_for_speech,build_ssml,parse_voice_ref,MAX_CHARS
 from app.services.coordination_budget import CoordinationError,digest
 from app.services.remote_tools import request_bytes
 
@@ -144,7 +144,9 @@ class Voice:
         resolved=await self.resolve(owner,body.agent_id,body.voice,body.locale)
         p,m,n=resolved['provider'],resolved['model'],resolved['name']
         if p not in self.providers(): raise CoordinationError('voice_unconfigured','The selected voice provider is not configured',503)
-        spoken=strip_for_speech(body.text,resolved['locale'])
+        # The voice follows the requested locale, so one reply keeps one voice;
+        # what the provider is told about language follows the text itself.
+        spoken,language=await asyncio.to_thread(prepare_for_speech,body.text,resolved['locale'])
         if not spoken or len(spoken)>MAX_CHARS: raise CoordinationError('voice_text','Speech text must contain 1 to 3000 characters',422)
         if p=='azure':
             region=self.config.azure_speech_region
@@ -157,17 +159,17 @@ class Voice:
         elif p=='openai':
             url='https://api.openai.com/v1/audio/speech'
             payload={'model':m,'voice':n,'input':spoken,'response_format':'mp3'}
-            if m.startswith('gpt-4o-mini-tts'): payload['instructions']='Speak naturally in '+resolved['locale']+'.'
+            if m.startswith('gpt-4o-mini-tts'): payload['instructions']='Speak naturally in '+language+'.'
             kwargs={'headers':{'Authorization':'Bearer '+self.config.openai_api_key},'json':payload}
             units=len(json.dumps(payload,ensure_ascii=False).encode())*8  # Conservative input plus generated-audio ceiling per character.
         else:
             url='https://api.elevenlabs.io/v1/text-to-speech/'+quote(n,safe='')
             payload={'text':spoken,'model_id':m}
             if resolved['settings']: payload['voice_settings']=resolved['settings']
-            if m!='eleven_multilingual_v2': payload['language_code']=resolved['locale'].split('-')[0]
+            if m!='eleven_multilingual_v2': payload['language_code']=language.split('-')[0]
             kwargs={'headers':{'xi-api-key':self.config.elevenlabs_api_key},'params':{'output_format':'mp3_44100_128'},'json':payload}
             units=len(spoken.encode())
-        speech_input={'kind':'tts','resolved':resolved,'spoken':spoken}
+        speech_input={'kind':'tts','resolved':resolved,'spoken':spoken,'language':language}
         if cache_scope is not None:
             # A later automation firing has its own receipt, even if its reply
             # repeats earlier text whose cached audio has since expired.
