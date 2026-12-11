@@ -25,6 +25,9 @@ MAX_OBSERVATION_BYTES = 1024
 # Attributable signals: Igor blocks the named source at the host before reporting.
 BLOCKABLE = {"ssh_brute_force", "http_brute_force"}
 MAX_OFFENDERS = 8
+# A monitoring gap is reported only once it has lasted this long. One slow read (a
+# cold page cache makes the journal query outlast its timeout) is not blindness.
+VISIBILITY_GRACE = 300
 SSH_PATTERN = r"^(Failed (password|publickey|keyboard-interactive(/pam)?|none) for |Invalid user )"
 SSH_SOURCE = re.compile(r"([0-9a-fA-F:.]+) port [0-9]+(?: ssh2(?:: [^\n]*)?| \[preauth\])?")
 DEFAULTS = {
@@ -283,11 +286,37 @@ class Outbox:
         logger.info("Queued %s (%s)", signal, identity)
 
 
+class Gaps:
+    """Hold back visibility gaps until they persist; every attack finding passes at once."""
+
+    def __init__(self, grace=VISIBILITY_GRACE):
+        self.grace = grace
+        self.since = {}
+
+    def sustained(self, observations, now):
+        passed, open_gaps = [], set()
+        for item in observations:
+            if not item:
+                continue
+            if item.signal.endswith("_visibility"):
+                open_gaps.add(item.signal)
+                started = self.since.setdefault(item.signal, now)
+                if started == now:
+                    logger.warning("%s: input gap began; reported if it lasts %ss", item.signal, self.grace)
+                if now - started < self.grace:
+                    continue
+            passed.append(item)
+        for signal in set(self.since) - open_gaps:
+            logger.info("%s: input gap closed after %ss", signal, now - self.since.pop(signal))
+        return passed
+
+
 def collect(args, limits, ingress, now):
     try:
         ssh, clipped = ssh_counts(args.ssh_unit, now)
         yield from offenders("ssh_brute_force", ssh, now, limits["ssh_per_ip"], limits["ssh_total"])
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("SSH journal read failed: %s", type(exc).__name__)
         clipped = True
     if clipped:
         yield Observation("ssh_visibility", now, 1, 1, WINDOW)
@@ -341,9 +370,11 @@ def main():
         return int(bool(gaps))
     outbox = Outbox(args.inbox, args.state / "cooldown.json", limits["cooldown_seconds"])
     logger.info("Watching %s, %s, and %s", args.ssh_unit, args.caddy_log, args.interface)
+    gaps = Gaps()
     while True:
         start = time.monotonic()
-        for observation in collect(args, limits, ingress, int(time.time())):
+        now = int(time.time())
+        for observation in gaps.sustained(collect(args, limits, ingress, now), now):
             if observation:
                 try:
                     outbox.publish(observation)

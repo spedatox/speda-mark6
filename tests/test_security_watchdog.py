@@ -67,6 +67,19 @@ def test_ingress_requires_consecutive_samples_and_handles_counter_reset():
     assert ingress.observe((60, 3, 8000, 1400), 150, limits) == []
 
 
+def test_one_slow_read_is_not_reported_but_a_lasting_gap_is():
+    gaps = watchdog.Gaps(grace=300)
+    gap = lambda now: watchdog.Observation("ssh_visibility", now, 1, 1, 60)
+    attack = watchdog.Observation("ssh_brute_force", 1000, 30, 12, 60, "203.0.113.9")
+    # A cold-cache journal read outlasts its timeout once, then recovers: nothing is reported.
+    assert gaps.sustained([gap(1000), attack, None], 1000) == [attack]
+    assert gaps.sustained([], 1010) == []
+    # The next gap starts its own clock and is reported only once it has lasted the grace period.
+    assert gaps.sustained([gap(2000)], 2000) == []
+    assert gaps.sustained([gap(2290)], 2290) == []
+    assert [o.signal for o in gaps.sustained([gap(2300)], 2300)] == ["ssh_visibility"]
+
+
 @pytest.mark.parametrize("provider_available", [True, False])
 async def test_outbox_replay_orion_assessment_and_owner_warning(tmp_path, memory, provider_available):
     inbox = tmp_path / "security-inbox"
