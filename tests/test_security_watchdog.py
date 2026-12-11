@@ -186,37 +186,91 @@ def test_brute_force_names_every_source_with_its_own_cooldown(tmp_path):
     assert len(list(inbox.glob("*.json"))) == 2
 
 
-async def test_brute_force_is_blocked_before_the_owner_hears_about_it(tmp_path, memory):
+async def run_attacks(tmp_path, memory, attacks, reply):
+    """Publish brute-force observations, let damage control contain them, and return what reached Telegram."""
     protocol = DamageControl(tmp_path / "incidents.sqlite3")
     protocol.security_inbox.mkdir()
-    observation = watchdog.Observation("ssh_brute_force", int(time.time()), 40, 12, 60, "203.0.113.9")
-    watchdog.Outbox(protocol.security_inbox, tmp_path / "cooldown.json", 900).publish(observation)
+    outbox = watchdog.Outbox(protocol.security_inbox, tmp_path / "cooldown.json", 900)
+    for address, count in attacks:
+        outbox.publish(watchdog.Observation("ssh_brute_force", int(time.time()), count, 12, 60, address))
     protocol.import_security_incidents()
     async with memory.sessions() as db, db.begin():
         db.add(TelegramOwner(user_id=1, sender_id=99))
         db.add(TelegramLink(user_id=1, agent_id="speda", chat_id=99))
-    order = []
+    blocked = []
     async def responder(facts):
-        order.append("blocked")
         from app.services.security_response import block_report
-        return block_report(facts, {"status": "ok", "changed": True, "until": 1_800_000_000})
-    async def telegram(*args):
-        order.append("reported")
-        return {"message_id": 5}
+        blocked.append(facts["source_ip"])
+        return block_report(facts, reply)
     model = AsyncMock(side_effect=AssertionError("Containment needs no model"))
     orchestrator = AgentOrchestrator(None, SimpleNamespace(create_message=model), None)
     orchestrator.security_response = responder
     deliveries = SimpleNamespace(sessions=memory.sessions, config=SimpleNamespace(telegram_owner_id=99),
-                                 telegram=AsyncMock(side_effect=telegram), token=lambda _: "test")
+                                 telegram=AsyncMock(return_value={"message_id": 5}), token=lambda _: "test")
     task = asyncio.create_task(protocol.run(orchestrator.analyse_incident, deliveries))
     try:
         async with asyncio.timeout(3):
-            while "reported" not in order:
+            while True:
+                with protocol.journal.connect() as db:
+                    open_rows = db.execute("SELECT COUNT(*) FROM incidents WHERE status IN "
+                                           "('pending','analysing','ready','sending')").fetchone()[0]
+                if len(blocked) == len(attacks) and not open_rows:
+                    break
                 await asyncio.sleep(0.01)
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    assert order == ["blocked", "reported"]
+    return protocol, deliveries, [call.args[2]["text"] for call in deliveries.telegram.await_args_list]
+
+
+OK_BLOCK = {"status": "ok", "changed": True, "until": 1_800_000_000}
+
+
+async def test_an_ordinary_blocked_attack_waits_for_orions_daily_report(tmp_path, memory):
+    protocol, deliveries, pages = await run_attacks(tmp_path, memory, [("203.0.113.9", 40)], OK_BLOCK)
+    assert pages == []  # blocked and ordinary: no page now
+    with protocol.journal.connect() as db:
+        row = db.execute("SELECT status, analysis FROM incidents").fetchone()
+    assert row["status"] == "held" and row["analysis"].startswith("Blocked 203.0.113.9 at the host firewall until")
+
+    voice = AsyncMock(return_value=LLMMessage([Block(type="text", text="A quiet watch, mostly.")], "end_turn"))
+    orchestrator = AgentOrchestrator(None, SimpleNamespace(create_message=voice), None)
+    assert await protocol.send_digest(orchestrator.write_security_digest, deliveries) == {"sent": True, "blocked": 1}
     text = deliveries.telegram.await_args.args[2]["text"]
-    assert text.splitlines()[1].startswith("Blocked 203.0.113.9 at the host firewall until")
-    assert "40 failed SSH logins in 60s" in text and deliveries.telegram.await_count == 1
+    assert text == "Orion · Daily security report\nA quiet watch, mostly."
+    sent = json.loads(voice.await_args.kwargs["messages"][0]["content"])
+    assert sent[0]["source_ip"] == "203.0.113.9" and sent[0]["outcome"].startswith("Blocked 203.0.113.9")
+    assert voice.await_args.kwargs["agent_id"] == "orion" and voice.await_args.kwargs["tools"] == []
+    # Reported once: the next day's report has nothing to repeat.
+    assert await protocol.send_digest(orchestrator.write_security_digest, deliveries) == {"sent": False, "blocked": 0}
+
+
+async def test_the_daily_report_still_arrives_in_plain_facts_without_a_model(tmp_path, memory):
+    protocol, deliveries, _ = await run_attacks(tmp_path, memory, [("203.0.113.9", 40)], OK_BLOCK)
+    async def offline(records):
+        raise RuntimeError("provider offline")
+    assert (await protocol.send_digest(offline, deliveries))["sent"] is True
+    text = deliveries.telegram.await_args.args[2]["text"]
+    assert "plain facts" in text and "- Blocked 203.0.113.9 at the host firewall" in text
+
+
+async def test_a_failed_daily_send_keeps_the_blocks_for_the_next_report(tmp_path, memory):
+    protocol, deliveries, _ = await run_attacks(tmp_path, memory, [("203.0.113.9", 40)], OK_BLOCK)
+    deliveries.telegram.side_effect = RuntimeError("telegram down")
+    async def write(records):
+        return "report"
+    with pytest.raises(RuntimeError):
+        await protocol.send_digest(write, deliveries)
+    with protocol.journal.connect() as db:
+        assert db.execute("SELECT status FROM incidents").fetchone()[0] == "held"
+
+
+@pytest.mark.parametrize("attacks, reply, reason", [
+    ([("203.0.113.9", 400)], OK_BLOCK, "one source at ten times its threshold"),
+    ([("203.0.113.9", 40)], {"status": "failed", "reason": "The firewall rejected the block rule."}, "not blocked"),
+    ([(f"203.0.113.{i}", 40) for i in range(1, 6)], OK_BLOCK, "a surge of sources within the hour"),
+])
+async def test_huge_unblocked_or_surging_attacks_page_at_once(tmp_path, memory, attacks, reply, reason):
+    _, _, pages = await run_attacks(tmp_path, memory, attacks, reply)
+    assert pages, reason
+    assert all(page.startswith("Mark VI Security Watchdog\n") for page in pages)

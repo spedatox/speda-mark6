@@ -20,7 +20,7 @@ from app.models.delivery import TelegramLink, TelegramOwner
 from app.schemas.llm import ProviderError
 from app.security_watchdog import MAX_OBSERVATION_BYTES, Observation
 from app.services.incident_details import clean_message, explain, log_details, stack_locations
-from app.services.security_response import handled_first
+from app.services.security_response import BLOCKABLE, handled_first
 
 logger = logging.getLogger(__name__)
 _reporting = ContextVar("damage_control_reporting", default=False)
@@ -28,6 +28,11 @@ _identifier = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,79}")
 _trace_id = re.compile(r"[a-f0-9-]{32,36}")
 _service_name = re.compile(r"speda(?:-[a-z0-9]+)*|onyx-app|yanki(?:-pot-provider)?")
 _release_check = re.compile(r"speda-pg-(?:restore|app-check)-[a-f0-9]{12}")
+# A blocked source is routine background noise for the daily report, unless the attack is
+# serious: one source far past its threshold, or many sources blocked within an hour.
+HUGE_FACTOR = 10
+SURGE_SOURCES = 5
+TELEGRAM_TEXT = 3900
 _tool_failure = re.compile(r"^(?:[a-z_]+: (?:request|lookup|search) failed|"
                            r"Document generation failed|Delivery failed|The browser could not load that page)")
 
@@ -140,6 +145,7 @@ class IncidentJournal:
         with self.connect() as db:
             active = list(db.execute("SELECT id FROM incidents WHERE status='active'"))
             db.execute("UPDATE incidents SET status='unknown' WHERE status='sending'")
+            db.execute("UPDATE incidents SET status='held' WHERE status='digesting'")
             db.execute("UPDATE incidents SET status='ready', analysis=? WHERE status='analysing'",
                        ("Model analysis was interrupted. The recorded observations follow.",))
         for row in active:
@@ -359,7 +365,12 @@ class DamageControl(logging.Handler):
                            'error_type': type(exc).__name__})
             outcome = (f"Automatic block unconfirmed ({type(exc).__name__}); {facts['source_ip']} may not "
                        f"be blocked. {facts['summary']}")
-        self.journal.transition(identity, 'analysing', 'ready', analysis=outcome)
+        if self.routine(facts, outcome):
+            # Handled and ordinary: the owner reads it in Orion's daily report, not as a page now.
+            self.journal.transition(identity, 'analysing', 'held', analysis=str(outcome))
+            logger.info('security_block_held_for_digest', extra={'incident_id': identity})
+            return
+        self.journal.transition(identity, 'analysing', 'ready', analysis=str(outcome))
         with self.journal.connect() as db:
             ready = db.execute('SELECT * FROM incidents WHERE id=?', (identity,)).fetchone()
         await self.process(ready, analyse, deliveries)
@@ -368,6 +379,82 @@ class DamageControl(logging.Handler):
                 await deliveries.security_fallback(identity, {**facts, 'summary': outcome})
             except Exception:
                 logger.warning('security_push_unconfirmed', extra={'incident_id': identity})
+
+    def routine(self, facts, outcome):
+        """A confirmed block of an ordinary attack. Anything unblocked, huge or part of a surge pages now."""
+        if not getattr(outcome, 'blocked', False):
+            return False
+        count, threshold = facts.get('count'), facts.get('threshold')
+        if type(count) is int and type(threshold) is int and threshold > 0 and count >= HUGE_FACTOR * threshold:
+            return False
+        events = sorted(BLOCKABLE)
+        with self.journal.connect() as db:
+            recent = db.execute(f"""SELECT COUNT(*) FROM incidents WHERE timestamp >= ?
+                AND status IN ('held', 'digesting', 'sending', 'sent', 'unknown', 'ready')
+                AND json_extract(facts, '$.event') IN ({','.join('?' * len(events))})""",
+                (time.time() - 3600, *events)).fetchone()[0]
+        return recent < SURGE_SOURCES - 1
+
+    async def owner_chat(self, deliveries):
+        """The owner's verified Telegram chat, or None when the route is not trustworthy."""
+        async with deliveries.sessions() as db:
+            principal = await db.get(TelegramOwner, 1)
+            link = await db.get(TelegramLink, (1, "speda"))
+        configured_owner = deliveries.config.telegram_owner_id
+        if (not principal or not link or link.chat_id != principal.sender_id
+                or (configured_owner and configured_owner != principal.sender_id)
+                or not deliveries.token("speda")):
+            return None
+        return link.chat_id
+
+    async def send_digest(self, write, deliveries):
+        """Orion's daily account of the sources he blocked. n8n calls this; it never schedules."""
+        with self.journal.connect() as db:
+            rows = db.execute("SELECT * FROM incidents WHERE status='held' ORDER BY timestamp, id LIMIT 200").fetchall()
+            ids = [row['id'] for row in rows]
+            if ids:
+                db.execute(f"UPDATE incidents SET status='digesting' WHERE status='held' AND id IN ({','.join('?' * len(ids))})", ids)
+        if not rows:
+            return {'sent': False, 'blocked': 0}
+        records = [{**json.loads(row['facts']), 'outcome': row['analysis'],
+                    'observed_at': datetime.fromtimestamp(row['timestamp'], timezone.utc).isoformat(timespec='seconds')}
+                   for row in rows]
+
+        def release(status, remote_id=None):
+            with self.journal.connect() as db:
+                db.execute(f"UPDATE incidents SET status=?, telegram_message_id=COALESCE(?, telegram_message_id) "
+                           f"WHERE status='digesting' AND id IN ({','.join('?' * len(ids))})", (status, remote_id, *ids))
+
+        try:
+            async with asyncio.timeout(90):
+                text = (await write(records)).strip()
+            if not text:
+                raise ValueError('empty report')
+        except Exception as exc:
+            # The report still goes out in plain facts when Orion's model is unavailable.
+            logger.warning('security_digest_voice_unavailable', extra={'error_type': type(exc).__name__})
+            text = "Sources I blocked since my last report (plain facts; my voice is unavailable right now):\n" + "\n".join(
+                f"- {record['outcome']}" for record in records)
+        try:
+            chat = await self.owner_chat(deliveries)
+            if chat is None:
+                raise ValueError('Owner Telegram route is unavailable')
+            result = await deliveries.telegram("speda", "sendMessage", {"chat_id": chat,
+                "text": ("Orion · Daily security report\n" + text)[:TELEGRAM_TEXT]})
+            remote_id = result.get("message_id") if isinstance(result, dict) else None
+            if type(remote_id) is not int:
+                raise ValueError("Telegram did not return a message ID")
+        except ProviderError as exc:
+            if exc.code in {"telegram_throttled", "remote_not_dispatched"}:
+                release('held')
+                return {'sent': False, 'blocked': len(rows), 'retry': True}
+            release('unknown')
+            raise
+        except Exception:
+            release('held')
+            raise
+        release('sent', remote_id)
+        return {'sent': True, 'blocked': len(rows)}
 
     async def process(self, row, analyse, deliveries):
         identity = row["id"]

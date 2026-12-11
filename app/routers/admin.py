@@ -22,6 +22,17 @@ async def drain_memory(request: Request):
     validate_n8n_secret(request)
     return await request.app.state.chat_turns.recover()
 
+@router.post("/security/digest")
+async def security_digest(request: Request):
+    """Orion's daily security report of the sources he blocked. Called by n8n's daily schedule."""
+    from app.services.n8n import validate_n8n_secret
+    validate_n8n_secret(request)
+    protocol = request.app.state.damage_control
+    if protocol is None:
+        return {"sent": False, "blocked": 0, "reason": "damage_control_disabled"}
+    return await protocol.send_digest(request.app.state.orchestrator.write_security_digest,
+                                      request.app.state.deliveries)
+
 MAX_AGE_SECONDS = 86400  # 24 hours
 
 

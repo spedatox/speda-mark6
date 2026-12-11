@@ -11,6 +11,15 @@ BLOCKABLE = {'security_ssh_brute_force', 'security_http_brute_force'}
 _attempts = {'security_ssh_brute_force': 'failed SSH logins', 'security_http_brute_force': 'HTTP 401 credential rejections'}
 
 
+class Contained(str):
+    """The owner-facing line, carrying whether the source is now dropped at the host."""
+
+    def __new__(cls, text, *, blocked=False):
+        line = super().__new__(cls, text)
+        line.blocked = blocked
+        return line
+
+
 def handled_first(facts):
     return facts.get('event') in BLOCKABLE and bool(facts.get('source_ip'))
 
@@ -60,8 +69,9 @@ def block_report(facts, reply):
         expiry = (datetime.fromtimestamp(until, timezone.utc).strftime('%d %b %H:%M UTC')
                   if type(until) is int else 'its policy expiry')
         already = ' (already blocked)' if reply.get('changed') is False else ''
-        return (f"Blocked {address} at the host firewall until {expiry}{already}. "
-                f"{evidence}. All SSH and web traffic from it is dropped; it has no SSH login in the past week.")
+        return Contained(f"Blocked {address} at the host firewall until {expiry}{already}. "
+                         f"{evidence}. All SSH and web traffic from it is dropped; it has no SSH login in the past week.",
+                         blocked=True)
     reason = str(reply.get('reason', ''))[:300]
     if reply.get('owner_risk'):
         return (f"Left {address} unblocked: {reason} {evidence}. "
