@@ -95,6 +95,9 @@
   "notion_oauth_redirect": {
     "label": "OAuth Redirect"
   },
+  "notion_hq_index_page": {
+    "label": "Notion HQ Index Page"
+  },
   "tavily_api_key": {
     "label": "Tavily API Key"
   },

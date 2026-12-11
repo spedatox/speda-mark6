@@ -232,6 +232,8 @@ class Settings(BaseSettings):
     notion_client_id: str = ""
     notion_client_secret: str = ""
     notion_oauth_redirect: str = "http://localhost:8000/oauth/notion/callback"
+    # Optional: the HQ Index page ID. Empty = discover the Index page through Notion search.
+    notion_hq_index_page: str = ""
     brave_search_api_key: str = ""
     alpha_vantage_api_key: str = ""
     tavily_api_key: str = ""

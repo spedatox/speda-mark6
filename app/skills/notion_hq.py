@@ -1,0 +1,319 @@
+"""Ultron's Notion headquarters, as five verbs over the HQ Index map."""
+import asyncio
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from app.services.notion_hq import DATABASES, NotionHQError, normalize_code
+from app.skills.base import Skill
+
+# Notion is an app-scoped credential connected by the owner (see NotionMCPClient.allowed_users).
+OWNER_USERS = frozenset({1})
+WRITABLE = ("lectures", "materials", "left_for_you", "journal", "observations", "open_loops",
+            "inbox", "instructors", "courses", "terms")
+
+# Tool argument -> Notion property name. An argument applies only to databases whose schema has
+# the property; anything else is refused so the model learns which fields belong where.
+FIELDS = {
+    "title": "title", "summary": "Summary", "kind": "Kind", "state": "State", "status": "Status",
+    "week": "Week", "topics": "Topics", "area": "Area", "evidence": "Evidence", "next_step": "Next Step",
+    "link": "Link", "note": "Note", "due": "Due", "code": "Code", "email": "Email", "office": "Office",
+    "teaching_style": "Teaching Style", "exam_style": "Exam Style", "academic_year": "Academic Year",
+    "season": "Season", "start": "Start", "end": "End",
+}
+DATE_PROPERTIES = ("Date", "Last Confirmed")
+CREATE_DEFAULTS = {"left_for_you": {"Status": "Unread"}, "open_loops": {"Status": "Open"},
+                   "inbox": {"Status": "Unsorted"}, "lectures": {"State": "Cleaned"},
+                   "observations": {"Status": "Active"}}
+
+_FIELD_SCHEMA = {
+    "title": {"type": "string", "maxLength": 300, "description": "Row title. Lectures: 'Week 5 — Depreciation methods'."},
+    "course_code": {"type": "string", "maxLength": 16, "description": "Course code as in the timetable, e.g. MIS243. Links the row to that course."},
+    "date": {"type": "string", "description": "ISO date (YYYY-MM-DD). Lecture date, journal date, or when an observation was last confirmed."},
+    "due": {"type": "string", "description": "ISO date the item is due (Left For You, Open Loops)."},
+    "summary": {"type": "string", "maxLength": 400, "description": "One line describing the content, scannable without opening the page."},
+    "body": {"type": "string", "maxLength": 100000, "description": "Page content in Markdown: the notes, study note, journal entry or pack itself. Written in English."},
+    "kind": {"type": "string", "description": "Materials: Compiled Notes, Cheat Sheet, Study Notes, Practice Test, Past Exam, Slides, Reading, Syllabus, Link. Left For You: Study Note, Revision Pack, Quiz, Heads-up. Journal: Session, Job, Decision, Maintenance."},
+    "state": {"type": "string", "enum": ["Raw", "Cleaned", "Studied"], "description": "Lectures only."},
+    "status": {"type": "string", "description": "Left For You: Unread, Read, Done. Open Loops: Open, Done, Dropped. Inbox: Unsorted, Filed. Observations: Active, Resolved. Courses: Active, Upcoming, Archived. Terms: Current, Upcoming, Past."},
+    "week": {"type": "integer", "minimum": 1, "maximum": 30, "description": "Lectures: week of term."},
+    "topics": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 12, "description": "Lectures: short topic tags."},
+    "area": {"type": "string", "enum": ["Weakness", "Strength", "Habit", "Instructor", "Exam Pattern"], "description": "Observations only."},
+    "evidence": {"type": "string", "maxLength": 1000, "description": "Observations: what the claim rests on."},
+    "next_step": {"type": "string", "maxLength": 500, "description": "Open Loops: the next concrete action."},
+    "link": {"type": "string", "maxLength": 2000, "description": "URL (Materials, Inbox)."},
+    "note": {"type": "string", "maxLength": 1000, "description": "Inbox: what the item is and where it should go."},
+    "code": {"type": "string", "maxLength": 16, "description": "Courses: the course code itself."},
+    "term_id": {"type": "string", "description": "Courses: page ID of the Terms row."},
+    "instructor_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Courses: page IDs of Instructors rows."},
+    "email": {"type": "string", "maxLength": 200}, "office": {"type": "string", "maxLength": 200},
+    "teaching_style": {"type": "string", "maxLength": 2000, "description": "Instructors: how they teach and what they stress."},
+    "exam_style": {"type": "string", "maxLength": 2000, "description": "Instructors: what their exams test and how."},
+    "academic_year": {"type": "string", "maxLength": 16}, "season": {"type": "string", "enum": ["Fall", "Spring", "Summer"]},
+    "start": {"type": "string", "description": "Terms: ISO start date."}, "end": {"type": "string", "description": "Terms: ISO end date."},
+}
+
+
+def _result(**data):
+    return json.dumps(data, ensure_ascii=False, default=str)
+
+
+def _brief(rows):
+    """Rows without the title duplicate and relation ID lists, which only cost tokens here."""
+    return [{"id": r["id"], "title": r["title"],
+             **{k: v for k, v in r["properties"].items()
+                if k not in {"Title", "Name"} and (k == "Topics" or not isinstance(v, list))}}
+            for r in rows]
+
+
+def _failure(error):
+    return _result(status="error", code=error.code, message=error.message)
+
+
+class _HQSkill(Skill):
+    restricted_to = frozenset({"ultron"})
+    requires_network = True
+
+    def __init__(self, hq):
+        self.hq = hq
+
+    def offered(self, context):
+        return getattr(context, "user_id", None) in OWNER_USERS
+
+    async def execute(self, args, context):
+        if getattr(context, "user_id", None) not in OWNER_USERS:
+            return _result(status="error", code="not_authorized", message="Notion HQ belongs to the owner.")
+        try:
+            return await self.run(args, context)
+        except NotionHQError as error:
+            return _failure(error)
+
+    async def run(self, args, context):
+        raise NotImplementedError
+
+    async def values(self, key, args, context, creating):
+        """Map tool arguments onto the database's own properties, refusing ones it lacks."""
+        schema = await self.hq.schema(key)
+        date_prop = next((p for p in DATE_PROPERTIES if p in schema), None)
+        mapping = {**FIELDS, "date": date_prop, "term_id": "Term", "instructor_ids": "Instructor",
+                   "course_code": "Course"}
+        values, refused = {}, []
+        for argument, prop in mapping.items():
+            if argument not in args:
+                continue
+            if prop != "title" and prop not in schema:
+                refused.append(argument)
+            elif argument == "course_code":
+                values[prop] = [(await self.hq.course(args[argument]))["id"]]
+            elif argument == "code":
+                values[prop] = normalize_code(args[argument])
+            else:
+                values[prop] = args[argument]
+        if creating:
+            if "Author" in schema:
+                values.setdefault("Author", "Ultron")
+            for prop, default in CREATE_DEFAULTS.get(key, {}).items():
+                values.setdefault(prop, default)
+            if key == "journal" and "Date" not in values:
+                values["Date"] = datetime.now(ZoneInfo(context.timezone or "UTC")).date().isoformat()
+        return values, refused
+
+
+class HQOverviewSkill(_HQSkill):
+    name = "hq_overview"
+    read_only = True
+    description = (
+        "Open Ultron HQ in Notion and return its current state in one call: the current term, this term's courses "
+        "(code, name, instructors, page IDs), unread Left For You items, open loops, unsorted inbox items and the "
+        "most recent lectures. Use it at the start of any academic work in Notion — studying, note-taking, preparing "
+        "a pack, or when the owner asks what is in the workspace — so you know the page IDs before reading or writing. "
+        "Do not use it to read note contents (use hq_read) or to search a whole database (use hq_list); grades, "
+        "attendance and dates are not here. Returns JSON with term, courses, left_for_you, open_loops, inbox and "
+        "recent_lectures, each row carrying its page id, title, summary and key properties."
+    )
+    input_schema = {"type": "object", "properties": {}, "additionalProperties": False}
+
+    async def run(self, args, context):
+        await self.hq.map()
+        newest = [{"property": "Date", "direction": "descending"}]
+        term, courses, instructors, unread, loops, inbox, lectures = await asyncio.gather(
+            self.hq.query("terms", [{"property": "Status", "select": {"equals": "Current"}}], limit=2),
+            self.hq.query("courses", [{"property": "Status", "select": {"equals": "Active"}}], limit=40),
+            self.hq.query("instructors", limit=100),
+            self.hq.query("left_for_you", [{"property": "Status", "select": {"equals": "Unread"}}], limit=15),
+            self.hq.query("open_loops", [{"property": "Status", "select": {"equals": "Open"}}], limit=15),
+            self.hq.query("inbox", [{"property": "Status", "select": {"equals": "Unsorted"}}], limit=15),
+            self.hq.query("lectures", sorts=newest, limit=8))
+        names = {item["id"]: item["title"] for item in instructors[0]}
+        active = []
+        for course in courses[0]:
+            props = course["properties"]
+            active.append({"id": course["id"], "code": props.get("Code"), "name": course["title"],
+                           "instructors": [names.get(i, i) for i in props.get("Instructor", [])],
+                           "summary": props.get("Summary"), "lectures": len(props.get("Lectures", [])),
+                           "materials": len(props.get("Materials", []))})
+        return _result(status="ok", term=_brief(term[0]), courses=sorted(active, key=lambda c: c["code"] or ""),
+                       left_for_you=_brief(unread[0]), open_loops=_brief(loops[0]), inbox=_brief(inbox[0]),
+                       recent_lectures=_brief(lectures[0]))
+
+
+class HQListSkill(_HQSkill):
+    name = "hq_list"
+    read_only = True
+    description = (
+        "List rows of one Ultron HQ database in Notion with structured filters: lectures, materials, left_for_you, "
+        "courses, instructors, terms, journal, observations, open_loops or inbox. Use it to find the right page "
+        "before reading or updating it — a course's lectures or past exams, everything still Raw, unread study "
+        "notes, active observations — and read each row's one-line summary to choose. Do not use it to read page "
+        "contents (use hq_read) or for an at-a-glance status (use hq_overview). Returns JSON rows with page id, "
+        "title, summary and properties, newest first, plus next_cursor when more rows exist."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "database": {"type": "string", "enum": list(DATABASES)},
+            "course_code": _FIELD_SCHEMA["course_code"],
+            "status": {"type": "string", "description": "Exact Status value to match."},
+            "state": {"type": "string", "enum": ["Raw", "Cleaned", "Studied"]},
+            "kind": {"type": "string", "description": "Exact Kind value to match."},
+            "area": {"type": "string", "enum": ["Weakness", "Strength", "Habit", "Instructor", "Exam Pattern"]},
+            "since": {"type": "string", "description": "ISO date; only rows dated (or last edited) on or after it."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            "cursor": {"type": "string", "description": "next_cursor from the previous call."},
+        },
+        "required": ["database"],
+        "additionalProperties": False,
+    }
+
+    async def run(self, args, context):
+        key = args["database"]
+        schema = await self.hq.schema(key)
+        filters = []
+        for argument, prop in (("status", "Status"), ("state", "State"), ("kind", "Kind"), ("area", "Area")):
+            if argument in args:
+                if prop not in schema:
+                    return _result(status="invalid_arguments", reason=f"{key} has no {prop}.")
+                filters.append({"property": prop, "select": {"equals": args[argument]}})
+        if "course_code" in args:
+            course = await self.hq.course(args["course_code"])
+            prop = "Course" if "Course" in schema else None
+            if key == "courses":
+                filters.append({"property": "Code", "rich_text": {"equals": normalize_code(args["course_code"])}})
+            elif prop:
+                filters.append({"property": prop, "relation": {"contains": course["id"]}})
+            else:
+                return _result(status="invalid_arguments", reason=f"{key} is not linked to courses.")
+        dated = next((p for p in ("Date", "Due", "Last Confirmed", "Start") if p in schema), None)
+        if "since" in args:
+            filters.append({"property": dated, "date": {"on_or_after": args["since"]}} if dated else
+                           {"timestamp": "last_edited_time", "last_edited_time": {"on_or_after": args["since"]}})
+        sorts = [{"property": dated, "direction": "descending"}] if dated else [
+            {"timestamp": "last_edited_time", "direction": "descending"}]
+        rows, cursor = await self.hq.query(key, filters, sorts, args.get("limit", 20), args.get("cursor"))
+        return _result(status="ok" if rows else "no_matches", database=key, rows=rows, next_cursor=cursor)
+
+
+class HQReadSkill(_HQSkill):
+    name = "hq_read"
+    read_only = True
+    description = (
+        "Read one Notion page from Ultron HQ as Markdown, with its properties: lecture notes, a cheat sheet, a study "
+        "note, a journal entry, the Index. Use it after hq_overview or hq_list gave you the page id, when you need "
+        "the actual content — to explain, quiz the owner, read notes aloud, or build a revision pack. Do not use it "
+        "to find pages (use hq_list) and do not guess page ids. Long pages come in parts: returns JSON with "
+        "properties, text from offset, and next_offset to continue, or null at the end."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "page_id": {"type": "string", "maxLength": 64},
+            "offset": {"type": "integer", "minimum": 0, "description": "Character offset; use next_offset from the previous part."},
+            "max_chars": {"type": "integer", "minimum": 1000, "maximum": 40000},
+        },
+        "required": ["page_id"],
+        "additionalProperties": False,
+    }
+
+    async def run(self, args, context):
+        from app.services.notion_hq import row
+        offset, size = args.get("offset", 0), args.get("max_chars", 15000)
+        page, (text, partial) = await asyncio.gather(self.hq.page(args["page_id"]), self.hq.markdown(args["page_id"]))
+        part = text[offset:offset + size]
+        return _result(status="ok", page=row(page), database=await self.hq.owning_database(page),
+                       text=part, offset=offset, total_chars=len(text),
+                       next_offset=offset + size if offset + size < len(text) else None,
+                       incomplete=partial or None)
+
+
+class HQCreateSkill(_HQSkill):
+    name = "hq_create"
+    description = (
+        "Create a row in one of Ultron HQ's Notion databases, with its page content in Markdown: lecture notes "
+        "(lectures), a material (materials), a study note, revision pack or quiz for the owner (left_for_you), or an "
+        "entry in your own office (journal, observations, open_loops, inbox); also courses, instructors and terms "
+        "when a new term begins. Use it whenever you take notes, leave the owner something to study, or record your "
+        "own work; always give a one-line summary and write in English. Do not use it to change an existing row "
+        "(use hq_update), and check hq_list first so you do not create a duplicate lecture. Returns JSON with the "
+        "new page id and URL, or status exists with the existing lecture's id."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {"database": {"type": "string", "enum": list(WRITABLE)}, **_FIELD_SCHEMA},
+        "required": ["database", "title"],
+        "additionalProperties": False,
+    }
+
+    async def run(self, args, context):
+        key = args["database"]
+        values, refused = await self.values(key, args, context, creating=True)
+        if refused:
+            return _result(status="invalid_arguments", reason=f"{key} has no field for: {', '.join(refused)}.")
+        if key == "lectures" and values.get("Course") and values.get("Date"):
+            existing, _ = await self.hq.query("lectures", [
+                {"property": "Course", "relation": {"contains": values["Course"][0]}},
+                {"property": "Date", "date": {"equals": values["Date"]}}], limit=1)
+            if existing:
+                return _result(status="exists", page=existing[0],
+                               hint="Add to it with hq_update (body_mode append) instead of creating another.")
+        created, _ = await self.hq.create(key, values, args.get("body", ""))
+        return _result(status="created", database=key, page=created)
+
+
+class HQUpdateSkill(_HQSkill):
+    name = "hq_update"
+    description = (
+        "Change an existing row in Ultron HQ's Notion databases: its properties (state, status, summary, topics, "
+        "instructor styles) and optionally its Markdown content, appended or replaced. Use it to mark a lecture "
+        "Studied, close an open loop, mark a study note Read, add more notes to today's lecture, or record what an "
+        "instructor's exam looked like. Do not use it for pages outside HQ's databases, which it refuses, or to "
+        "create rows (use hq_create); it never deletes child pages. Returns JSON with the updated row."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "page_id": {"type": "string", "maxLength": 64},
+            **{k: v for k, v in _FIELD_SCHEMA.items() if k != "body"},
+            "body": {"type": "string", "maxLength": 100000, "description": "Markdown to write into the page."},
+            "body_mode": {"type": "string", "enum": ["append", "replace"],
+                          "description": "append (default) adds below the existing content; replace rewrites it."},
+        },
+        "required": ["page_id"],
+        "additionalProperties": False,
+    }
+
+    async def run(self, args, context):
+        page = await self.hq.page(args["page_id"])
+        key = await self.hq.owning_database(page)
+        if key not in WRITABLE:
+            return _result(status="refused", reason="That page is not a row of an HQ database.")
+        values, refused = await self.values(key, args, context, creating=False)
+        if refused:
+            return _result(status="invalid_arguments", reason=f"{key} has no field for: {', '.join(refused)}.")
+        updated, _ = await self.hq.update(args["page_id"], key, values)
+        if args.get("body", "").strip():
+            await self.hq.write_body(args["page_id"], args["body"], args.get("body_mode", "append"))
+        return _result(status="updated", database=key, page=updated)
+
+
+def hq_skills(hq):
+    return [HQOverviewSkill(hq), HQListSkill(hq), HQReadSkill(hq), HQCreateSkill(hq), HQUpdateSkill(hq)]
