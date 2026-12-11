@@ -92,8 +92,11 @@ async def unbacked_promises(client, context, reply: str, actions: list[dict]) ->
 
 
 def enforcement_note(unbacked: list[dict]) -> str:
-    lines = "\n".join(f"- \"{re.sub(r'\\s+', ' ', item['quote'])[:200]}\" ({item.get('kind', 'promise')}): "
-                      f"{str(item.get('needs') or '')[:160]}" for item in unbacked)
+    # No backslashes inside f-string expressions: production runs Python 3.11.
+    lines = "\n".join(
+        '- "' + re.sub(r"\s+", " ", item["quote"])[:200] + '" '
+        + f"({item.get('kind', 'promise')}): {str(item.get('needs') or '')[:160]}"
+        for item in unbacked)
     return (
         "[Promise check] Your reply above said these things, but no action in this turn makes them true:\n"
         f"{lines}\n"
