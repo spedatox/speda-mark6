@@ -48,19 +48,23 @@ LIFECYCLE_JUDGE = (
 )
 REMEMBER_CATEGORIES = {"person", "organization", "place", "project", "course", "fact", "preference", "event"}
 RECLASSIFY_JUDGE = (
-    "You are cleaning up an owner's list of open items. Many entries are not open items at all. For each "
-    "entry decide one verdict. \"keep\": a real open item in the owner's life that will be over at some point "
-    "(pending, waiting, planned, booked, lost, an incident being fixed, a promise). \"refile\": lasting "
-    "knowledge that was parked here: a fact about the owner (a role, relationship, possession, where he lives), "
+    "You are putting an owner's list of open items in order. Nothing is deleted: every piece of knowledge "
+    "must end up in its right place. For each entry choose a verdict. \"keep\": a real open item in the "
+    "owner's life that will be over at some point (pending, waiting, planned, booked, lost, an incident being "
+    "fixed, a promise). \"refile\": not an open item but lasting knowledge parked here. \"bookkeeping\": the "
+    "assistant's own housekeeping rather than something in his life (records waiting to be filed or corrected, "
+    "a correction queued for another agent, a message it did not understand, a reference it could not "
+    "resolve). Whatever the verdict, list in records every piece of lasting knowledge the entry contains, so "
+    "it is filed where it belongs: a fact about the owner (a role, relationship, possession, where he lives), "
     "a person, organization, place, project or course, a preference, rule or standing instruction for how to "
-    "treat him, or a finished event. \"bookkeeping\": the assistant's own housekeeping, not something in his "
-    "life: records waiting to be filed or corrected, a correction queued for another agent, a message it did "
-    "not understand, a reference or antecedent it could not resolve. When an entry mixes a real open item "
-    "with facts, keep it. Use only what the entry says; never add facts. Reply with JSON only: "
-    '{"items": [{"record_id": "...", "verdict": "keep|refile|bookkeeping", "category": '
-    '"person|organization|place|project|course|fact|preference|event (refile only)", "title": "short stable '
-    'name (refile only)", "text": "the lasting knowledge, complete, with absolute dates (refile only)", '
-    '"reason": "<one sentence>"}]}'
+    "treat him, or a finished event. A correction batch carries the corrections themselves: file them. A kept "
+    "item that also states lasting facts keeps its open part and files the facts. An entry with no lasting "
+    "knowledge has no records. Use only what the entry says, never add facts, and use absolute dates. Where "
+    "entries repeat or correct one another, file the latest correct version once, under the same title, and "
+    "give the older entries no records for it. Reply with JSON only: "
+    '{"items": [{"record_id": "...", "verdict": "keep|refile|bookkeeping", "records": [{"category": '
+    '"person|organization|place|project|course|fact|preference|event", "title": "short stable name", '
+    '"text": "the knowledge, complete"}], "reason": "<one sentence>"}]}'
 )
 
 
@@ -330,13 +334,13 @@ class Orion:
                 "state": status, "phase": phase, "review_on": state_payload["review_on"]}
 
     async def reclassify_open_items(self, user_id, timezone_name, *, apply=False, limit=400, batch=15):
-        """One cleanup pass over the open-items list: keep, refile into memory, or close as bookkeeping.
+        """Put the open-items list in order: every piece of knowledge goes to its right place.
 
-        A dry run (the default) only reports what it would do. Applying refiles the
-        lasting knowledge under the item's own evidence first, and only then closes
-        the item as superseded, so nothing is lost if a step is refused.
+        Real open items stay open. Lasting knowledge an item carries is filed as its
+        own record under the item's evidence; an item that was only knowledge or the
+        assistant's own bookkeeping is then closed as superseded, with its history
+        kept. Nothing is deleted. A dry run (the default) only reports the plan.
         """
-        from datetime import date
         from zoneinfo import ZoneInfo
         from app.models.iacon import IaconRecord
         from app.services.model_judge import ask_json
@@ -346,87 +350,100 @@ class Orion:
                 IaconRecord.user_id == user_id, IaconRecord.kind == "state",
                 IaconRecord.status == "accepted", IaconRecord.payload["closed_on"].as_string().is_(None),
             ).order_by(IaconRecord.updated_at.desc()).limit(limit))).scalars().all()
-        by_id = {r.id: r for r in rows}
         report = {"apply": apply, "examined": len(rows), "keep": 0, "refile": 0, "bookkeeping": 0,
-                  "unjudged": 0, "failed": 0, "items": []}
+                  "records": 0, "unjudged": [], "failed": 0, "items": []}
         client = getattr(self.budget, "client", None)
         for start in range(0, len(rows), batch):
             chunk = rows[start:start + batch]
             verdict = await ask_json(client, system=RECLASSIFY_JUDGE, user_id=user_id, agent_id="orion",
-                purpose="open_item_cleanup", max_tokens=6000, timeout=120,
+                purpose="open_item_cleanup", max_tokens=8000, timeout=180,
                 payload={"today": today.isoformat(), "items": [{"record_id": r.id, "title": r.title,
                     "summary": r.payload.get("summary", ""), "status": r.payload.get("status"),
                     **({"ends_when": r.payload["ends_when"]} if r.payload.get("ends_when") else {})}
                     for r in chunk]})
             judged = {str(i.get("record_id")): i for i in (verdict or {}).get("items", []) if isinstance(i, dict)}
             for row in chunk:
-                item = judged.get(row.id)
-                choice = str((item or {}).get("verdict") or "")
-                if choice not in {"keep", "refile", "bookkeeping"} or (
-                        choice == "refile" and (item.get("category") not in REMEMBER_CATEGORIES
-                                                or not str(item.get("text") or "").strip())):
-                    report["unjudged"] += 1
+                item = judged.get(row.id) or {}
+                choice = str(item.get("verdict") or "")
+                if choice not in {"keep", "refile", "bookkeeping"}:
+                    report["unjudged"].append({"record_id": row.id, "title": row.title})
                     continue
+                records = [{"category": r["category"], "title": str(r.get("title") or row.title).strip()[:256],
+                            "text": str(r["text"]).strip()}
+                           for r in item.get("records") or [] if isinstance(r, dict)
+                           and r.get("category") in REMEMBER_CATEGORIES and str(r.get("text") or "").strip()][:8]
                 entry = {"record_id": row.id, "title": row.title, "verdict": choice,
-                         "reason": str(item.get("reason") or "")[:300]}
-                if choice == "refile":
-                    entry.update(category=item["category"], new_title=str(item.get("title") or row.title)[:256],
-                                 text=str(item["text"]).strip())
-                if apply and choice != "keep":
+                         "reason": str(item.get("reason") or "")[:300], "records": records}
+                if apply and (records or choice != "keep"):
                     try:
-                        entry["outcome"] = await self._retire_open_item(user_id, by_id[row.id], entry, today)
+                        entry["outcome"] = await self._reposition_open_item(user_id, row, entry, today)
                     except (ValueError, Conflict) as exc:
                         entry["outcome"] = {"status": "failed", "reason": str(exc)[:300]}
                         report["failed"] += 1
                         report["items"].append(entry)
                         continue
                 report[choice] += 1
-                if choice != "keep":
+                report["records"] += len(records)
+                if records or choice != "keep":
                     report["items"].append(entry)
-        logger.info("open_item_cleanup", extra={k: report[k] for k in
-            ("apply", "examined", "keep", "refile", "bookkeeping", "unjudged", "failed")})
+        logger.info("open_item_cleanup", extra={"apply": apply, "examined": report["examined"],
+            "keep": report["keep"], "refile": report["refile"], "bookkeeping": report["bookkeeping"],
+            "records": report["records"], "unjudged": len(report["unjudged"]), "failed": report["failed"]})
         return report
 
-    async def _retire_open_item(self, user_id, row, entry, today):
-        """Refile first under the item's own evidence, then close the item as superseded."""
+    async def _file_cleanup_record(self, user_id, row, index, record, mode):
+        """File one piece of an item's knowledge under the item's own evidence, once."""
         from app.models.iacon import IaconRecord
+        category, title, text = record["category"], record["title"], record["text"]
+        entity = category in {"person", "organization", "place", "project", "course"}
+        kind = {"event": "episode", "preference": "preference"}.get(category, "entity" if entity else "claim")
+        folded = fold(title)
+        async with self.sessions() as db:
+            same = [r for r in (await db.execute(select(IaconRecord).where(
+                IaconRecord.user_id == user_id, IaconRecord.status == "accepted",
+                IaconRecord.kind.in_(("entity", "claim", "preference", "episode"))).limit(5000))).scalars()
+                if fold(r.title) == folded]
+        if any(r.kind == kind and r.kind != "entity" for r in same):
+            return {"status": "already_filed", "record_id": next(r.id for r in same if r.kind == kind)}
+        known = next((r for r in same if r.kind == "entity"), None)
+        links = []
+        if known is not None:
+            # Never overwrite a known entity from a summary; attach the knowledge to it.
+            kind, payload = "claim", {"text": text[:8000], "mode": mode, "scope": "personal"}
+            links = [{"target_id": known.id, "relation": "about"}]
+        elif entity:
+            payload = {"entity_type": category, "aliases": [], "description": text[:4000]}
+        elif kind == "episode":
+            payload = {"description": text[:8000]}
+        elif kind == "preference":
+            payload = {"text": text[:8000], "mode": mode}
+        else:
+            payload = {"text": text[:8000], "mode": mode, "scope": "standing"}
+        filed = await self.catalogue.apply(user_id, Command(
+            command_id=f"cleanup:{row.id}:{row.version}:{index}", kind=kind, title=title, payload=payload,
+            evidence=row.evidence, links=links), actor="orion")
+        return {"status": "filed", "record_id": filed["id"], "kind": filed["kind"]}
+
+    async def _reposition_open_item(self, user_id, row, entry, today):
+        """File the item's knowledge first; close it only if it was never an open item."""
         from app.schemas.iacon import State
         from app.services.memory_store import capture_source
-        refiled = None
-        if entry["verdict"] == "refile":
-            async with self.sessions() as db:
-                roles = {s.source_role for s in (await db.execute(select(MemoryChange).where(
-                    MemoryChange.user_id == user_id,
-                    MemoryChange.id.in_([e["source_id"] for e in row.evidence])))).scalars()}
-                category, title, text = entry["category"], entry["new_title"], entry["text"]
-                same_name = None
-                if category in {"person", "organization", "place", "project", "course"}:
-                    folded = fold(title)
-                    same_name = next((r for r in (await db.execute(select(IaconRecord).where(
-                        IaconRecord.user_id == user_id, IaconRecord.kind == "entity",
-                        IaconRecord.status == "accepted").limit(2000))).scalars()
-                        if fold(r.title) == folded), None)
-            # An agent's account of what the owner said is relayed speech, not his own words.
-            mode = "owner_report" if roles == {"owner"} else "reported_speech"
-            links = []
-            if same_name is not None:
-                # Never overwrite a known entity from a summary; attach the knowledge to it.
-                kind, payload = "claim", {"text": text[:8000], "mode": mode, "scope": "personal"}
-                links = [{"target_id": same_name.id, "relation": "about"}]
-            elif category in {"person", "organization", "place", "project", "course"}:
-                kind, payload = "entity", {"entity_type": category, "aliases": [], "description": text[:4000]}
-            elif category == "event":
-                kind, payload = "episode", {"description": text[:8000]}
-            elif category == "preference":
-                kind, payload = "preference", {"text": text[:8000], "mode": mode}
-            else:
-                kind, payload = "claim", {"text": text[:8000], "mode": mode, "scope": "standing"}
-            refiled = await self.catalogue.apply(user_id, Command(
-                command_id=f"cleanup:{row.id}:{row.version}", kind=kind, title=title, payload=payload,
-                evidence=row.evidence, links=links), actor="orion")
-        account = (f"orion closed open item '{row.title}' on {today.isoformat()} in the open-items cleanup: "
-                   + (f"refiled as {refiled['kind']} record {refiled['id']}. " if refiled else
-                      "not an open item in the owner's life but assistant bookkeeping. ") + entry["reason"])
+        async with self.sessions() as db:
+            roles = {s.source_role for s in (await db.execute(select(MemoryChange).where(
+                MemoryChange.user_id == user_id,
+                MemoryChange.id.in_([e["source_id"] for e in row.evidence])))).scalars()}
+        # An agent's account of what the owner said is relayed speech, not his own words.
+        mode = "owner_report" if roles == {"owner"} else "reported_speech"
+        filed = [await self._file_cleanup_record(user_id, row, i, record, mode)
+                 for i, record in enumerate(entry["records"])]
+        if entry["verdict"] == "keep":
+            return {"status": "kept", "filed": filed}
+        where = ", ".join(f"{f.get('kind', 'record')} {f['record_id']}" for f in filed)
+        account = (f"orion closed open item '{row.title}' on {today.isoformat()} while putting open items in "
+                   "order: " + (f"its knowledge is filed as {where}. " if filed else "") +
+                   ("it was lasting knowledge, not an open item. " if entry["verdict"] == "refile" else
+                    "it was the assistant's own bookkeeping, not an open item in the owner's life. ")
+                   + entry["reason"])
         async with write_session(self.sessions) as db:
             source = await capture_source(db, user_id=user_id, source_key=f"cleanup:{row.id}:{row.version}",
                 content=account, source_role="action", provenance={"agent_id": "orion", "basis": "cleanup"})
@@ -442,7 +459,7 @@ class Orion:
             payload=State.model_validate(prior).model_dump(mode="json"),
             evidence=[{"source_id": source.id, "start": 0, "end": len(account), "quote": account}]),
             actor="orion")
-        return {"status": "done", **({"refiled_as": refiled["id"]} if refiled else {})}
+        return {"status": "closed", "filed": filed}
 
     async def _admit_open_item(self, context, title, summary, ends_when):
         """Refuse lasting knowledge and the assistant's own bookkeeping as open items.

@@ -538,35 +538,50 @@ async def test_patterns_need_three_records_and_reach_the_owner_model_with_their_
     assert "unmarried" in standing
 
 
-async def test_cleanup_refiles_knowledge_closes_bookkeeping_and_keeps_real_items(memory):
+async def test_cleanup_positions_every_piece_of_knowledge_and_deletes_nothing(memory):
     catalogue = Catalogue(memory.store)
-    verdicts = {}
     client = FakeClient()
     worker = Orion(catalogue, await funded(memory, client), None, lambda stage: stage)
-    ctx = replace(memory.context(), agent_id="speda", llm=judge(*["{}"] * 3))
-    real = await worker.declare_state(ctx, {"title": "Earbuds case missing", "summary": "Lost at the dorm.",
-                                            "ends_when": "found"})
-    fact = await worker.declare_state(ctx, {"title": "Owner facts: no car, no PS5",
-        "summary": "Owner said he has no car and no PS5.", "ends_when": "never"})
-    junk = await worker.declare_state(ctx, {"title": "'sure' — antecedent unresolved",
-        "summary": "Could not tell what 'sure' referred to.", "ends_when": "resolved"})
-    verdicts = {"items": [
-        {"record_id": real["record_id"], "verdict": "keep", "reason": "Lost item."},
-        {"record_id": fact["record_id"], "verdict": "refile", "category": "fact",
-         "title": "Owner has no car and no PS5", "text": "The owner owns no car and no PS5.", "reason": "Lasting fact."},
-        {"record_id": junk["record_id"], "verdict": "bookkeeping", "reason": "Unresolved reference."}]}
-    client.outputs = [json.dumps(verdicts), json.dumps(verdicts)]
+    ctx = replace(memory.context(), agent_id="speda", llm=judge(*["{}"] * 5))
+    async def item(title, summary):
+        return (await worker.declare_state(ctx, {"title": title, "summary": summary, "ends_when": "x"}))["record_id"]
+    real = await item("Earbuds case missing", "Lost at the dorm.")
+    mixed = await item("Gaziantep return date unknown", "Trip was TDV president duty; return day unknown.")
+    fact = await item("Owner facts: no car, no PS5", "Owner said he has no car and no PS5.")
+    batch = await item("Iacon corrections pending", "Unmarried; Siberay is a student club, not an NGO.")
+    junk = await item("'sure' — antecedent unresolved", "Could not tell what 'sure' referred to.")
+    def rec(category, title, text):
+        return {"category": category, "title": title, "text": text}
+    client.outputs = [json.dumps({"items": [
+        {"record_id": real, "verdict": "keep", "records": [], "reason": "Lost item."},
+        {"record_id": mixed, "verdict": "keep", "reason": "Return date still open.",
+         "records": [rec("fact", "Owner is TDV president", "The owner is TDV dorm community president.")]},
+        {"record_id": fact, "verdict": "refile", "reason": "Lasting fact.",
+         "records": [rec("fact", "Owner has no car and no PS5", "The owner owns no car and no PS5.")]},
+        {"record_id": batch, "verdict": "bookkeeping", "reason": "Its own correction queue.",
+         "records": [rec("fact", "Relationship status", "The owner is unmarried."),
+                     rec("organization", "Siberay", "A student club, not an NGO; the owner is its president."),
+                     rec("fact", "Owner is TDV president", "The owner is TDV dorm community president.")]},
+        {"record_id": junk, "verdict": "bookkeeping", "records": [], "reason": "Unresolved reference."},
+    ]})] * 2
     dry = await worker.reclassify_open_items(1, "Europe/Istanbul")
-    assert (dry["keep"], dry["refile"], dry["bookkeeping"]) == (1, 1, 1)
-    assert len(await worker.open_states(1)) == 3  # a dry run changes nothing
+    assert (dry["keep"], dry["refile"], dry["bookkeeping"], dry["records"]) == (2, 1, 2, 5)
+    assert len(await worker.open_states(1)) == 5  # a dry run changes nothing
     done = await worker.reclassify_open_items(1, "Europe/Istanbul", apply=True)
-    assert done["failed"] == 0
-    assert [s["record_id"] for s in await worker.open_states(1)] == [real["record_id"]]
-    refiled = next(i for i in done["items"] if i["verdict"] == "refile")["outcome"]["refiled_as"]
-    record = await catalogue.get(1, refiled)
-    assert record["kind"] == "claim" and record["payload"]["scope"] == "standing"
-    closed = await catalogue.get(1, junk["record_id"])
-    assert closed["payload"]["status"] == "superseded" and "bookkeeping" in closed["payload"]["summary"]
+    assert done["failed"] == 0 and not done["unjudged"]
+    assert {s["record_id"] for s in await worker.open_states(1)} == {real, mixed}
+    outcomes = {i["record_id"]: i["outcome"] for i in done["items"]}
+    assert outcomes[mixed]["status"] == "kept"
+    # The same fact named in two items is filed once.
+    tdv = [outcomes[batch]["filed"][2]["status"], outcomes[mixed]["filed"][0]["status"]]
+    assert sorted(tdv) == ["already_filed", "filed"]
+    assert outcomes[batch]["filed"][2]["record_id"] == outcomes[mixed]["filed"][0]["record_id"]
+    siberay = await catalogue.get(1, outcomes[batch]["filed"][1]["record_id"])
+    assert siberay["kind"] == "entity" and siberay["payload"]["entity_type"] == "organization"
+    for closed_id in (fact, batch, junk):  # closed with its history, never deleted
+        closed = await catalogue.get(1, closed_id, history=True)
+        assert closed["payload"]["status"] == "superseded" and len(closed["revisions"]) == 2
+    assert "bookkeeping" in (await catalogue.get(1, junk))["payload"]["summary"]
 
 
 def test_remember_is_offered_to_answering_agents_not_workers():
