@@ -59,7 +59,17 @@ RECLASSIFY_JUDGE = (
     "a person, organization, place, project or course, a preference, rule or standing instruction for how to "
     "treat him, or a finished event. A correction batch carries the corrections themselves: file them. A kept "
     "item that also states lasting facts keeps its open part and files the facts. An entry with no lasting "
-    "knowledge has no records. Use only what the entry says, never add facts, and use absolute dates. Where "
+    "knowledge has no records. File only what would still be worth knowing about the owner's life six months "
+    "from now. Never file: the owner himself or his name as a person or fact (he is the subject of every "
+    "record already); the assistant or any of its own agents (the payload lists their names) as a person, "
+    "organization or project; a message the assistant did not understand, a reference it could not resolve, "
+    "or anything else about the assistant's own conversations, tools, records or errors, as any record, "
+    "event included. Categories are strict: a person is a human being other than the owner, by name; a "
+    "preference is how the owner likes things done or a standing rule for treating him, never a plan, task, "
+    "schedule or intention (those are open items or nothing); an event is something that happened in his "
+    "life, not in a chat. A correction of a spelling or detail is filed as the corrected fact about whom or "
+    "what it concerns, titled by that person or thing. Use only what the entry says, never add facts, and "
+    "use absolute dates. Where "
     "entries repeat or correct one another, file the latest correct version once, under the same title, and "
     "give the older entries no records for it. Reply with JSON only: "
     '{"items": [{"record_id": "...", "verdict": "keep|refile|bookkeeping", "records": [{"category": '
@@ -355,11 +365,13 @@ class Orion:
         client = getattr(self.budget, "client", None)
         # The same model as Orion's memory maintenance, which is metered and routed for this work.
         _, maintenance = await self.budget.policy(user_id)
+        from app.profiles.registry import ProfileRegistry
+        assistant_names = sorted({p.name for p in ProfileRegistry().profiles.values()})
         for start in range(0, len(rows), batch):
             chunk = rows[start:start + batch]
             verdict = await ask_json(client, system=RECLASSIFY_JUDGE, user_id=user_id, agent_id="orion",
                 purpose="open_item_cleanup", max_tokens=8000, timeout=180, model=maintenance.model,
-                payload={"today": today.isoformat(), "items": [{"record_id": r.id, "title": r.title,
+                payload={"today": today.isoformat(), "assistant_agents": assistant_names, "items": [{"record_id": r.id, "title": r.title,
                     "summary": r.payload.get("summary", ""), "status": r.payload.get("status"),
                     **({"ends_when": r.payload["ends_when"]} if r.payload.get("ends_when") else {})}
                     for r in chunk]})
