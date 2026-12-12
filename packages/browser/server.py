@@ -7,46 +7,45 @@ Speda Browser — the eyes. A Playwright service in its own container.
 Same shape as packages/sandbox: a small HTTP service the API talks to over the
 internal Docker network, isolated from Igor's secrets and never published to the
 internet (CLAUDE.md Security — the CVE-2025-9611 rule applies to any Playwright
-surface, not just the upstream MCP server).
+surface).
 
-Why this exists rather than @playwright/mcp
--------------------------------------------
-The upstream MCP server drives a browser fine, but a portal login through it
-means the MODEL types the owner's password: it lands in the transcript, the
-message table, the embedding index and the memory pipeline. That is not a
-recoverable mistake. Here the credential travels Igor → this service → the page
-and is never part of a completion. `/login` is the only endpoint that accepts a
-password, and it never echoes one back.
+One verb, no state
+------------------
+  POST /browse   open a URL in a fresh browser. If a login form shows up and
+                 the caller sent the portal's credentials, sign in and carry
+                 on. Run the steps, read the page, close the browser.
 
-The second reason is state. A student portal is worth automating exactly because
-you stay logged in; storage_state is persisted per PROFILE (a named cookie jar
-on the state volume), so `read` and `act` against `profile=obs` arrive already
-authenticated for weeks, and the login only re-runs when the site says so.
+Every call starts from nothing and ends with nothing. No session ids, no tabs
+kept open between calls, no cookie jars on disk, no "am I still signed in"
+guess. That guess was the failure: the old design probed a stored session,
+read a redirect interstitial ("Yönlendirme Yapılıyor") as "already signed in",
+and handed the agent a blank tab. Now the page itself answers the question: a
+visible password field after the page has settled IS a login page, and the
+response to a login page is to log in.
 
-Three verbs
------------
-  POST /read    one-shot: render a URL, hand back readable text + links.
-                This is the plan-B fetch — a page that needs JS, or that
-                refuses a plain HTTP client, is still readable here.
-  POST /act     drive a live session: a list of steps, then a snapshot of
-                where you ended up. Sessions persist between calls so a
-                multi-page flow (login → grades → download) is one thread.
-  POST /login   sign into a saved portal. Credentials in, verdict out.
+A flow that needs several pages (open the menu, click the category, click the
+item) is one call carrying the whole path as steps. To go one step further, the
+agent re-sends the same path plus the next step; the browser replays it from the
+URL. Replays are deterministic enough for element refs (see below) to line up.
 
 Page representation
 -------------------
-Every response carries an ARIA snapshot (`page.aria_snapshot()`, Playwright
-1.62) alongside the text. It is the compact, semantic view of what is on screen
-— `- button "Giriş"`, `- link "Not Listesi"` — and it maps one-to-one onto the
-selectors `/act` accepts (`role=button[name="Giriş"]`), so what the model reads
-is directly what it can click. A DOM dump would be larger and less actionable.
+`aria=true` (and every call with steps) returns Playwright's AI-mode ARIA
+snapshot: `- button "Giriş" [ref=e12]`. A step targets `e12` directly; the
+sidecar re-snapshots at that point of the replay and resolves the ref, so the
+model never writes a selector. Plain Playwright selectors still work.
+
+Credentials
+-----------
+`/browse` and `/login` accept a portal's credentials, use them on the page, and
+never echo, log, or persist them. Igor only sends them for a URL on that
+portal's own host.
 
 Isolation
 ---------
-No host mounts except its own state volume, no access to Igor's .env or
-database, resource-limited, internal network only. It holds cookies for the
-owner's portals, which is exactly why BROWSER_TOKEN gates every request: on a
-shared Docker network "reachable" is not the same as "authorized".
+No host mounts except its own artifact volume, no access to Igor's .env or
+database, resource-limited, internal network only. BROWSER_TOKEN gates every
+request: on a shared Docker network "reachable" is not "authorized".
 """
 
 from __future__ import annotations
@@ -59,13 +58,14 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 
 logging.basicConfig(
@@ -77,57 +77,35 @@ logger = logging.getLogger("browser")
 STATE_DIR = Path(os.environ.get("BROWSER_STATE_DIR", "/state"))
 ARTIFACT_DIR = STATE_DIR / "artifacts"
 TOKEN = os.environ.get("BROWSER_TOKEN", "")
-# Set only when the owner deliberately opted this container into it (see
-# solve_captcha_with_vision's docstring for why it lives here rather than in
-# Igor, despite the isolation rule this bends). Absent, captcha solving falls
-# straight back to the OCR path with no behavior change.
+# Backs the login-control chooser and the captcha reader below. Absent, both
+# fall back (structural submit detection, local OCR) with no behaviour change.
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip().strip('"').strip("'")
 PORT = int(os.environ.get("BROWSER_PORT", "9200"))
 HEADLESS = os.environ.get("BROWSER_HEADLESS", "1") != "0"
 
-# Ceilings. Every one of these is a cap on what can reach a model's context or
-# fill a disk, not a guess about what a page needs.
-MAX_TEXT = 30_000          # readable text handed back per call
-MAX_ARIA = 14_000          # aria snapshot — the clickable surface
+# Ceilings on what can reach a model's context or fill a disk.
+MAX_TEXT = 30_000
+MAX_ARIA = 16_000
 MAX_LINKS = 80
-# Pictures handed back per call. Small on purpose: these exist so an agent can
-# put a REAL photo on a presentation board, and a page's tenth-largest image is
-# never the one worth showing.
 MAX_IMAGES = 8
-# Below this, in rendered pixels, an <img> is furniture — an icon, a logo, a
-# tracking pixel, a share button. Content images clear it comfortably.
 MIN_IMAGE_PX = 120
-MAX_STEPS = 25             # per /act call; a longer flow is several calls
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024   # per file, an upload_file step attaches
-NAV_TIMEOUT = 45_000       # ms — a navigation, which is allowed to be slow
-# An element interaction is not. A selector that does not match waits out the
-# whole timeout before saying so, and 45 seconds of that is 45 seconds the model
-# spends learning it guessed wrong — on a page it can re-read in one. A control
-# that genuinely takes longer than this to appear wants an explicit wait_for
-# step, which is the caller SAYING it expects to wait rather than every wrong
-# guess paying for the possibility.
-ACT_TIMEOUT = 12_000       # ms
-SESSION_IDLE = 900         # seconds a live session survives without use
-ARTIFACT_TTL = 3 * 3600    # seconds a download/screenshot stays fetchable
+MAX_STEPS = 40             # a replayed path plus its next step
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+NAV_TIMEOUT = 45_000       # ms — a navigation is allowed to be slow
+ACT_TIMEOUT = 12_000       # ms — an element interaction is not
+STABLE_FOR = 1.2           # s the URL must hold still before a page counts as landed
+STABLE_MAX = 10.0          # s to wait for that before reading anyway
+ARTIFACT_TTL = 3 * 3600
 
-# A real desktop Chrome UA. Not evasion — the default Playwright UA carries
-# "HeadlessChrome", and a number of university portals serve a broken or
-# blank page to it, which reads as "the tool is broken" rather than "the site
-# refused us".
+# A real desktop Chrome UA: the default carries "HeadlessChrome", and several
+# university portals serve a blank page to it.
 UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/140.0.0.0 Safari/537.36"
 )
 
-# Same spirit as the UA override above, not "evasion" in the adversarial
-# sense — these are the owner's own accounts, and this container exists
-# specifically to sign into them. But `navigator.webdriver`, a missing
-# `window.chrome`, and an empty `navigator.plugins` are the three signals
-# every headless-Chromium detector checks first, and a real Chrome window
-# never trips any of them. Left unpatched, a portal can reject an otherwise
-# byte-for-byte-correct login (right password, right captcha, well inside any
-# session window) for no reason a response body ever names — see OBS, which
-# did exactly that. Run before any page script via add_init_script.
+# The three headless signals portals check first. These are the owner's own
+# accounts; without this OBS rejected byte-for-byte-correct logins.
 _STEALTH_INIT_JS = """
 Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
 window.chrome = { runtime: {} };
@@ -145,104 +123,46 @@ if (origQuery) {
 }
 """
 
-_PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
-
-
-def _state_path(profile: str) -> Path:
-    return STATE_DIR / "profiles" / f"{profile}.json"
+# An AI-mode ARIA ref, e.g. e12 or f1e7 (inside a frame). Syntax, not language.
+_REF_RE = re.compile(r"^(?:ref=)?(f\d+)?e\d+$")
 
 
 # ── The browser, one per process ─────────────────────────────────────────────
 
 
 class Engine:
-    """Owns the Playwright process, the shared browser, and live sessions.
-
-    One Chromium for the container; a CONTEXT per session, because a context is
-    the cookie jar. Two profiles sharing a context would share a login, which on
-    a portal means the second one silently acts as the first.
-    """
+    """One Chromium for the container; one fresh context per call."""
 
     def __init__(self) -> None:
         self._pw = None
         self.browser: Browser | None = None
-        self.sessions: dict[str, dict] = {}
-        # profile name → the session_id of ITS open tab.
-        #
-        # This is the thing that makes a portal behave the way a person expects:
-        # you sign in once, you are left sitting on the portal's home page, and
-        # every later "check my X" keeps working in that same tab. Before this
-        # existed, /login closed its tab the moment it finished and every /read
-        # built a throwaway context that replayed cookies from disk and
-        # re-navigated from nothing — so the browser had to re-prove who it was
-        # on every single request, which is what kept walking back into OBS's
-        # login form and tripping its one-login-per-browser guard.
-        #
-        # Cookies on disk stay the DURABLE half (they survive a restart, and a
-        # portal signed into in September still works in November). This is the
-        # LIVE half: while a tab is open, use the tab.
-        self.profile_sessions: dict[str, str] = {}
-
-    def live_for_profile(self, profile: str | None) -> tuple[str, dict] | None:
-        """The open tab for this profile, if there still is one.
-
-        Checked against `sessions` rather than trusted, because a session can be
-        reaped for idleness or closed by the caller while the mapping still
-        names it.
-        """
-        if not profile:
-            return None
-        sid = self.profile_sessions.get(profile)
-        if not sid:
-            return None
-        sess = self.sessions.get(sid)
-        if sess is None:
-            self.profile_sessions.pop(profile, None)
-            return None
-        sess["seen"] = time.time()
-        return sid, sess
+        self.active = 0
 
     async def start(self) -> None:
         self._pw = await async_playwright().start()
         self.browser = await self._pw.chromium.launch(
             headless=HEADLESS,
-            # The container is the isolation boundary here (no host mounts, no
-            # secrets, dropped capabilities, internal network). Chromium's own
-            # sandbox additionally wants user-namespace cloning, which Docker's
-            # default seccomp profile denies; running with it enabled and no
-            # profile just fails to start. See packages/browser/README.md for
-            # the seccomp upgrade path if this ever visits genuinely hostile
-            # ground rather than the owner's portals and news sites.
+            # The container is the isolation boundary; Chromium's own sandbox
+            # needs user-namespace cloning that Docker's default seccomp denies.
             chromium_sandbox=False,
             args=["--disable-dev-shm-usage", "--disable-gpu",
                   "--disable-blink-features=AutomationControlled"],
         )
-        (STATE_DIR / "profiles").mkdir(parents=True, exist_ok=True)
         ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+        # Cookie jars from the stateful design. Nothing reads them any more,
+        # and a signed-in cookie nobody uses is only a liability.
+        shutil.rmtree(STATE_DIR / "profiles", ignore_errors=True)
         logger.info("browser_started headless=%s", HEADLESS)
 
     async def stop(self) -> None:
-        for sid in list(self.sessions):
-            await self.close_session(sid)
         if self.browser:
             await self.browser.close()
         if self._pw:
             await self._pw.stop()
 
-    # ── contexts ────────────────────────────────────────────────────────────
-
-    async def new_context(self, profile: str | None, locale: str) -> BrowserContext:
+    async def new_context(self, locale: str) -> BrowserContext:
         assert self.browser is not None
-        state = None
-        if profile:
-            path = _state_path(profile)
-            if path.exists():
-                try:
-                    state = json.loads(path.read_text(encoding="utf-8"))
-                except Exception as e:  # noqa: BLE001
-                    logger.warning("profile_state_unreadable profile=%s err=%s", profile, e)
         context = await self.browser.new_context(
-            storage_state=state,
             user_agent=UA,
             locale=locale,
             timezone_id=os.environ.get("TZ", "Europe/Istanbul"),
@@ -252,131 +172,7 @@ class Engine:
         await context.add_init_script(_STEALTH_INIT_JS)
         return context
 
-    async def save_profile(self, context: BrowserContext, profile: str) -> None:
-        """Persist the cookie jar. Called after every profile-bound call, not
-        only after login — a portal that rotates its session cookie mid-visit
-        would otherwise log us out the moment we stop looking."""
-        if not profile:
-            return
-        try:
-            path = _state_path(profile)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            await context.storage_state(path=str(path))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("profile_save_failed profile=%s err=%s", profile, e)
-
-    # ── sessions ────────────────────────────────────────────────────────────
-
-    async def get_session(self, session_id: str | None, profile: str | None,
-                          locale: str) -> tuple[str, dict]:
-        await self.reap()
-        if session_id and session_id in self.sessions:
-            sess = self.sessions[session_id]
-            sess["seen"] = time.time()
-            return session_id, sess
-        # No id named (or a dead one) but this profile still has a tab open:
-        # continue in it rather than opening a second browser onto the same
-        # account. A portal that allows one session at a time treats the second
-        # context as a competing login and throws the first one out.
-        if not session_id:
-            live = self.live_for_profile(profile)
-            if live:
-                return live
-        context = await self.new_context(profile, locale)
-        page = await context.new_page()
-        # A fresh id even when the caller named a dead one. Handing back the id
-        # it asked for would say "still on your tab" about a blank page nine
-        # menus back from where the model thinks it is; a changed id is the
-        # signal that the thread was lost.
-        sid = uuid.uuid4().hex[:12]
-        sess = {
-            "context": context, "pages": [], "active": 0, "profile": profile or "",
-            "seen": time.time(), "downloads": [], "errors": [], "console": [],
-            "network": [], "dialogs": [], "dialog_policy": "dismiss", "dialog_text": "",
-            "uploads": {},
-            # Serialises use of this tab. browse_page is annotated read-only so
-            # the orchestrator may fire several at once (Rule 9) — harmless when
-            # every call had its own throwaway context, a race now that they
-            # share one. Two reads of the same portal queue instead of steering
-            # one tab to two URLs at the same time.
-            "lock": asyncio.Lock(),
-        }
-        self._wire_page(sess, page)
-        sess["pages"].append(page)
-        self.sessions[sid] = sess
-        if profile:
-            self.profile_sessions[profile] = sid
-        return sid, sess
-
-    def _wire_page(self, sess: dict, page: Page) -> None:
-        """Attach the listeners every page in a session needs — the first one
-        AND every tab `new_tab` opens later. State lives on the SESSION, not
-        the page, so two tabs share one rolling console/network log instead of
-        each starting from zero the moment a flow opens a second window.
-        """
-        page.set_default_timeout(ACT_TIMEOUT)
-
-        def _on_console(msg) -> None:
-            if len(sess["console"]) < 15:
-                sess["console"].append(f"[{msg.type}] {msg.text[:200]}")
-            if msg.type == "error" and len(sess["errors"]) < 10:
-                sess["errors"].append(msg.text[:200])
-
-        def _on_response(resp) -> None:
-            try:
-                req = resp.request
-                rec = {"method": req.method, "url": resp.url[:200],
-                       "resource_type": req.resource_type, "status": resp.status,
-                       "ok": resp.ok}
-            except Exception:  # noqa: BLE001
-                return
-            sess["network"].append(rec)
-            if len(sess["network"]) > 50:
-                sess["network"].pop(0)
-
-        page.on("console", _on_console)
-        page.on("response", _on_response)
-        page.on("dialog", lambda d: asyncio.create_task(_handle_dialog(sess, d)))
-        page.on("download", lambda d: asyncio.create_task(self._keep(sess, d)))
-
-    async def _keep(self, sess: dict, download) -> None:
-        """A file the page handed us. Parked as an artifact so Igor can fetch it
-        and turn it into a download card — the point of automating a portal is
-        usually the PDF at the end of it."""
-        try:
-            token = uuid.uuid4().hex
-            name = download.suggested_filename or "download"
-            target = ARTIFACT_DIR / f"{token}__{_safe(name)}"
-            await download.save_as(str(target))
-            sess["downloads"].append({
-                "token": token, "name": name,
-                "size": target.stat().st_size, "url": download.url,
-            })
-            logger.info("download_captured name=%s", name)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("download_failed err=%s", e)
-
-    async def close_session(self, session_id: str) -> bool:
-        sess = self.sessions.pop(session_id, None)
-        if not sess:
-            return False
-        # Drop the profile→tab mapping too, or live_for_profile hands the next
-        # caller a session whose context is closed underneath it.
-        if self.profile_sessions.get(sess.get("profile") or "") == session_id:
-            self.profile_sessions.pop(sess["profile"], None)
-        try:
-            await self.save_profile(sess["context"], sess["profile"])
-            await sess["context"].close()
-        except Exception:  # noqa: BLE001
-            pass
-        return True
-
-    async def reap(self) -> None:
-        cutoff = time.time() - SESSION_IDLE
-        for sid, sess in list(self.sessions.items()):
-            if sess["seen"] < cutoff:
-                logger.info("session_reaped id=%s", sid)
-                await self.close_session(sid)
+    def reap_artifacts(self) -> None:
         cutoff = time.time() - ARTIFACT_TTL
         for f in ARTIFACT_DIR.glob("*"):
             try:
@@ -393,68 +189,96 @@ def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120] or "file"
 
 
-def active_page(sess: dict) -> Page:
-    """The tab a step actually runs against. `new_tab`/`switch_tab` move this;
-    everything else in run_step reads it fresh at the top of the function, so
-    a switch mid-flow is honored by the very next step."""
-    return sess["pages"][sess["active"]]
+def new_run(context: BrowserContext) -> dict:
+    """Per-call state. Lives exactly as long as the call."""
+    return {
+        "context": context, "pages": [], "active": 0,
+        "downloads": [], "pending": [], "errors": [], "console": [], "network": [],
+        "dialogs": [], "dialog_policy": "dismiss", "dialog_text": "", "uploads": {},
+    }
 
 
-async def _handle_dialog(sess: dict, dialog) -> None:
-    """Every dialog — alert/confirm/prompt — on any tab in the session lands
-    here. Default is DISMISS: a needless dismiss costs nothing on a page that
-    retries, while wrongly accepting a "permanently delete?" confirm cannot be
-    undone. `sess["dialog_policy"]` is set per /act call (default stays
-    "dismiss" when the caller doesn't say otherwise) — it is a session-level
-    switch, not a step, because the dialog can fire mid-step, asynchronously,
-    from whatever action the caller just triggered.
-    """
+def active_page(run: dict) -> Page:
+    return run["pages"][run["active"]]
+
+
+def wire_page(run: dict, page: Page) -> None:
+    """Listeners every tab in a call needs — the first and any opened later."""
+    page.set_default_timeout(ACT_TIMEOUT)
+
+    def _on_console(msg) -> None:
+        if len(run["console"]) < 15:
+            run["console"].append(f"[{msg.type}] {msg.text[:200]}")
+        if msg.type == "error" and len(run["errors"]) < 10:
+            run["errors"].append(msg.text[:200])
+
+    def _on_response(resp) -> None:
+        try:
+            req = resp.request
+            run["network"].append({"method": req.method, "url": resp.url[:200],
+                                   "resource_type": req.resource_type,
+                                   "status": resp.status, "ok": resp.ok})
+        except Exception:  # noqa: BLE001
+            return
+        if len(run["network"]) > 50:
+            run["network"].pop(0)
+
+    page.on("console", _on_console)
+    page.on("response", _on_response)
+    page.on("dialog", lambda d: asyncio.create_task(_handle_dialog(run, d)))
+    page.on("download", lambda d: run["pending"].append(asyncio.create_task(_keep(run, d))))
+
+
+async def _keep(run: dict, download) -> None:
+    """A file the page handed us, parked as an artifact Igor pulls across."""
     try:
-        if len(sess["dialogs"]) < 5:
-            sess["dialogs"].append({"type": dialog.type, "message": dialog.message[:300]})
-        if sess.get("dialog_policy") == "accept":
-            await dialog.accept(sess.get("dialog_text") or "")
+        token = uuid.uuid4().hex
+        name = download.suggested_filename or "download"
+        target = ARTIFACT_DIR / f"{token}__{_safe(name)}"
+        await download.save_as(str(target))
+        run["downloads"].append({"token": token, "name": name,
+                                 "size": target.stat().st_size, "url": download.url})
+        logger.info("download_captured name=%s", name)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("download_failed err=%s", e)
+
+
+async def _handle_dialog(run: dict, dialog) -> None:
+    """Default DISMISS: wrongly accepting a "permanently delete?" can't be undone."""
+    try:
+        if len(run["dialogs"]) < 5:
+            run["dialogs"].append({"type": dialog.type, "message": dialog.message[:300]})
+        if run.get("dialog_policy") == "accept":
+            await dialog.accept(run.get("dialog_text") or "")
         else:
             await dialog.dismiss()
     except Exception:  # noqa: BLE001
         pass
 
 
+async def finish_downloads(run: dict, wait_s: float = 0.0) -> None:
+    """Let a download that just started land before the context closes."""
+    if wait_s:
+        deadline = time.time() + wait_s
+        while not run["pending"] and time.time() < deadline:
+            await asyncio.sleep(0.2)
+    if run["pending"]:
+        await asyncio.gather(*run["pending"], return_exceptions=True)
+        run["pending"] = []
+
+
 # ── Reading a page ───────────────────────────────────────────────────────────
 
-# Runs in the page. Returns the readable text and the links.
-#
-# It reads innerText off the LIVE element, never a clone. innerText is defined
-# in terms of layout — it is what a user would get by selecting the page and
-# copying — which is exactly the property we want, and exactly the property a
-# detached clone does not have: cloneNode gives you a node that was never laid
-# out, so innerText silently degrades to textContent and every block boundary
-# disappears. "Example DomainThis domain is for use in…" is what that looks
-# like, and it survives review because it is not empty, just wrong.
-#
-# Reading live also means script, style, noscript and anything display:none are
-# already excluded — they are not rendered, so innerText never saw them. No
-# scrubbing needed, and none is done: dropping <nav> would put this extractor
-# out of step with services/web_watch.py's extract_lines(), which keeps it, and
-# those two feed one snapshot.
-#
-# `main, article, [role=main]` picks the FIRST match in document order, and
-# that is not always the real content — ego.gov.tr (and other sites of its
-# generation) ships a decorative `<div role="main"><hr></div>` near the top of
-# every page purely to satisfy an accessibility-landmark checker, with the
-# actual content living elsewhere in the body as an unrelated sibling. That
-# scoped the whole extraction to one empty <hr> and made a page with a real,
-# populated results list read as zero characters of text — not absent, just
-# wrong, the same failure mode the block above already calls out for a cloned
-# node. A short/empty match is therefore treated as no match: fall through to
-# document.body, which always has the real content somewhere inside it.
+# Reads innerText off the LIVE element (a clone was never laid out, so its
+# innerText silently degrades to textContent). A landmark shorter than MIN_LEN
+# is ignored: ego.gov.tr ships a decorative `<div role="main"><hr></div>`.
 _EXTRACT_JS = """
 () => {
   const MIN_LEN = 40;
   const MIN_IMAGE_PX = __MIN_IMAGE_PX__;
   const landmark = document.querySelector('main, article, [role=main]');
   let text = landmark ? (landmark.innerText || '').trim() : '';
-  if (text.length < MIN_LEN) text = (document.body.innerText || '').trim();
+  if (text.length < MIN_LEN) text = ((document.body && document.body.innerText) || '').trim();
   text = text.replace(/\\n{3,}/g, '\\n\\n').trim();
   const links = [];
   const seen = new Set();
@@ -467,40 +291,24 @@ _EXTRACT_JS = """
     seen.add(key);
     links.push({ text: label.slice(0, 120), href });
   }
-  // ── Pictures ───────────────────────────────────────────────────────────
-  // Extracted so an agent can put a REAL photo on a board — a face on a
-  // dossier, the lead image on an article cutting — rather than inventing an
-  // address that renders as a hole. Text extraction alone made that impossible:
-  // the picture is in the DOM, and innerText has never carried it.
-  //
-  // The lead image comes first and is whatever the page nominates for its own
-  // share card (og:image / twitter:image). That is the one a publisher chose to
-  // represent the story, so it beats anything picked by measuring.
+  // The page's own share image first, then content images largest first.
   const images = [];
   const seenSrc = new Set();
   const push = (src, alt, w, h) => {
     if (!src || seenSrc.has(src)) return;
-    // data: URIs are skipped, not proxied: one inlined photo is tens of
-    // kilobytes of base64 through a model's context, and the proxy that
-    // fetches these only speaks http(s) anyway.
     if (!/^https?:/i.test(src)) return;
     seenSrc.add(src);
     images.push({ src, alt: (alt || '').trim().slice(0, 160), w, h });
   };
-
   for (const sel of ['meta[property="og:image"]', 'meta[name="twitter:image"]',
                      'meta[property="og:image:url"]']) {
     for (const m of document.querySelectorAll(sel)) {
       const c = m.getAttribute('content');
       if (!c) continue;
-      // Resolve against the document, so a relative content= still works.
       try { push(new URL(c, document.baseURI).href, document.title, 0, 0); }
-      catch (e) { /* unparseable meta content — skip it */ }
+      catch (e) { /* unparseable */ }
     }
   }
-
-  // Then the content images, largest first: on a page that has a photograph,
-  // the photograph is the biggest thing on it, and the furniture is not.
   const inline = [];
   for (const img of document.querySelectorAll('img')) {
     const r = img.getBoundingClientRect();
@@ -511,62 +319,49 @@ _EXTRACT_JS = """
   }
   inline.sort((a, b) => (b.w * b.h) - (a.w * a.h));
   for (const it of inline) push(it.src, it.alt, it.w, it.h);
-
   return { text, links, images };
 }
-"""
-_EXTRACT_JS = _EXTRACT_JS.replace("__MIN_IMAGE_PX__", str(MIN_IMAGE_PX))
+""".replace("__MIN_IMAGE_PX__", str(MIN_IMAGE_PX))
 
 
+async def ai_snapshot(page: Page) -> str:
+    """The AI-mode ARIA tree with [ref=…] on every element. Taking it is also
+    what (re)assigns the refs a step can target, so this runs before every
+    ref-targeted step, not only when the model asked to see the tree."""
+    try:
+        return await page.locator("body").aria_snapshot(mode="ai")
+    except Exception:  # noqa: BLE001
+        return ""
 
-async def snapshot(page: Page, want_aria: bool = True) -> dict:
-    """What the model gets back: where it is, what it can read, what it can click.
 
-    **Reads every frame, not just the top document.** An enormous share of the
-    web a person actually logs into — every ASP.NET WebForms portal, most
-    embedded dashboards, report viewers, payment steps — renders its real
-    content inside an `<iframe>`, leaving the top document holding nothing but
-    chrome and a menu. `document.body.innerText` never crosses that boundary,
-    so reading only the top document meant an agent could click precisely the
-    right menu item, get the menu back verbatim, and reasonably conclude the
-    click had failed. It had not; the content was one frame down. (OSTİM's OBS
-    is exactly this shape: `main` is a single iframe.)
+async def snapshot(page: Page, want_aria: bool = False) -> dict:
+    """Where the page is, what it says, and (on request) what can be clicked.
 
-    `has_password` is the one field here that is a FACT rather than a rendering.
-    Whether a page is a login wall is the question the whole portal flow turns
-    on, and everything else available to answer it is a guess: the URL says
-    /login on plenty of signed-in pages, and reading the ARIA tree for the word
-    "şifre" fails on a portal that labels the box with an icon, or in English, or
-    not at all. Playwright can simply be asked, from the side of the wire that
-    has the DOM, so it is — and the answer travels with every response.
+    Reads every frame: WebForms portals (OBS among them) render their real
+    content one iframe down, and reading only the top document returned the
+    menu after a perfectly good click. `login_form` is a fact asked of the DOM:
+    a visible password field somewhere on the page.
     """
     out: dict[str, Any] = {"url": page.url, "title": ""}
     try:
         out["title"] = (await page.title())[:200]
     except Exception:  # noqa: BLE001
         pass
-    out["has_password"] = await find_login_frame(page) is not None
+    out["login_form"] = await find_login_frame(page) is not None
 
     text, links, images = "", [], []
     try:
         data = await page.evaluate(_EXTRACT_JS)
-        text = data.get("text") or ""
-        links = data.get("links") or []
-        images = data.get("images") or []
+        text, links, images = data.get("text") or "", data.get("links") or [], data.get("images") or []
     except Exception as e:  # noqa: BLE001
         out["extract_error"] = str(e)[:200]
-
-    # Child frames, in document order. Labelled rather than concatenated
-    # silently, so the model can tell "this came from the embedded view" and
-    # target it deliberately — and so two frames' text never reads as one
-    # continuous page.
     for frame in page.frames:
         if frame is page.main_frame:
             continue
         try:
             fdata = await frame.evaluate(_EXTRACT_JS)
         except Exception:  # noqa: BLE001
-            continue  # cross-origin or torn down mid-read; not worth failing over
+            continue
         ftext = (fdata.get("text") or "").strip()
         if len(ftext) < 20:
             continue
@@ -575,82 +370,74 @@ async def snapshot(page: Page, want_aria: bool = True) -> dict:
 
     out["text"] = text[:MAX_TEXT]
     out["links"] = links[:MAX_LINKS]
-    # De-duplicated across frames: an embedded view often re-serves the parent's
-    # hero image, and the same photo twice on a board is worse than once.
     seen_src: set[str] = set()
     unique: list[dict] = []
     for img in images:
         src = (img or {}).get("src")
-        if not src or src in seen_src:
-            continue
-        seen_src.add(src)
-        unique.append(img)
+        if src and src not in seen_src:
+            seen_src.add(src)
+            unique.append(img)
     out["images"] = unique[:MAX_IMAGES]
-
     if want_aria:
-        aria = ""
-        try:
-            aria = await page.locator("body").aria_snapshot()
-        except Exception:  # noqa: BLE001
-            pass
-        for frame in page.frames:
-            if frame is page.main_frame or len(aria) >= MAX_ARIA:
-                continue
-            try:
-                faria = await frame.locator("body").aria_snapshot()
-            except Exception:  # noqa: BLE001
-                continue
-            if faria.strip():
-                aria += f"\n\n# embedded frame ({frame.url[:120]})\n{faria}"
-        out["aria"] = aria[:MAX_ARIA]
+        out["aria"] = (await ai_snapshot(page))[:MAX_ARIA]
     return out
 
 
-async def settle(page: Page, wait_for: str | None, wait_ms: int) -> None:
-    """Give the page a chance to finish being a page.
+async def settle(page: Page, wait_for: str | None = None, wait_ms: int = 0) -> None:
+    """Wait until the page has actually landed.
 
-    networkidle is best-effort on purpose: a portal with a polling widget or a
-    live chat bubble never goes idle, and waiting for that would time out every
-    call on a page that was ready in 400ms.
+    networkidle is best-effort (a polling widget never goes idle). Then the URL
+    has to hold still for STABLE_FOR seconds: a JS or meta-refresh redirect page
+    ("Yönlendirme Yapılıyor…") has no password field and no content, and reading
+    it before it moves on is exactly how the old flow concluded "signed in".
     """
     if wait_for:
-        try:
-            await page.wait_for_selector(wait_for, timeout=NAV_TIMEOUT)
-            return
-        except Exception:  # noqa: BLE001
-            pass
-    try:
+        with contextlib.suppress(Exception):
+            await (await locate(page, wait_for)).wait_for(state="visible", timeout=NAV_TIMEOUT)
+    with contextlib.suppress(Exception):
         await page.wait_for_load_state("networkidle", timeout=6000)
-    except Exception:  # noqa: BLE001
-        pass
+    deadline = time.time() + STABLE_MAX
+    last, since = page.url, time.time()
+    while time.time() < deadline:
+        await asyncio.sleep(0.25)
+        if page.url != last:
+            last, since = page.url, time.time()
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("domcontentloaded", timeout=NAV_TIMEOUT)
+        elif time.time() - since >= STABLE_FOR:
+            break
     if wait_ms:
         await page.wait_for_timeout(min(wait_ms, 15_000))
 
 
-# ── Steps — the vocabulary /act speaks ───────────────────────────────────────
-
-
-async def locate(page: Page, selector: str):
-    """A locator for `selector`, searched for in the top document AND in every
-    child frame.
-
-    `page.locator()` deliberately does not pierce iframes — upstream Playwright
-    makes you say `frame_locator(...)` explicitly. That is the right default for
-    a test suite, where you know the page's structure. It is the wrong one here,
-    where a model is handed an ARIA listing and told to click what it sees: the
-    content of a portal is routinely one frame down (see snapshot's docstring),
-    and requiring the model to first deduce that, then name the frame, turns a
-    click into a research project it usually gets wrong.
-
-    A person clicking a button does not know or care which document it lives in.
-    This makes the tool behave the same way.
-
-    Falls back to the top-document locator when nothing matches anywhere, so a
-    genuinely-absent element still gets Playwright's own auto-waiting and its
-    much better error message rather than a bare "not found" from us.
-    """
+async def goto(run: dict, url: str) -> int | None:
+    """Navigate; a URL that answers with a file is a download, not an error."""
+    page = active_page(run)
     try:
-        loc = page.locator(selector).first
+        resp = await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT)
+        return resp.status if resp else None
+    except Exception as e:  # noqa: BLE001
+        if "Download is starting" in str(e):
+            await finish_downloads(run, wait_s=5.0)
+            if run["downloads"]:
+                return 200
+        raise
+
+
+# ── Steps ────────────────────────────────────────────────────────────────────
+
+
+async def locate(page: Page, target: str):
+    """A locator for an AI-mode ref (e12) or any Playwright selector, searched
+    in the top document and every child frame — a person clicking a button
+    neither knows nor cares which document it lives in."""
+    target = (target or "").strip()
+    if _REF_RE.match(target):
+        ref = target.removeprefix("ref=")
+        await ai_snapshot(page)
+        return page.locator(f"aria-ref={ref}")
+    try:
+        loc = page.locator(target).first
         if await loc.count():
             return loc
     except Exception:  # noqa: BLE001
@@ -659,65 +446,55 @@ async def locate(page: Page, selector: str):
         if frame is page.main_frame:
             continue
         try:
-            loc = frame.locator(selector).first
+            loc = frame.locator(target).first
             if await loc.count():
                 return loc
         except Exception:  # noqa: BLE001
             continue
-    return page.locator(selector).first
+    return page.locator(target).first
 
 
-async def run_step(step: dict, sess: dict) -> str:
-    """Execute one step against the session's ACTIVE tab, return a one-line
-    account of it.
+def _tab_index(raw) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"needs a tab index, got {raw!r}") from None
 
-    `target` is any Playwright selector, and the ones worth reaching for are the
-    semantic ones the aria snapshot already named: `role=button[name="Giriş"]`,
-    `text=Not Listesi`. A CSS selector works too, and is the right answer when
-    the page has ids.
 
-    Reads `active_page(sess)` fresh rather than taking a `page` argument, so a
-    `switch_tab`/`new_tab` step earlier in the same call is honored by every
-    step after it — the caller only ever thinks in terms of "the session",
-    never "which Page object".
+async def run_step(step: dict, run: dict) -> str:
+    """One step against the call's active tab; returns a one-line account.
+
+    `target` is a ref from the snapshot (e12) or a Playwright selector.
     """
     if not isinstance(step, dict):
         raise ValueError(f"a step must be an object, got {type(step).__name__}")
     action = (step.get("action") or "").strip().lower()
-    target = step.get("target") or ""
+    target = str(step.get("target") or "")
     value = step.get("value")
-    page = active_page(sess)
+    page = active_page(run)
 
     if action == "goto":
-        resp = await page.goto(target or value or "", wait_until="domcontentloaded",
-                               timeout=NAV_TIMEOUT)
-        return f"goto {page.url} → {resp.status if resp else '?'}"
+        status = await goto(run, target or str(value or ""))
+        await settle(page)
+        return f"goto {page.url} → {status if status is not None else '?'}"
     if action == "click":
         await (await locate(page, target)).click(timeout=ACT_TIMEOUT)
+        await settle(page)
         return f"click {target}"
-    if action == "fill":
+    if action in ("fill", "type"):
         loc = await locate(page, target)
-        # Same readonly-until-focus trick do_login guards against — a click
-        # first costs nothing on a normal field and unblocks a gated one.
-        try:
+        # Readonly-until-focus fields (an anti-autofill trick) unlock on click.
+        with contextlib.suppress(Exception):
             await loc.click(timeout=ACT_TIMEOUT)
-        except Exception:  # noqa: BLE001
-            pass
-        await loc.fill(str(value or ""), timeout=ACT_TIMEOUT)
-        return f"fill {target}"
-    if action == "type":
-        # Real per-keystroke events, unlike fill()'s direct value-set — the
-        # right tool for a field whose JS listens to keydown rather than the
-        # value changing (autocomplete, a date picker, a masked input).
-        loc = await locate(page, target)
-        try:
-            await loc.click(timeout=ACT_TIMEOUT)
-        except Exception:  # noqa: BLE001
-            pass
-        await loc.press_sequentially(str(value or ""), timeout=ACT_TIMEOUT)
-        return f"type {target}"
+        if action == "fill":
+            await loc.fill(str(value or ""), timeout=ACT_TIMEOUT)
+        else:
+            # Real keystrokes, for fields whose JS listens to keydown.
+            await loc.press_sequentially(str(value or ""), timeout=ACT_TIMEOUT)
+        return f"{action} {target}"
     if action == "select":
         await (await locate(page, target)).select_option(str(value or ""), timeout=ACT_TIMEOUT)
+        await settle(page)
         return f"select {target} = {value}"
     if action == "check":
         await (await locate(page, target)).check(timeout=ACT_TIMEOUT)
@@ -727,12 +504,14 @@ async def run_step(step: dict, sess: dict) -> str:
             await (await locate(page, target)).press(str(value or "Enter"))
         else:
             await page.keyboard.press(str(value or "Enter"))
+        await settle(page)
         return f"press {value or 'Enter'}"
     if action == "hover":
         await (await locate(page, target)).hover(timeout=ACT_TIMEOUT)
         return f"hover {target}"
     if action == "drag":
-        await page.drag_and_drop(target, str(value or ""), timeout=ACT_TIMEOUT)
+        source = await locate(page, target)
+        await source.drag_to(await locate(page, str(value or "")), timeout=ACT_TIMEOUT)
         return f"drag {target} → {value}"
     if action == "scroll":
         await page.mouse.wheel(0, int(value or 900))
@@ -744,56 +523,26 @@ async def run_step(step: dict, sess: dict) -> str:
         await page.set_viewport_size({"width": int(dims[0]), "height": int(dims[1])})
         return f"resize {value}"
     if action == "wait_for":
-        # Frame-aware for the same reason every other target is (see locate):
-        # page.wait_for_selector never looks inside an iframe, so waiting for
-        # the thing a click was supposed to produce would time out on exactly
-        # the portals where waiting matters most. Polls instead of one long
-        # wait, because the element may not merely be late — it may be arriving
-        # in a frame that does not exist yet.
-        deadline = time.time() + NAV_TIMEOUT / 1000
-        while True:
-            try:
-                if await (await locate(page, target)).is_visible():
-                    break
-            except Exception:  # noqa: BLE001
-                pass
-            if time.time() >= deadline:
-                raise TimeoutError(f"wait_for: {target} never appeared "
-                                   f"(searched the page and every frame)")
-            await page.wait_for_timeout(250)
+        await (await locate(page, target)).wait_for(state="visible", timeout=NAV_TIMEOUT)
         return f"wait_for {target}"
     if action == "wait":
         await page.wait_for_timeout(min(int(value or 1000), 15_000))
         return f"wait {value or 1000}ms"
     if action == "back":
         await page.go_back(timeout=NAV_TIMEOUT)
+        await settle(page)
         return f"back → {page.url}"
     if action == "screenshot":
         token = uuid.uuid4().hex
-        name = "screenshot.png"
-        path = ARTIFACT_DIR / f"{token}__{name}"
+        path = ARTIFACT_DIR / f"{token}__screenshot.png"
         await page.screenshot(path=str(path), full_page=bool(value))
-        # Rides out with the downloads, because that is the only channel that
-        # reaches the owner. A token in a log line is a picture nobody sees.
-        if sess is not None:
-            sess["downloads"].append({
-                "token": token, "name": name,
-                "size": path.stat().st_size, "url": page.url,
-            })
+        run["downloads"].append({"token": token, "name": "screenshot.png",
+                                 "size": path.stat().st_size, "url": page.url,
+                                 "screenshot": True})
         return f"screenshot of {page.url}"
     if action == "evaluate":
-        # Full power, matching upstream @playwright/mcp's browser_evaluate — no
-        # sandboxing of what the JS can read (cookies, filled field values,
-        # anything the page's own script could see). That is a deliberate,
-        # accepted trade-off: it is the only way to reach a value nothing else
-        # here exposes. What it must never be used for is reading a password
-        # back out of a field — the whole point of do_login() is that a
-        # credential never becomes text a model produced, and an evaluate step
-        # that does `input[type=password]`.value would defeat that from the
-        # other direction. When `target` is set the expression runs scoped to
-        # that element and MUST be a one-argument function (`el => el.value`),
-        # matching Playwright's own Locator.evaluate contract; unscoped it runs
-        # at the page level and can be a plain expression (`document.title`).
+        # Full power, like @playwright/mcp's browser_evaluate. Scoped to an
+        # element when target is set (value is then `el => …`).
         js = str(value or "")
         if not js:
             raise ValueError("evaluate needs a JS expression in 'value'")
@@ -801,121 +550,102 @@ async def run_step(step: dict, sess: dict) -> str:
             result = await (await locate(page, target)).evaluate(js, timeout=ACT_TIMEOUT)
         else:
             result = await page.evaluate(js)
-        text = "null" if result is None else json.dumps(result, default=str)[:2000]
-        return f"evaluate → {text}"
+        return "evaluate → " + ("null" if result is None else json.dumps(result, default=str)[:2000])
     if action == "upload_file":
-        # `value` names a file the /act CALL already attached via its top-level
-        # `files` map (base64, decoded to a scratch path before steps run) —
-        # never a raw filesystem path the model made up. See the /act handler.
-        path = (sess.get("uploads") or {}).get(str(value or ""))
+        path = (run.get("uploads") or {}).get(str(value or ""))
         if not path:
-            raise ValueError(
-                f"no uploaded file named '{value}' — pass it in this call's "
-                f"top-level 'files' map, e.g. {{\"files\": {{\"{value}\": \"<base64>\"}}}}"
-            )
+            raise ValueError(f"no attached file named '{value}'")
         await (await locate(page, target)).set_input_files(path, timeout=ACT_TIMEOUT)
         return f"upload_file {target} ← {value}"
     if action == "new_tab":
-        new_page = await sess["context"].new_page()
-        engine._wire_page(sess, new_page)
-        sess["pages"].append(new_page)
-        sess["active"] = len(sess["pages"]) - 1
+        new_page = await run["context"].new_page()
+        wire_page(run, new_page)
+        run["pages"].append(new_page)
+        run["active"] = len(run["pages"]) - 1
         dest = str(target or value or "")
         if dest:
-            await new_page.goto(dest, wait_until="domcontentloaded", timeout=NAV_TIMEOUT)
-        return f"new_tab → tab {sess['active']}" + (f" ({dest})" if dest else "")
+            await goto(run, dest)
+            await settle(new_page)
+        return f"new_tab → tab {run['active']}" + (f" ({dest})" if dest else "")
     if action == "switch_tab":
-        idx_raw = value if value is not None else target
-        try:
-            idx = int(idx_raw)
-        except (TypeError, ValueError):
-            raise ValueError(f"switch_tab needs a tab index, got {idx_raw!r}")
-        if idx < 0 or idx >= len(sess["pages"]):
-            raise ValueError(f"no tab {idx} — {len(sess['pages'])} open (0-indexed)")
-        sess["active"] = idx
+        idx = _tab_index(value if value is not None else target)
+        if idx < 0 or idx >= len(run["pages"]):
+            raise ValueError(f"no tab {idx} — {len(run['pages'])} open (0-indexed)")
+        run["active"] = idx
         return f"switch_tab → tab {idx}"
     if action == "close_tab":
-        idx_raw = value if value is not None else target
-        try:
-            idx = int(idx_raw)
-        except (TypeError, ValueError):
-            raise ValueError(f"close_tab needs a tab index, got {idx_raw!r}")
-        if len(sess["pages"]) == 1:
-            raise ValueError("cannot close the only remaining tab — end the session instead (close=true)")
-        if idx < 0 or idx >= len(sess["pages"]):
-            raise ValueError(f"no tab {idx} — {len(sess['pages'])} open (0-indexed)")
-        closing = sess["pages"].pop(idx)
-        await closing.close()
-        if sess["active"] >= len(sess["pages"]):
-            sess["active"] = len(sess["pages"]) - 1
-        elif sess["active"] > idx:
-            sess["active"] -= 1
+        idx = _tab_index(value if value is not None else target)
+        if len(run["pages"]) == 1:
+            raise ValueError("cannot close the only tab")
+        if idx < 0 or idx >= len(run["pages"]):
+            raise ValueError(f"no tab {idx} — {len(run['pages'])} open (0-indexed)")
+        await run["pages"].pop(idx).close()
+        if run["active"] >= len(run["pages"]):
+            run["active"] = len(run["pages"]) - 1
+        elif run["active"] > idx:
+            run["active"] -= 1
         return f"close_tab {idx}"
     raise ValueError(
-        f"unknown action '{action}' — use goto, click, fill, type, select, check, "
-        f"press, hover, drag, scroll, resize, wait, wait_for, back, screenshot, "
-        f"evaluate, upload_file, new_tab, switch_tab, close_tab"
+        f"unknown action '{action}' — use goto, click, fill, type, select, check, press, "
+        f"hover, drag, scroll, resize, wait, wait_for, back, screenshot, evaluate, "
+        f"upload_file, new_tab, switch_tab, close_tab"
     )
 
 
-# ── Login — the only endpoint that sees a password ───────────────────────────
+# ── Login ────────────────────────────────────────────────────────────────────
 
-# Autodetection, because asking the owner for CSS selectors is asking them to
-# open devtools on their own student portal. A login form is the one form on the
-# web with a reliable shape: exactly one password box, and the text box above it
-# is the username. Explicit selectors stay available for the pages that aren't.
 _PASSWORD = "input[type=password]"
-_USERNAME_HINTS = (
-    "input[type=email]", "input[name*=user i]", "input[name*=kullanic i]",
-    "input[id*=user i]", "input[name*=login i]", "input[name*=email i]",
-    "input[type=text]", "input:not([type])",
-)
-_SUBMIT_HINTS = (
-    "button[type=submit]", "input[type=submit]", "role=button[name=/giriş|login|sign in|oturum/i]",
-    # Plenty of WebForms-era portals style their login control as an <a>
-    # driving __doPostBack rather than a real <button> — no type=submit, no
-    # explicit role=button, so none of the hints above ever see it. Matched
-    # by text before the bare tag-name fallbacks below get a chance to grab
-    # the first UNRELATED <button> on the page (a password show/hide toggle,
-    # on OBS) and report a false "submitted".
-    "a:text-matches(\"giriş|log ?in|sign in|oturum aç\", \"i\")",
-    "button", "input[type=button]",
-)
 
 
 async def find_login_frame(page: Page):
-    """The frame holding the password box. Portals built on ASP.NET WebForms and
-    a surprising number of SSO pages put the form in an iframe; looking only at
-    the top document is why "the selector isn't there" is the classic login-bot
-    failure."""
-    for frame in [page.main_frame, *page.frames]:
+    """The frame holding a VISIBLE password field, or None.
+
+    Visible matters: plenty of signed-in pages keep a hidden login form in the
+    DOM, and counting it made every page look like a login wall.
+    """
+    for frame in page.frames:
         try:
-            if await frame.locator(_PASSWORD).count():
-                return frame
+            boxes = frame.locator(_PASSWORD)
+            for i in range(min(await boxes.count(), 5)):
+                if await boxes.nth(i).is_visible():
+                    return frame
         except Exception:  # noqa: BLE001
             continue
     return None
 
 
-async def first_visible(frame, selectors: tuple[str, ...] | list[str]):
-    for sel in selectors:
-        try:
-            loc = frame.locator(sel).first
-            if await loc.count() and await loc.is_visible():
-                return loc, sel
-        except Exception:  # noqa: BLE001
-            continue
-    return None, ""
+# Marks the username box and the form's own submit control by STRUCTURE — the
+# last visible text-like input before the password field, and the submit
+# control of the password field's form — never by what the markup is named.
+_MARK_FORM_JS = """
+() => {
+  const visible = el => { const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const pwd = [...document.querySelectorAll('input[type=password]')].find(visible);
+  if (!pwd) return {user: false, submit: false, form: false};
+  const textlike = ['text', 'email', 'tel', 'number', ''];
+  const inputs = [...document.querySelectorAll('input')];
+  let user = null;
+  for (const el of inputs) {
+    if (el === pwd) break;
+    if (textlike.includes((el.getAttribute('type') || '').toLowerCase()) && visible(el) && !el.disabled) user = el;
+  }
+  if (user) user.setAttribute('data-speda-user', '1');
+  let submit = null;
+  if (pwd.form) {
+    submit = [...pwd.form.querySelectorAll('button, input[type=submit], input[type=image]')]
+      .find(el => visible(el) && ((el.tagName === 'BUTTON' && (el.getAttribute('type') || 'submit').toLowerCase() === 'submit')
+                                  || el.tagName === 'INPUT'));
+  }
+  if (submit) submit.setAttribute('data-speda-submit', '1');
+  if (pwd.form) pwd.form.setAttribute('data-speda-form', '1');
+  return {user: !!user, submit: !!submit, form: !!pwd.form};
+}
+"""
 
+# ── Captcha reading and the login-control chooser (unchanged) ─────────────────
 
-# ── The arithmetic captcha a surprising number of Turkish university portals
-# gate their login behind (OSTİM's OBS among them): a "what's N + M" challenge
-# rendered as an image, answered as a plain number. Not a security captcha in
-# any real sense — it stops a form-post bot, not a browser that can read an
-# image — and the owner already proved they're allowed through the door by
-# supplying the password. Reading it is squarely within what portal_login is
-# for: getting the owner's own account signed in, not defeating someone else's
-# access control.
 _CAPTCHA_IMG_HINTS = (
     "img[id*=captcha i]", "img[id*=guvkod i]", "img[id*=güvkod i]",
     "img[alt*=güvenlik i]", "img[alt*=captcha i]",
@@ -1143,177 +873,126 @@ def solve_arithmetic_captcha(png: bytes) -> str | None:
         return None
 
 
-async def do_login(page: Page, spec: dict, skip_navigate: bool = False) -> dict:
-    """Fill the form, submit, and decide honestly whether we're in.
 
-    The verdict matters more than the mechanics. "Still on a page with a
-    password box" is the one signal that survives every portal's habit of
-    answering a bad password with HTTP 200 and a red span, so it is what we
-    check first — before any success selector the owner configured.
 
-    `skip_navigate` is set when this is the second half of a captcha-audio
-    round trip: the caller already has a live session sitting on the login
-    page with a specific challenge loaded, and a fresh goto would swap that
-    challenge out from under the answer it just transcribed.
+async def do_login(page: Page, spec: dict) -> dict:
+    """Fill the login form the page is showing, submit, and say honestly
+    whether it worked. The page is already on the form; nothing navigates here.
+
+    The verdict: after the page settles, is a visible password field still
+    there? That survives every portal's habit of answering a bad password with
+    HTTP 200 and a red span. The credential is never logged or returned; a
+    Playwright error that would embed it is swallowed, never echoed.
     """
     steps: list[str] = []
-    login_url = spec.get("login_url") or ""
-    if login_url and not skip_navigate:
-        await page.goto(login_url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT)
-        steps.append(f"opened {login_url}")
-    await settle(page, None, 600)
-
     frame = await find_login_frame(page)
     if frame is None:
-        # Already signed in is the happy version of "no password box".
-        snap = await snapshot(page)
-        return {
-            "ok": True, "already": True,
-            "message": "No password field on the page — the stored session looks live.",
-            "steps": steps, **snap,
-        }
+        return {"ok": False, "message": "No login form on the page.", "steps": steps}
 
     sel = spec.get("selectors") or {}
-    user_sel = sel.get("username")
+    marks = {"user": False, "submit": False, "form": False}
+    with contextlib.suppress(Exception):
+        marks = await frame.evaluate(_MARK_FORM_JS)
+
+    user_sel = sel.get("username") or ("[data-speda-user]" if marks.get("user") else "")
     pass_sel = sel.get("password") or _PASSWORD
-    submit_sel = sel.get("submit")
+    if not user_sel:
+        return {"ok": False, "steps": steps,
+                "message": "Found the password box but no username field before it. "
+                           "Set the username selector on the portal."}
+    user_loc = frame.locator(user_sel).first
+    pass_loc = frame.locator(f"{pass_sel} >> visible=true").first
 
-    if user_sel:
-        user_loc = frame.locator(user_sel).first
-    else:
-        user_loc, user_sel = await first_visible(frame, _USERNAME_HINTS)
-    if user_loc is None:
-        return {"ok": False, "message": "Found a password box but no username field. "
-                                        "Set the username selector on the portal.",
-                "steps": steps, **(await snapshot(page))}
-
-    pass_loc = frame.locator(pass_sel).first
-    # Some WebForms-style portals ship the password box `readonly` and only drop
-    # that attribute on focus/mouseover (an anti-autofill trick, not a real
-    # disable — see e.g. OBS's txtParamT02). fill() requires "editable" and
-    # times out against it forever; a click first is what a real visit does
-    # anyway, and it's what fires the listener that unlocks the field.
-    try:
+    with contextlib.suppress(Exception):
         await user_loc.click(timeout=ACT_TIMEOUT)
-    except Exception:  # noqa: BLE001
-        pass
     try:
         await user_loc.fill(spec.get("username") or "", timeout=ACT_TIMEOUT)
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "message": f"Could not fill the username field "
-                                        f"({type(e).__name__}).",
-                "steps": steps, **(await snapshot(page))}
-    try:
+        return {"ok": False, "steps": steps,
+                "message": f"Could not fill the username field ({type(e).__name__})."}
+    with contextlib.suppress(Exception):
         await pass_loc.click(timeout=ACT_TIMEOUT)
-    except Exception:  # noqa: BLE001
-        pass
     try:
         await pass_loc.fill(spec.get("password") or "", timeout=ACT_TIMEOUT)
     except Exception:  # noqa: BLE001
-        # Playwright's own TimeoutError embeds the fill() argument — the
-        # password itself — in its call log. `e` is deliberately never touched
-        # below: not logged, not included in the response, not re-raised.
-        return {"ok": False, "message": "The password field never became "
-                "editable in time — the portal may gate it behind a "
-                "focus/click it didn't get, or blocked the session outright.",
-                "steps": steps, **(await snapshot(page))}
-    steps.append(f"filled {user_sel} + password")
+        # The TimeoutError's call log contains the password. Never touched.
+        return {"ok": False, "steps": steps,
+                "message": "The password field never became editable."}
+    steps.append("filled username + password")
 
     cap_img, cap_inp = await find_captcha(frame)
     if cap_img is not None and cap_inp is not None:
         answer, source = None, ""
-        if spec.get("captcha_answer"):
-            answer, source = str(spec["captcha_answer"]), "supplied"
-        else:
-            try:
-                answer = await solve_captcha_with_vision(await cap_img.screenshot())
-                source = "vision"
-            except Exception:  # noqa: BLE001
-                pass
+        with contextlib.suppress(Exception):
+            answer = await solve_captcha_with_vision(await cap_img.screenshot())
+            source = "vision"
         if answer is None:
-            try:
+            with contextlib.suppress(Exception):
                 answer = solve_arithmetic_captcha(await cap_img.screenshot())
-                source = "OCR best-effort"
-            except Exception:  # noqa: BLE001
-                pass
-
+                source = "OCR"
         if answer:
             try:
                 await cap_inp.click(timeout=ACT_TIMEOUT)
                 await cap_inp.fill(answer, timeout=ACT_TIMEOUT)
-                steps.append(f"filled captcha answer via {source}")
+                steps.append(f"filled captcha via {source}")
             except Exception:  # noqa: BLE001
-                steps.append("read the captcha but could not fill the answer field")
+                steps.append("read the captcha but could not fill its field")
         else:
-            steps.append("a captcha is present and could not be solved — "
-                         "login will likely fail")
+            steps.append("captcha present and unreadable")
 
-    # Extra fields — a student number, a captcha answer the owner pre-solved, a
-    # department dropdown. Anything the page wants that isn't the two obvious.
     for extra_sel, extra_val in (spec.get("extra_fields") or {}).items():
         try:
             await frame.locator(extra_sel).first.fill(str(extra_val), timeout=10_000)
             steps.append(f"filled {extra_sel}")
         except Exception as e:  # noqa: BLE001
-            steps.append(f"extra field {extra_sel} failed: {e}")
+            steps.append(f"extra field {extra_sel} failed: {type(e).__name__}")
 
-    # Finding the submit control by markup is exactly the kind of guess that
-    # breaks the moment a portal's template changes — no type=submit, no
-    # role=button, and the next heuristic down the list is free to grab an
-    # unrelated <button> that happens to render first (OBS's password
-    # show/hide toggle did precisely that). Reading every candidate's own
-    # label and having a model choose by understanding it — not by pixel
-    # position, see choose_element_by_reasoning's docstring for why — is the
-    # primary path whenever a key is configured; the CSS hints are the
-    # fallback for when it isn't, not the other way around.
-    submit_sel_desc = None
-    if submit_sel:
-        submit, submit_sel = frame.locator(submit_sel).first, submit_sel
-    elif OPENAI_API_KEY:
+    # The submit control: the owner's selector, else a model reading every
+    # clickable's own label, else the password field's own form's submit
+    # control, else submitting that form directly (a form with two fields and
+    # no submit button ignores Enter), else Enter in the password box.
+    submit, how = None, ""
+    if sel.get("submit"):
+        submit, how = frame.locator(sel["submit"]).first, "configured selector"
+    if submit is None and OPENAI_API_KEY:
         submit = await choose_element_by_reasoning(
-            frame, "the login/submit control that signs the user in (e.g. "
-                   "'Giriş', 'Login', 'Sign in') — NOT a password show/hide "
-                   "icon, NOT a language switcher, NOT a forgot-password link"
-        )
-        submit_sel_desc = "chosen by reasoning over labeled candidates"
-        if submit is None:
-            submit, submit_sel = await first_visible(frame, _SUBMIT_HINTS)
-    else:
-        submit, submit_sel = await first_visible(frame, _SUBMIT_HINTS)
+            frame, "the login/submit control that signs the user in — NOT a password "
+                   "show/hide icon, NOT a language switcher, NOT a forgot-password link")
+        how = "chosen by reading the labels"
+    if submit is None and marks.get("submit"):
+        submit, how = frame.locator("[data-speda-submit]").first, "the form's submit control"
     try:
         if submit is not None:
             await submit.click(timeout=ACT_TIMEOUT)
-            steps.append(f"submitted via {submit_sel_desc or submit_sel}")
+            steps.append(f"submitted via {how}")
+        elif marks.get("form"):
+            await frame.locator("[data-speda-form]").first.evaluate("f => f.requestSubmit()")
+            steps.append("submitted the form directly")
         else:
-            await frame.locator(pass_sel).first.press("Enter")
+            await pass_loc.press("Enter")
             steps.append("submitted via Enter")
     except Exception as e:  # noqa: BLE001
-        steps.append(f"submit click failed ({e}) — pressing Enter")
-        await frame.locator(pass_sel).first.press("Enter")
+        steps.append(f"submit click failed ({type(e).__name__}) — pressing Enter")
+        with contextlib.suppress(Exception):
+            await pass_loc.press("Enter")
 
-    await settle(page, spec.get("success_selector"), 1500)
+    await settle(page, spec.get("success_selector") or None)
 
     still_there = await find_login_frame(page) is not None
-    ok = not still_there
-    reason = ""
+    ok, reason = not still_there, ""
+    if still_there:
+        reason = ("still on a login form after submitting — wrong credentials, an "
+                  "unread captcha, or a field the form wants")
     if ok and spec.get("success_selector"):
-        try:
-            ok = await page.locator(spec["success_selector"]).count() > 0
-            reason = "" if ok else "signed in, but the success selector never appeared"
-        except Exception:  # noqa: BLE001
-            pass
+        with contextlib.suppress(Exception):
+            ok = await (await locate(page, spec["success_selector"])).count() > 0
+            reason = "" if ok else "the success selector never appeared"
     if ok and spec.get("success_url_contains"):
         ok = spec["success_url_contains"].lower() in page.url.lower()
         if not ok:
-            reason = f"landed on {page.url}, which does not contain " \
-                     f"'{spec['success_url_contains']}'"
-    if still_there:
-        reason = ("still on a page with a password field — wrong credentials, a "
-                  "captcha, or an extra field the form wants")
-
-    snap = await snapshot(page)
-    return {"ok": ok, "already": False, "steps": steps,
-            "message": "Signed in." if ok else f"Login did not complete: {reason}", **snap}
+            reason = f"landed on {page.url}, not a page containing '{spec['success_url_contains']}'"
+    return {"ok": ok, "steps": steps,
+            "message": "Signed in." if ok else f"Login did not complete: {reason}"}
 
 
 # ── HTTP surface ─────────────────────────────────────────────────────────────
@@ -1335,256 +1014,169 @@ def check(token: str | None) -> None:
         raise HTTPException(status_code=401, detail="bad or missing X-Browser-Token")
 
 
-def check_profile(profile: str | None) -> str:
-    profile = (profile or "").strip().lower()
-    if profile and not _PROFILE_RE.match(profile):
-        raise HTTPException(status_code=400, detail="invalid profile name")
-    return profile
-
-
 @app.get("/health")
-async def health(x_browser_token: str | None = Header(default=None)):
-    """Liveness, unauthenticated so a container healthcheck works without the
-    secret. The PROFILE NAMES need the token: they are the list of sites the
-    owner has an account on, which is not much, and is more than nothing."""
-    out = {
+async def health():
+    """Liveness, unauthenticated so a container healthcheck works."""
+    return {
         "status": "ok" if engine.browser and engine.browser.is_connected() else "down",
-        "sessions": len(engine.sessions),
+        "active": engine.active,
     }
-    if not TOKEN or x_browser_token == TOKEN:
-        out["profiles"] = sorted(p.stem for p in (STATE_DIR / "profiles").glob("*.json")) \
-            if (STATE_DIR / "profiles").exists() else []
-    return out
 
 
-@app.post("/read")
-async def read(body: dict, x_browser_token: str | None = Header(default=None)):
-    """Render one URL and hand back what it says.
+def _attach_files(run: dict, files: dict | None) -> list[Path]:
+    paths: list[Path] = []
+    for name, b64 in (files or {}).items():
+        try:
+            data = base64.b64decode(b64)
+        except Exception:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"file '{name}' is not valid base64") from None
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=400, detail=f"file '{name}' is over the upload cap")
+        path = ARTIFACT_DIR / f"upload_{uuid.uuid4().hex}__{_safe(name)}"
+        path.write_bytes(data)
+        run["uploads"][name] = str(path)
+        paths.append(path)
+    return paths
 
-    Two modes, and which one runs is decided by whether a signed-in tab is
-    already open:
 
-    **In the profile's live tab**, when one is open (the normal case right after
-    `/login`). It navigates the tab the owner is already signed into, exactly
-    like typing a new address in a browser you are logged into, and the tab
-    stays open afterwards. This is what makes "sign in… now check my grades…
-    now check my attendance" one continuous visit instead of three strangers
-    knocking.
+@app.post("/browse")
+async def browse(body: dict, x_browser_token: str | None = Header(default=None)):
+    """Open `url` in a fresh browser; log in if a login form shows up and
+    credentials came with the call; run `steps`; read the page; close.
 
-    **In a throwaway context** otherwise — the public web, or a profile with no
-    tab open yet. Cookies are loaded from disk, the page is read, the context is
-    closed. Right for a one-shot render fallback with nothing to keep.
+    Body: url, steps[], login{username, password, selectors, extra_fields,
+    success_selector, success_url_contains}, aria, screenshot (a JPEG of the
+    final viewport, inline as base64, for the model to see), wait_for,
+    wait_ms, files{name: base64}, dialog_policy, dialog_text,
+    include_network, locale.
     """
     check(x_browser_token)
     url = (body.get("url") or "").strip()
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
-    profile = check_profile(body.get("profile"))
-    locale = body.get("locale") or "tr-TR"
-
-    live = engine.live_for_profile(profile or None)
-    if live:
-        sid, sess = live
-        async with sess["lock"]:
-            page = active_page(sess)
-            status = None
-            try:
-                resp = await page.goto(url, wait_until="domcontentloaded",
-                                       timeout=NAV_TIMEOUT)
-                status = resp.status if resp else None
-            except Exception as e:  # noqa: BLE001
-                return JSONResponse({"error": f"could not load {url}: {e}"}, status_code=200)
-            await settle(page, body.get("wait_for"), int(body.get("wait_ms") or 0))
-            snap = await snapshot(page, want_aria=bool(body.get("aria", False)))
-            snap["status"] = status
-            snap["session_id"] = sid
-            if body.get("screenshot"):
-                token = uuid.uuid4().hex
-                await page.screenshot(path=str(ARTIFACT_DIR / f"{token}__screen.png"),
-                                      full_page=False)
-                snap["screenshot"] = token
-            await engine.save_profile(sess["context"], profile)
-            return snap
-
-    context = await engine.new_context(profile or None, locale)
-    try:
-        page = await context.new_page()
-        page.set_default_timeout(ACT_TIMEOUT)
-        status = None
-        try:
-            resp = await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT)
-            status = resp.status if resp else None
-        except Exception as e:  # noqa: BLE001
-            return JSONResponse({"error": f"could not load {url}: {e}"}, status_code=200)
-        await settle(page, body.get("wait_for"), int(body.get("wait_ms") or 0))
-        snap = await snapshot(page, want_aria=bool(body.get("aria", False)))
-        snap["status"] = status
-        if body.get("screenshot"):
-            token = uuid.uuid4().hex
-            await page.screenshot(path=str(ARTIFACT_DIR / f"{token}__screen.png"),
-                                  full_page=False)
-            snap["screenshot"] = token
-        await engine.save_profile(context, profile)
-        return snap
-    finally:
-        await context.close()
-
-
-@app.post("/act")
-async def act(body: dict, x_browser_token: str | None = Header(default=None)):
-    """Run steps against a live session and report where they landed.
-
-    `files` (optional) is a `{name: base64}` map decoded to scratch paths
-    before any step runs, so an `upload_file` step can attach one by name —
-    the caller never passes a raw filesystem path in. `dialog_policy` /
-    `dialog_text` arm the session's dialog handler for THIS call's steps
-    (default policy stays "dismiss" when omitted). `close=true` closes the
-    session after the steps run — valid on its own with an empty `steps` list,
-    as a plain "I'm done with this tab" call.
-    """
-    check(x_browser_token)
-    profile = check_profile(body.get("profile"))
     steps = body.get("steps") or []
-    close_after = bool(body.get("close"))
     if not isinstance(steps, list):
         raise HTTPException(status_code=400, detail="steps must be a list")
-    if not steps and not close_after:
-        raise HTTPException(status_code=400,
-                            detail="steps must be a non-empty list (or set close=true "
-                                   "to just end the session)")
     if len(steps) > MAX_STEPS:
         raise HTTPException(status_code=400, detail=f"at most {MAX_STEPS} steps per call")
+    login = body.get("login") or None
 
-    sid, sess = await engine.get_session(body.get("session_id"), profile or None,
-                                         body.get("locale") or "tr-TR")
+    engine.reap_artifacts()
+    engine.active += 1
+    context = await engine.new_context(body.get("locale") or "tr-TR")
+    run = new_run(context)
+    run["dialog_policy"] = (body.get("dialog_policy") or "dismiss").strip().lower()
+    run["dialog_text"] = body.get("dialog_text") or ""
+    uploads: list[Path] = []
+    try:
+        uploads = _attach_files(run, body.get("files"))
+        page = await context.new_page()
+        wire_page(run, page)
+        run["pages"].append(page)
 
-    async with sess["lock"]:
-        sess["downloads"] = []
-        sess["errors"] = []
-        sess["console"] = []
-        sess["dialogs"] = []
-        sess["dialog_policy"] = (body.get("dialog_policy") or "dismiss").strip().lower()
-        sess["dialog_text"] = body.get("dialog_text") or ""
-
-        upload_paths: list[Path] = []
-        sess["uploads"] = {}
-        for name, b64 in (body.get("files") or {}).items():
-            try:
-                data = base64.b64decode(b64)
-            except Exception:  # noqa: BLE001
-                raise HTTPException(status_code=400, detail=f"file '{name}' is not valid base64")
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise HTTPException(status_code=400,
-                                    detail=f"file '{name}' exceeds the "
-                                           f"{MAX_UPLOAD_BYTES // (1024*1024)}MB upload cap")
-            path = ARTIFACT_DIR / f"upload_{uuid.uuid4().hex}__{_safe(name)}"
-            path.write_bytes(data)
-            sess["uploads"][name] = str(path)
-            upload_paths.append(path)
-
-        log: list[str] = []
-        failed = None
+        out: dict[str, Any] = {"performed": [], "failed": None, "login": None}
         try:
+            out["status"] = await goto(run, url)
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"could not load {url}: {str(e)[:400]}"}
+        if run["downloads"] and page.url in ("", "about:blank"):
+            # The URL was a file. Nothing to read; the file is the answer.
+            out.update({"url": url, "title": "", "text": "", "links": [], "images": [],
+                        "downloads": run["downloads"]})
+            return out
+        await settle(page, body.get("wait_for"), int(body.get("wait_ms") or 0))
+
+        # The whole of the login logic: is there a login form? Then log in.
+        if await find_login_frame(page) is not None:
+            if not login:
+                out["login"] = {"required": True, "ok": False}
+            else:
+                result = await do_login(page, login)
+                out["login"] = {"required": True, **result}
+                logger.info("login ok=%s", result.get("ok"))
+                if result.get("ok") and page.url.split("#")[0] != url.split("#")[0]:
+                    # Portals tend to land on their home page; go where we were asked.
+                    with contextlib.suppress(Exception):
+                        await goto(run, url)
+                        await settle(page, body.get("wait_for"))
+                        # A portal that bounces the deep link back to its login
+                        # form after a good sign-in gets one more try.
+                        if await find_login_frame(page) is not None:
+                            retry = await do_login(page, login)
+                            out["login"] = {"required": True, **retry}
+
+        stop_early = bool(out["login"] and not out["login"].get("ok"))
+        if not stop_early:
             for step in steps:
                 try:
-                    log.append(await run_step(step, sess))
+                    out["performed"].append(await run_step(step, run))
                 except Exception as e:  # noqa: BLE001
-                    failed = f"{step} → {type(e).__name__}: {str(e)[:300]}"
+                    out["failed"] = f"{json.dumps(step, ensure_ascii=False)} → {type(e).__name__}: {str(e)[:300]}"
                     break
-
-            page = active_page(sess)
-            await settle(page, body.get("wait_for"), int(body.get("wait_ms") or 0))
-            # A download lands through an event handler that may still be writing when
-            # the last step returns. Only worth waiting for after something that could
-            # have started one.
             if any(isinstance(s, dict) and (s.get("action") or "").lower() in ("click", "press")
                    for s in steps):
-                await page.wait_for_timeout(600)
-            snap = await snapshot(page)
-            await engine.save_profile(sess["context"], sess["profile"])
-        finally:
-            for p in upload_paths:
-                with contextlib.suppress(OSError):
-                    p.unlink()
-            sess["uploads"] = {}
+                await finish_downloads(run, wait_s=1.0)
 
+        page = active_page(run)
+        out.update(await snapshot(page, want_aria=bool(body.get("aria")) or bool(steps)))
+        if body.get("screenshot"):
+            # For the model to look at, so it rides inline: a viewport JPEG is
+            # a few dozen KB, and a token would need a second round trip.
+            with contextlib.suppress(Exception):
+                shot = await page.screenshot(type="jpeg", quality=70)
+                out["screenshot_jpeg"] = base64.b64encode(shot).decode()
+        await finish_downloads(run)
         tabs = []
-        for i, p in enumerate(sess["pages"]):
-            try:
+        for i, p in enumerate(run["pages"]):
+            title = ""
+            with contextlib.suppress(Exception):
                 title = (await p.title())[:120]
-            except Exception:  # noqa: BLE001
-                title = ""
             tabs.append({"index": i, "url": p.url, "title": title})
-
-    out = {
-        "session_id": sid, "performed": log, "failed": failed,
-        "downloads": sess["downloads"], "console_errors": sess["errors"][:5],
-        "console": sess["console"], "dialogs": sess["dialogs"],
-        "tabs": tabs, "active_tab": sess["active"],
-        **snap,
-    }
-    if body.get("include_network"):
-        out["network"] = sess["network"][-20:]
-    if close_after:
-        await engine.close_session(sid)
-    return out
+        out.update({"downloads": run["downloads"], "console_errors": run["errors"][:5],
+                    "console": run["console"], "dialogs": run["dialogs"],
+                    "tabs": tabs, "active_tab": run["active"]})
+        if body.get("include_network"):
+            out["network"] = run["network"][-20:]
+        return out
+    finally:
+        for p in uploads:
+            with contextlib.suppress(OSError):
+                p.unlink()
+        with contextlib.suppress(Exception):
+            await context.close()
+        engine.active -= 1
 
 
 @app.post("/login")
-async def login(body: dict, x_browser_token: str | None = Header(default=None)):
-    """Sign a profile in, and STAY signed in on the tab it used.
-
-    The tab is kept open (and registered as this profile's live tab) on
-    success, so the very next /read or /act continues in the browser that is
-    already sitting on the portal's home page — the way a person works, rather
-    than signing in and immediately shutting the window.
-
-    It used to close that tab unconditionally, on the theory that cookies on
-    disk were enough for the next call to rebuild the session. They are not, on
-    a portal that allows one session at a time: each rebuild reads as another
-    login attempt, which is how OBS ended up serving its "you cannot log in
-    more than once from the same browser" page — a page with no username field,
-    which then looked like a broken selector rather than the self-inflicted
-    lockout it was.
-
-    Pass `keep_session: false` for the old close-on-finish behaviour. Nothing
-    does today: a repeat call with a tab already open is harmless — it lands on
-    a page with no password box and returns `already: true` without touching
-    the form — so even the Settings panel's "Test" button is better off
-    reusing the tab than tearing it down.
-
-    A FAILED login never keeps its tab: there is no session to continue, and
-    holding a context open on a login wall only strands the next caller on it.
-
-    Still the only endpoint that takes a password, and it is never written to a
-    log, a response, or the profile's state file.
-    """
+async def login_check(body: dict, x_browser_token: str | None = Header(default=None)):
+    """The Settings panel's "Test" button: open the login page fresh, sign in,
+    report. Nothing is kept."""
     check(x_browser_token)
-    profile = check_profile(body.get("profile"))
-    if not profile:
-        raise HTTPException(status_code=400, detail="profile is required")
-    wants_sid = (body.get("session_id") or "").strip() or None
-    if not body.get("login_url") and not wants_sid:
+    login_url = (body.get("login_url") or "").strip()
+    if not login_url:
         raise HTTPException(status_code=400, detail="login_url is required")
-
-    sid, sess = await engine.get_session(wants_sid, profile, body.get("locale") or "tr-TR")
-    # Continuing the exact session the caller named, not a fresh one reaped
-    # under the same id — only then is a re-navigate skippable, per do_login's
-    # skip_navigate contract.
-    continuing = wants_sid is not None and sid == wants_sid
-    keep = True
+    engine.active += 1
+    context = await engine.new_context(body.get("locale") or "tr-TR")
+    run = new_run(context)
     try:
-        async with sess["lock"]:
-            result = await do_login(active_page(sess), body, skip_navigate=continuing)
-            if result.get("ok"):
-                await engine.save_profile(sess["context"], profile)
-        keep = bool(result.get("ok")) and body.get("keep_session") is not False
-        logger.info("login profile=%s ok=%s kept=%s", profile, result.get("ok"), keep)
-        result["session_id"] = sid
-        return result
+        page = await context.new_page()
+        wire_page(run, page)
+        run["pages"].append(page)
+        try:
+            await goto(run, login_url)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": f"could not load {login_url}: {str(e)[:300]}"}
+        await settle(page)
+        if await find_login_frame(page) is None:
+            return {"ok": False, "url": page.url, "title": await page.title(),
+                    "message": "No login form at the login URL."}
+        result = await do_login(page, body)
+        logger.info("login_check ok=%s", result.get("ok"))
+        return {**result, "url": page.url, "title": (await page.title())[:200]}
     finally:
-        if not keep:
-            await engine.close_session(sid)
+        with contextlib.suppress(Exception):
+            await context.close()
+        engine.active -= 1
 
 
 @app.get("/artifact")
@@ -1596,32 +1188,6 @@ async def artifact(token: str = Query(...), x_browser_token: str | None = Header
     for path in ARTIFACT_DIR.glob(f"{token}__*"):
         return FileResponse(str(path), filename=path.name.split("__", 1)[-1])
     raise HTTPException(status_code=404, detail="artifact not found or expired")
-
-
-@app.post("/forget")
-async def forget(body: dict, x_browser_token: str | None = Header(default=None)):
-    """Drop a profile's cookies — the sign-out. Live sessions on it go too, or
-    the next call would keep using the context we just claimed to have cleared."""
-    check(x_browser_token)
-    profile = check_profile(body.get("profile"))
-    if not profile:
-        raise HTTPException(status_code=400, detail="profile is required")
-    for sid, sess in list(engine.sessions.items()):
-        if sess["profile"] == profile:
-            sess["profile"] = ""          # don't re-save on the way out
-            await engine.close_session(sid)
-    path = _state_path(profile)
-    existed = path.exists()
-    if existed:
-        path.unlink()
-    logger.info("profile_forgotten profile=%s existed=%s", profile, existed)
-    return {"profile": profile, "cleared": existed}
-
-
-@app.delete("/session/{session_id}")
-async def close_session(session_id: str, x_browser_token: str | None = Header(default=None)):
-    check(x_browser_token)
-    return {"closed": await engine.close_session(session_id)}
 
 
 if __name__ == "__main__":

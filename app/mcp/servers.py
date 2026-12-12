@@ -17,7 +17,6 @@ Startup registration order (Entry 005 priority):
   9. Filesystem      — Optimus local file ops
   10. arXiv          — Ultron + NightCrawler academic
   11. CVE Intelligence — Unicron security intelligence
-  12. Playwright     — NightCrawler browser automation (MUST run in isolated container)
 """
 
 import asyncio
@@ -207,16 +206,8 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
         )
     )
 
-    # Playwright — MUST run in isolated Docker container (CVE-2025-9611)
-    # Registered as http transport pointing to the isolated container's internal port
-    if settings.playwright_mcp_url:
-      servers.append(
-        MCPClient(
-            server_name="playwright",
-            transport="http",
-            url=settings.playwright_mcp_url,
-        )
-    )
+    # Browser automation is the stateless Playwright sidecar (packages/browser,
+    # app/skills/browser.py), not an MCP server.
 
     # Preserve existing owner-connected vendor services without their legacy
     # registry/transport shell. No sign-in or consent is initiated at startup.

@@ -3,77 +3,99 @@
 
 """Unit tests for the browser desk's pure logic.
 
-Everything here runs without the Playwright container: the two decisions worth
-pinning are made on this side of the network, and both of them are the kind that
-fails silently rather than loudly.
+Everything here runs without the Playwright container.
 
-`looks_like_login` decides whether an agent is reading the owner's grades or a
-login form. Get it wrong in one direction and it re-authenticates needlessly
-(six seconds); get it wrong in the other and an agent reports the contents of a
-sign-in page as fact.
+`portal_for` decides whose credentials travel with a URL. Get it wrong one way
+and a portal page reads as a login wall the agent can't pass; get it wrong the
+other way and the owner's password is offered to a site it doesn't belong to.
 
 `lines_from_render` has to agree with `extract_lines` about what a line IS,
 because one web-watch snapshot is fed by both — a watch that renders once and
 fetches the next poll would otherwise report the entire page as newly published.
 """
 
-from app.services.browser import format_page, looks_like_login, portal_allows
+import pytest
+
+from app.services import browser as browser_svc
+from app.services.browser import format_page, login_note, portal_allows, portal_for
 from app.services.web_watch import extract_lines, lines_from_render
 
 
-# ── Is this a login wall? ────────────────────────────────────────────────────
+# ── Whose credentials go with this URL ───────────────────────────────────────
+
+_OBS = {"name": "obs", "label": "Ostim OBS", "enabled": True,
+        "login_url": "https://obs.example.edu.tr/oibs/std/login.aspx",
+        "home_url": "", "allowed_agents": []}
+_BANK = {"name": "bank", "label": "Bank", "enabled": True,
+         "login_url": "https://login.bank.example/", "home_url": "https://app.bank.example/",
+         "allowed_agents": ["speda"]}
+_OFF = {"name": "old", "label": "Old", "enabled": False, "login_url": "https://old.example/"}
 
 
-def test_the_sidecars_password_field_report_settles_it():
-    # The only signal here that is a fact rather than a reading of the page.
-    assert looks_like_login({"url": "https://x/anything", "has_password": True}, {})
-    assert not looks_like_login({"url": "https://x/login", "has_password": False}, {})
+@pytest.fixture
+def portals(monkeypatch):
+    records = [_OBS, _BANK, _OFF]
+    monkeypatch.setattr(browser_svc, "get_portals", lambda: records)
+    monkeypatch.setattr(browser_svc, "get_portal",
+                        lambda name: next((p for p in records if p["name"] == name), None))
 
 
-def test_configured_url_marker_outranks_even_the_password_report():
-    # For the portal that keeps a hidden login form on every page — where the
-    # password report is a permanent false positive and the owner said so.
-    portal = {"success_url_contains": "/dashboard"}
-    inside = {"url": "https://x/dashboard/main", "has_password": True}
-    assert not looks_like_login(inside, portal)
+def test_a_portals_own_host_matches_any_page_on_it(portals):
+    record, refusal = portal_for("https://obs.example.edu.tr/oibs/std/notlar.aspx", "speda")
+    assert record["name"] == "obs" and refusal is None
 
 
-def test_configured_url_marker_wins_over_the_page_text():
-    # The owner naming the signed-in URL is them stating outright what "inside"
-    # looks like. It outranks anything the page says about passwords.
-    portal = {"success_url_contains": "/dashboard"}
-    inside = {"url": "https://obs.example.edu.tr/dashboard/main", "text": "şifre değiştir"}
-    outside = {"url": "https://obs.example.edu.tr/login.aspx", "text": "hoş geldiniz"}
-    assert not looks_like_login(inside, portal)
-    assert looks_like_login(outside, portal)
+def test_a_neighbouring_host_gets_no_credentials(portals):
+    # www.example.edu.tr is the university's public site, not the portal.
+    assert portal_for("https://www.example.edu.tr/duyurular", "speda") == (None, None)
 
 
-def test_password_field_in_the_aria_tree_is_a_login_wall():
-    page = {
-        "url": "https://portal.example.edu.tr/",
-        "aria": '- textbox "Kullanıcı Adı"\n- textbox "Şifre"\n- button "Giriş"',
-    }
-    assert looks_like_login(page, {})
+def test_home_url_host_counts_as_the_portals_site(portals):
+    record, _ = portal_for("https://app.bank.example/accounts", "speda")
+    assert record["name"] == "bank"
 
 
-def test_login_shaped_url_alone_is_not_enough():
-    # /login on its own is a false positive generator: plenty of signed-in pages
-    # keep it in the path. It has to be backed by what the page actually says.
-    page = {"url": "https://x.edu.tr/login/home", "title": "Ders Programı",
-            "text": "Pazartesi 09:00 Fizik II"}
-    assert not looks_like_login(page, {})
+def test_a_restricted_portal_refuses_other_agents(portals):
+    record, refusal = portal_for("https://app.bank.example/accounts", "sentinel")
+    assert record is None and "not shared with sentinel" in refusal
 
 
-def test_login_url_plus_login_words_is_a_login_wall():
-    page = {"url": "https://x.edu.tr/login", "title": "Giriş",
-            "text": "Kullanıcı adı ve şifrenizi giriniz"}
-    assert looks_like_login(page, {})
+def test_a_switched_off_portal_is_never_used(portals):
+    assert portal_for("https://old.example/x", "speda") == (None, None)
+    record, refusal = portal_for("https://sso.example/x", "speda", "old")
+    assert record is None and "switched off" in refusal
 
 
-def test_ordinary_page_is_not_a_login_wall():
-    page = {"url": "https://x.edu.tr/duyurular", "title": "Duyurular",
-            "text": "Vize sonuçları açıklandı."}
-    assert not looks_like_login(page, {})
+def test_naming_a_portal_covers_single_sign_on(portals):
+    record, refusal = portal_for("https://sso.example.edu.tr/auth", "speda", "obs")
+    assert record["name"] == "obs" and refusal is None
+
+
+def test_naming_an_unknown_portal_lists_the_real_ones(portals):
+    record, refusal = portal_for("https://x/", "speda", "gmail")
+    assert record is None and "obs" in refusal
+
+
+# ── What the login note tells the model ──────────────────────────────────────
+
+
+def test_no_login_form_means_no_note():
+    assert login_note({"login": None}, _OBS) == ""
+    assert login_note({}, None) == ""
+
+
+def test_a_login_wall_without_a_portal_says_so():
+    assert "no saved portal" in login_note({"login": {"required": True, "ok": False}}, None)
+
+
+def test_a_failed_login_is_not_called_a_wrong_password():
+    note = login_note({"login": {"required": True, "ok": False, "message": "still on a login form",
+                                 "steps": ["filled username + password"]}}, _OBS)
+    assert "not proof the password is wrong" in note and "Ostim OBS" in note
+
+
+def test_a_successful_login_is_one_line():
+    assert login_note({"login": {"required": True, "ok": True}}, _OBS).startswith("Signed in to Ostim OBS")
 
 
 # ── Extractor parity ─────────────────────────────────────────────────────────
@@ -100,13 +122,12 @@ def test_render_and_html_extractors_agree_on_line_shape():
     assert "Vize sonuçları açıklandı." in from_html & from_render
 
 
-def test_render_extractor_honours_ignore_and_drops_duplicates():
+def test_render_extractor_drops_duplicates():
     page = {
         "text": "Ziyaretçi sayısı: 41221\nVize sonuçları açıklandı.\nVize sonuçları açıklandı.",
         "links": [],
     }
-    lines = lines_from_render(page, ignore=r"ziyaretçi sayısı")
-    assert lines == ["Vize sonuçları açıklandı."]
+    assert lines_from_render(page) == ["Ziyaretçi sayısı: 41221", "Vize sonuçları açıklandı."]
 
 
 def test_render_extractor_drops_punctuation_fragments():
@@ -141,8 +162,8 @@ def test_format_page_truncates_and_says_so():
 
 
 def test_format_page_names_an_empty_render_rather_than_returning_nothing():
-    # "" back from a tool reads as a bug; the actual finding is that the page
-    # rendered and had nothing to read, which is a login wall's signature.
+    # "" back from a tool reads as a bug; the finding is that the page
+    # rendered and had nothing to read.
     out = format_page({"url": "https://x", "title": "", "text": "", "links": []})
     assert "no readable text" in out
 
@@ -159,3 +180,11 @@ def test_format_page_lists_links_once_each():
     out = format_page(page)
     assert out.count("/notlar") == 1
     assert "/gizli" not in out
+
+
+def test_format_page_offers_refs_only_when_asked():
+    page = {"url": "https://x", "title": "T", "text": "body", "links": [],
+            "aria": '- link "Not Listesi" [ref=e7]'}
+    assert "[ref=e7]" not in format_page(page)
+    out = format_page(page, include_aria=True)
+    assert "[ref=e7]" in out and '"target": "e12"' in out

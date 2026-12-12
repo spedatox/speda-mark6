@@ -204,7 +204,6 @@ class Settings(BaseSettings):
     mcp_connections_file: str = ""
     # Operator-approved exact package versions; no network 'latest' resolution at startup.
     mcp_package_pins: str = "{}"
-    playwright_mcp_url: str = ""
     browser_url: str = ""
     browser_token: str = ""
     browser_max_chars: int = 12000

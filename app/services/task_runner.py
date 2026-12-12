@@ -108,7 +108,8 @@ class TaskRunner:
             for block in msg['content']:
                 if not isinstance(block, dict) or block.get('type') != 'tool_result' or block.get('is_error'):
                     continue
-                content = str(block.get('content') or '').strip()
+                from app.services.llm_protocol import tool_text
+                content = tool_text(block.get('content')).strip()
                 if not content or '"status": "deadline"' in content:
                     continue
                 snippets.append(content[:2500])

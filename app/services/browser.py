@@ -6,19 +6,18 @@ The browser desk — Igor's half of the Playwright sidecar (packages/browser).
 
 Rule 1 keeps routers logic-free and Rule 5 keeps the orchestrator ignorant of
 what a tool is, so everything between "a skill wants a page" and "a container
-rendered one" lives here: reaching the sidecar, shaping what comes back into
-something worth spending context on, pulling a captured download across, and
-looking up which portal the owner means.
+rendered one" lives here.
 
-Two things this module deliberately owns rather than delegating:
+The browser is stateless. Every call opens a fresh browser, goes to the URL,
+logs in if the page turns out to be a login form, does what it was asked, and
+closes. Nothing is kept between calls: no sessions, no tabs, no cookie jars,
+and so no "am I still signed in?" guess to get wrong.
 
-**Credentials.** `login_portal()` reads the record from runtime_state and posts
-it to the sidecar. No caller passes a password in, and none gets one back. A
-skill names a portal; that is the whole of its access to the owner's accounts.
-
-**The shape of a page.** `render()` returns text plus links plus, on request, an
-ARIA snapshot — and every one of them is capped here, not just in the sidecar,
-because the cap that matters is the one on what enters a completion.
+Credentials: this module picks the portal and hands its record to the sidecar
+inside the one call that needs it. It only does that for a URL on the portal's
+own host (or when a skill names the portal outright, for single sign-on), so a
+password never travels to a site it doesn't belong to. No caller passes a
+password in, and none gets one back.
 """
 
 from __future__ import annotations
@@ -27,6 +26,7 @@ import logging
 import re
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -35,10 +35,10 @@ from app.core.runtime_state import get_portal, get_portals, record_portal_login
 
 logger = logging.getLogger(__name__)
 
-# A render is slower than a fetch by construction — that is what it buys. The
-# sidecar's own nav timeout is 45s, so this has to outlast it or a slow portal
-# reads as "the browser is down" instead of "the page took 40 seconds".
-_TIMEOUT = 75.0
+# A fresh browser, a possible login (captcha included) and a replayed path of
+# steps — this has to outlast the sidecar's own 45s navigation timeout several
+# times over, or a slow portal reads as "the browser is down".
+_TIMEOUT = 180.0
 _LOGIN_TIMEOUT = 90.0
 
 
@@ -77,90 +77,28 @@ async def _post(path: str, payload: dict, timeout: float = _TIMEOUT) -> dict:
 
 
 async def health() -> dict:
-    """Liveness plus the list of profiles that currently hold cookies. Used by
-    the Settings panel, so it never raises — an unreachable browser is a status,
-    not an exception, on a page whose whole job is showing status."""
+    """Liveness for the Settings panel. Never raises — an unreachable browser
+    is a status on a page whose whole job is showing status."""
     if not configured():
         return {"status": "off", "reason": "BROWSER_URL not set"}
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(
-                f"{settings.browser_url.rstrip('/')}/health", headers=_headers()
-            )
-        if resp.status_code == 401:
-            return {"status": "down", "reason": "BROWSER_TOKEN mismatch"}
+            resp = await client.get(f"{settings.browser_url.rstrip('/')}/health",
+                                    headers=_headers())
         resp.raise_for_status()
         return resp.json()
     except Exception as e:  # noqa: BLE001
         return {"status": "down", "reason": str(e)[:200]}
 
 
-# ── Rendering ────────────────────────────────────────────────────────────────
-
-
-async def render(
-    url: str,
-    *,
-    profile: str | None = None,
-    wait_for: str | None = None,
-    wait_ms: int = 0,
-    aria: bool = False,
-    screenshot: bool = False,
-) -> dict:
-    """Load one URL in a real browser and hand back what it says."""
-    return await _post("/read", {
-        "url": url, "profile": profile or "", "wait_for": wait_for,
-        "wait_ms": wait_ms, "aria": aria, "screenshot": screenshot,
-    })
-
-
-async def act(
-    steps: list[dict],
-    *,
-    session_id: str | None = None,
-    profile: str | None = None,
-    wait_for: str | None = None,
-    dialog_policy: str | None = None,
-    dialog_text: str | None = None,
-    files: dict[str, str] | None = None,
-    include_network: bool = False,
-    close: bool = False,
-) -> dict:
-    """Run a short flow against a live session and report where it landed.
-
-    `files` is `{filename: base64 bytes}` — the skill resolves the filename
-    against Igor's own output directory before this is ever called, so what
-    crosses the wire here is already-verified bytes, never a path the model
-    invented. `close` ends the session after the steps run (valid with an
-    empty `steps` list too, as a deliberate "done with this tab" call).
-    """
-    return await _post("/act", {
-        "steps": steps, "session_id": session_id or None,
-        "profile": profile or "", "wait_for": wait_for,
-        "dialog_policy": dialog_policy or None, "dialog_text": dialog_text or None,
-        "files": files or None, "include_network": include_network, "close": close,
-    })
-
-
-async def close_session(session_id: str) -> None:
-    if not configured():
-        return
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            await client.delete(
-                f"{settings.browser_url.rstrip('/')}/session/{session_id}",
-                headers=_headers(),
-            )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("browser_session_close_failed", extra={"error": str(e)})
-
-
-async def forget_profile(name: str) -> dict:
-    """Sign a portal out — drop its cookie jar in the sidecar."""
-    return await _post("/forget", {"profile": name}, timeout=20.0)
-
-
 # ── Portals ──────────────────────────────────────────────────────────────────
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
 
 
 def portal_names() -> list[str]:
@@ -168,130 +106,123 @@ def portal_names() -> list[str]:
 
 
 def portal_catalogue() -> str:
-    """One line per portal, for a tool description or a system prompt. Labels
-    and notes only — never a username, and obviously never a password."""
+    """One line per portal for a tool description: name, label, host, note.
+    Never a username, never a password."""
     rows = []
     for portal in get_portals():
         if not portal.get("enabled", True):
             continue
         label = portal.get("label") or portal.get("name")
+        host = _host(portal.get("home_url") or portal.get("login_url") or "")
         note = portal.get("note") or ""
-        rows.append(f"- {portal['name']} — {label}{(' · ' + note) if note else ''}")
+        rows.append(f"- {portal['name']} — {label}{f' ({host})' if host else ''}"
+                    f"{(' · ' + note) if note else ''}")
     return "\n".join(rows)
 
 
 def portal_allows(portal: dict, agent_id: str) -> bool:
-    """Whether this agent may use this portal.
-
-    Empty allowed_agents means every agent, which is the right default for a
-    library catalogue and the wrong one for a bank. The owner decides per portal;
-    the check is here so both the skill and the router get the same answer.
-    """
+    """Empty allowed_agents means every agent — right for a library catalogue,
+    wrong for a bank. The owner decides per portal."""
     allowed = portal.get("allowed_agents") or []
     return not allowed or agent_id in allowed
 
 
-async def login_portal(name: str) -> dict:
-    """Sign in to a saved portal. The credential goes app → sidecar → page and
-    is never returned, logged, or handed to a caller.
+def portal_for(url: str, agent_id: str, name: str | None = None) -> tuple[dict | None, str | None]:
+    """Which saved portal's credentials may go with this URL.
 
-    Some portals (OSTİM's OBS among them) gate login behind an image captcha.
-    That is solved entirely inside the sidecar — see
-    packages/browser/server.py's solve_captcha_with_vision — rather than here:
-    OBS's login session expires faster than a capture-then-ask-Igor-then-
-    submit round trip takes, so solving has to happen in the same call that
-    fills and submits the form. This function stays a single POST.
+    Named explicitly (single sign-on, where the login form lives on another
+    host): that portal. Otherwise the enabled portal whose login or home URL is
+    on the URL's own host, by exact hostname. Returns (record, None), (None,
+    None) for the public web, or (None, reason) when the caller may not use it.
     """
-    portal = get_portal(name)
-    if not portal:
-        raise BrowserUnavailable(
-            f"No portal called '{name}'. Known portals: "
-            f"{', '.join(portal_names()) or '(none configured)'}."
-        )
-    if not portal.get("enabled", True):
-        raise BrowserUnavailable(f"The '{name}' portal is switched off in Settings.")
-    if not portal.get("login_url"):
-        raise BrowserUnavailable(f"The '{name}' portal has no login URL configured.")
+    if name:
+        record = get_portal(name.strip().lower())
+        if not record:
+            return None, (f"No portal called '{name}'. Known portals: "
+                          f"{', '.join(portal_names()) or '(none configured)'}. "
+                          f"The owner adds them in Settings → Connections → Web portals.")
+    else:
+        host = _host(url)
+        record = next((p for p in get_portals() if p.get("enabled", True) and host and host in {
+            _host(p.get("login_url") or ""), _host(p.get("home_url") or "")}), None)
+        if record is None:
+            return None, None
+    if not record.get("enabled", True):
+        return None, f"The '{record['name']}' portal is switched off in Settings."
+    if not portal_allows(record, agent_id):
+        return None, (f"The '{record['name']}' portal is not shared with {agent_id}. "
+                      f"The owner restricted it to: {', '.join(record.get('allowed_agents') or [])}.")
+    return record, None
 
-    result = await _post("/login", {
-        "profile": name,
-        "login_url": portal.get("login_url"),
+
+def login_spec(portal: dict) -> dict:
+    return {
         "username": portal.get("username") or "",
         "password": portal.get("password") or "",
         "selectors": portal.get("selectors") or {},
         "extra_fields": portal.get("extra_fields") or {},
         "success_selector": portal.get("success_selector") or "",
         "success_url_contains": portal.get("success_url_contains") or "",
-    }, timeout=_LOGIN_TIMEOUT)
+    }
 
-    record_portal_login(name, bool(result.get("ok")), result.get("message", ""),
-                        landed_url=result.get("url") or "")
-    logger.info("portal_login", extra={"portal": name, "ok": bool(result.get("ok"))})
+
+# ── The one call ─────────────────────────────────────────────────────────────
+
+
+async def browse(
+    url: str,
+    *,
+    steps: list[dict] | None = None,
+    portal: dict | None = None,
+    aria: bool = False,
+    screenshot: bool = False,
+    wait_for: str | None = None,
+    wait_ms: int = 0,
+    files: dict[str, str] | None = None,
+    dialog_policy: str | None = None,
+    dialog_text: str | None = None,
+    include_network: bool = False,
+) -> dict:
+    """Open `url` fresh, log in if a login form appears (and `portal` was
+    given), run `steps`, return the page. `files` is `{filename: base64}` of
+    bytes the skill already verified — never a path the model invented."""
+    result = await _post("/browse", {
+        "url": url, "steps": steps or [],
+        "login": login_spec(portal) if portal else None,
+        "aria": aria, "screenshot": screenshot, "wait_for": wait_for, "wait_ms": wait_ms,
+        "files": files or None, "dialog_policy": dialog_policy or None,
+        "dialog_text": dialog_text or None, "include_network": include_network,
+    })
+    login = result.get("login") or {}
+    if portal and "ok" in login and "message" in login:
+        record_portal_login(portal["name"], bool(login.get("ok")), login.get("message", ""),
+                            landed_url=result.get("url") or "")
+        logger.info("portal_login", extra={"portal": portal["name"], "ok": bool(login.get("ok"))})
     return result
 
 
-async def ensure_logged_in(name: str, probe_url: str | None = None) -> dict:
-    """Visit the portal; if it bounced us to a login form, sign in and revisit.
+async def render(url: str, *, wait_for: str | None = None, wait_ms: int = 0,
+                 aria: bool = False) -> dict:
+    """A public page, read once. For callers that only want text."""
+    return await browse(url, wait_for=wait_for, wait_ms=wait_ms, aria=aria)
 
-    This is the call a skill actually wants. Sessions expire on the site's clock,
-    not ours, so "am I still logged in" can only be answered by asking — and
-    making every caller write that dance is how you end up with three versions of
-    it that disagree about what a login page looks like.
-    """
+
+async def test_login(name: str) -> dict:
+    """The Settings panel's "Test": open the login page fresh and sign in."""
     portal = get_portal(name)
     if not portal:
-        raise BrowserUnavailable(f"No portal called '{name}'.")
-    target = probe_url or portal.get("home_url") or portal.get("login_url") or ""
-    if not target:
-        raise BrowserUnavailable(f"The '{name}' portal has no URL to visit.")
-
-    page = await render(target, profile=name, aria=True)
-    if not looks_like_login(page, portal):
-        return {"ok": True, "logged_in": True, "fresh": False, "page": page}
-
-    login = await login_portal(name)
-    if not login.get("ok"):
-        return {"ok": False, "logged_in": False, "fresh": True,
-                "message": login.get("message", "login failed"), "page": login}
-    page = await render(target, profile=name, aria=True)
-    return {"ok": True, "logged_in": True, "fresh": True, "page": page}
-
-
-_LOGIN_WORDS = re.compile(
-    r"\b(giriş yap|oturum aç|kullanıcı adı|şifre|parola|sign in|log ?in|password|username)\b",
-    re.I,
-)
-
-
-def looks_like_login(page: dict, portal: dict) -> bool:
-    """Did we land on a login wall?
-
-    Three signals, in descending order of how much they actually know:
-
-    1. `has_password` — the sidecar asked the DOM whether a password field is on
-       screen. That is a fact, and on its own it settles almost every case.
-    2. `success_url_contains` — the owner stating outright what "inside" looks
-       like. It exists for the portal that keeps a hidden login form on every
-       page, where (1) is a permanent false positive.
-    3. Reading the page, in both languages the owner's portals are written in.
-       Only reached when the sidecar is an older build that sends neither.
-
-    Where they run out, this errs toward "yes, log in again": a needless
-    re-login costs six seconds, while missing one makes an agent report a login
-    form's contents as the owner's exam results.
-    """
-    url = (page.get("url") or "").lower()
-    if portal.get("success_url_contains"):
-        return portal["success_url_contains"].lower() not in url
-    if "has_password" in page:
-        return bool(page["has_password"])
-    text = f"{page.get('title', '')}\n{(page.get('text') or '')[:1500]}"
-    aria = page.get("aria") or ""
-    if "textbox" in aria and re.search(r"password|şifre|parola", aria, re.I):
-        return True
-    if any(word in url for word in ("login", "signin", "giris", "oturum")):
-        return bool(_LOGIN_WORDS.search(text))
-    return False
+        raise BrowserUnavailable(f"No portal called '{name}'. Known portals: "
+                                 f"{', '.join(portal_names()) or '(none configured)'}.")
+    if not portal.get("enabled", True):
+        raise BrowserUnavailable(f"The '{name}' portal is switched off in Settings.")
+    if not portal.get("login_url"):
+        raise BrowserUnavailable(f"The '{name}' portal has no login URL configured.")
+    result = await _post("/login", {"login_url": portal["login_url"], **login_spec(portal)},
+                         timeout=_LOGIN_TIMEOUT)
+    record_portal_login(name, bool(result.get("ok")), result.get("message", ""),
+                        landed_url=result.get("url") or "")
+    logger.info("portal_login_test", extra={"portal": name, "ok": bool(result.get("ok"))})
+    return result
 
 
 # ── What the model sees ──────────────────────────────────────────────────────
@@ -301,9 +232,8 @@ def format_page(page: dict, *, include_links: bool = True, include_aria: bool = 
                 limit: int | None = None) -> str:
     """A rendered page as text a model can reason over.
 
-    Links are listed separately rather than left inline because that is what the
-    next call needs: the model's follow-up is almost always "open the third one",
-    and an href buried in a paragraph is not addressable.
+    Links are listed separately because the follow-up is almost always "open
+    the third one", and an href buried in a paragraph is not addressable.
     """
     limit = limit or settings.browser_max_chars
     parts: list[str] = []
@@ -313,14 +243,15 @@ def format_page(page: dict, *, include_links: bool = True, include_aria: bool = 
     text = (page.get("text") or "").strip()
     if not text:
         parts.append("(The page rendered but has no readable text — it may be a "
-                     "login wall, a PDF viewer, or an app that draws to canvas.)")
+                     "PDF viewer, or an app that draws to canvas.)")
     else:
         parts.append(text[:limit] + ("\n…(truncated)" if len(text) > limit else ""))
 
     if include_aria and page.get("aria"):
-        parts.append("## Interactive elements (ARIA)\n"
-                     "Target these with role selectors, e.g. role=button[name=\"Giriş\"].\n"
-                     + page["aria"][:4000])
+        parts.append("## Elements\n"
+                     "Target one in a step by its ref, e.g. {\"action\": \"click\", "
+                     "\"target\": \"e12\"}. Refs belong to this exact path: replay the same "
+                     "steps and they still line up.\n" + page["aria"][:6000])
 
     if include_links and page.get("links"):
         seen, rows = set(), []
@@ -336,17 +267,8 @@ def format_page(page: dict, *, include_links: bool = True, include_aria: bool = 
         if rows:
             parts.append("## Links\n" + "\n".join(rows))
 
-    # ── Pictures ────────────────────────────────────────────────────────────
-    # Listed separately for the same reason links are: what the next call needs
-    # is an ADDRESSABLE one, and an image buried in prose is not addressable —
-    # innerText never carried it at all. That was the whole gap: an agent asked
-    # to put a face on a dossier had nothing to work from, so it either left the
-    # card bare or invented a URL that rendered as a hole.
-    #
-    # Order is the sidecar's: the page's own share image (og:image) first,
-    # because a publisher chose it to represent the story, then content images
-    # largest first — on a page with a photograph, the photograph is the biggest
-    # thing on it and the furniture is not.
+    # Pictures, addressable for the same reason links are: an agent asked to
+    # put a face on a dossier needs a real address, not an invented one.
     if page.get("images") and settings.browser_max_images > 0:
         shots = []
         for img in page["images"][: settings.browser_max_images]:
@@ -367,17 +289,33 @@ def format_page(page: dict, *, include_links: bool = True, include_aria: bool = 
     return "\n\n".join(p for p in parts if p)
 
 
+def login_note(result: dict, portal: dict | None) -> str:
+    """One line on what the login did, or nothing if there was no login form."""
+    login = result.get("login") or {}
+    if not login.get("required"):
+        return ""
+    label = (portal or {}).get("label") or (portal or {}).get("name") or ""
+    if login.get("ok"):
+        return f"Signed in to {label} on the way (the page showed a login form)."
+    if not portal:
+        return ("This page is a login form, and no saved portal covers this site. If it "
+                "is one of the owner's accounts, they add it in Settings → Connections → "
+                "Web portals; otherwise it needs a login you don't have.")
+    return (f"The page showed a login form and signing in to {label} failed: "
+            f"{login.get('message')}. Steps: {'; '.join(login.get('steps') or [])}. "
+            f"That is not proof the password is wrong — a captcha that read wrong or a "
+            f"form that changed shape fail the same way; one retry is reasonable before "
+            f"telling the owner.")
+
+
 # ── Artifacts ────────────────────────────────────────────────────────────────
 
 
 async def pull_artifact(token: str, filename: str) -> Path | None:
-    """Copy a captured download or screenshot out of the sidecar into the outputs
-    directory, where register_file() can turn it into a download card.
-
-    The file crosses on purpose rather than being served from the sidecar: the
-    browser container is not reachable from the client, and a link the owner
-    cannot open is not a delivery.
-    """
+    """Copy a captured download or screenshot out of the sidecar into the
+    outputs directory, where register_file() turns it into a download card.
+    The browser container is not reachable from the client, and a link the
+    owner cannot open is not a delivery."""
     if not configured():
         return None
     safe = re.sub(r"[^\w.\-]", "_", filename or "download")[:80] or "download"
@@ -386,10 +324,8 @@ async def pull_artifact(token: str, filename: str) -> Path | None:
     target = dest / f"{uuid.uuid4().hex[:8]}_{safe}"
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.get(
-                f"{settings.browser_url.rstrip('/')}/artifact",
-                params={"token": token}, headers=_headers(),
-            )
+            resp = await client.get(f"{settings.browser_url.rstrip('/')}/artifact",
+                                    params={"token": token}, headers=_headers())
             resp.raise_for_status()
             target.write_bytes(resp.content)
     except Exception as e:  # noqa: BLE001

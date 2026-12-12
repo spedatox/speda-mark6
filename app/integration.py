@@ -25,7 +25,7 @@ DOMAIN_SKILLS = {
     "read_skill": ("ReadSkillSkill",),
     "read_chat_attachment": ("ReadChatAttachmentSkill",),
     "health_data": ("HealthDataSkill",),
-    "browser": ("BrowsePageSkill", "BrowserActSkill", "PortalLoginSkill"),
+    "browser": ("BrowsePageSkill", "BrowserActSkill"),
     "news": ("NewsHeadlinesSkill", "NewsWatchSkill", "NewsDeepDiveSkill", "ReadArticleSkill"),
     "hisar": ("HisarSkill",),
     "transit": ("BusArrivalsSkill",),

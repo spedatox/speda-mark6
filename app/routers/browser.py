@@ -48,13 +48,12 @@ async def list_portals(request: Request):
     """Every saved portal with its password masked, plus whether the browser
     that would use them is actually up."""
     status = await browser_svc.health()
-    live = set(status.get("profiles") or [])
     rows = []
     for record in get_portals():
         row = mask_portal(record)
-        # "Has cookies in the sidecar" is the honest definition of signed-in —
-        # anything else would be this file guessing on the portal's behalf.
-        row["session"] = record.get("name") in live
+        # The browser keeps no sessions: every visit signs in fresh when the
+        # page asks. Kept in the payload so older clients still parse it.
+        row["session"] = False
         rows.append(row)
     agents = [p['agent_id'] for p in request.app.state.profiles.roster()]
     return {"portals": rows, "browser": status, "agents": agents}
@@ -104,7 +103,7 @@ async def save(request: Request, body: dict):
         return {"portal": mask_portal(stored), "ok": None, "message": "Saved."}
 
     try:
-        result = await browser_svc.login_portal(name)
+        result = await browser_svc.test_login(name)
     except browser_svc.BrowserUnavailable as e:
         return {"portal": mask_portal(get_portal(name)), "ok": False,
                 "message": f"Saved, but the browser is unreachable: {e}"}
@@ -122,12 +121,12 @@ async def login_now(name: str):
     if not get_portal(name):
         return {"error": f"No portal called '{name}'."}
     try:
-        result = await browser_svc.login_portal(name)
+        result = await browser_svc.test_login(name)
     except browser_svc.BrowserUnavailable as e:
         return {"ok": False, "message": str(e)}
     return {
         "ok": bool(result.get("ok")),
-        "already": bool(result.get("already")),
+        "already": False,
         "message": result.get("message", ""),
         "landed_on": result.get("title") or result.get("url", ""),
         "portal": mask_portal(get_portal(name)),
@@ -136,30 +135,13 @@ async def login_now(name: str):
 
 @router.post("/connections/portals/{name}/forget")
 async def forget(name: str):
-    """Sign out: drop the cookie jar, keep the credentials."""
-    try:
-        result = await browser_svc.forget_profile(name)
-    except browser_svc.BrowserUnavailable as e:
-        return {"ok": False, "message": str(e)}
-    return {"ok": True, "cleared": result.get("cleared", False)}
+    """Sign out. The browser keeps no sessions, so there is nothing to drop;
+    the route stays because the desktop and Android clients still call it."""
+    return {"ok": True, "cleared": False}
 
 
 @router.delete("/connections/portals/{name}")
 async def remove(name: str):
-    """Forget a portal entirely — credentials AND session.
-
-    The cookie drop is not optional and not best-effort-silent: deleting the
-    password while leaving a live session in the sidecar would mean the agents
-    keep their access after the owner revoked it.
-    """
-    existed = delete_portal(name)
-    cleared = False
-    try:
-        cleared = (await browser_svc.forget_profile(name)).get("cleared", False)
-    except browser_svc.BrowserUnavailable as e:
-        logger.warning("portal_session_not_cleared", extra={"portal": name, "error": str(e)})
-        return {"deleted": existed, "session_cleared": False,
-                "warning": "Credentials deleted, but the browser was unreachable, so its "
-                           "stored session for this portal is still there. Re-run the "
-                           "delete once the browser container is up."}
-    return {"deleted": existed, "session_cleared": cleared}
+    """Forget a portal entirely. The browser stores no session for it, so
+    deleting the credentials revokes every agent's access at once."""
+    return {"deleted": delete_portal(name), "session_cleared": True}

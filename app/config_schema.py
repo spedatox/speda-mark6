@@ -24,7 +24,7 @@ def group_for(key):
     if key.startswith(('project_','orchestration_')): return 'projects'
     if key.startswith(('tts_','voice_canvas_','azure_speech','elevenlabs')): return 'voice'
     if key.startswith(('telegram_','n8n_','speda_callback','fcm_')): return 'delivery'
-    if key.startswith(('mcp_','google_client','google_refresh','google_oauth','microsoft_','notion_','playwright_','browser_','onyx_','sandbox_','gpt_researcher','shannon_')): return 'connections'
+    if key.startswith(('mcp_','google_client','google_refresh','google_oauth','microsoft_','notion_','browser_','onyx_','sandbox_','gpt_researcher','shannon_')): return 'connections'
     if key in {'database_url','http_host','http_port','debug','log_level','owner_timezone','speda_api_key','cors_allowed_origins','temp_outputs_dir','external_integrations_enabled','house_party_passphrase','solus_ui_dir'}: return 'runtime'
     if key.startswith(('news','google_maps','owner_home','aircraft','nosyapi','abuse','otx','shodan','hunter','etherscan','blockchair','intelx','brave','alpha_vantage','tavily','exa','github')): return 'news'
     return 'other'

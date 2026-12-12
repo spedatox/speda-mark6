@@ -14,11 +14,11 @@ shows up on every response): a raw client's GET+POST round-trip was rejected
 outright in testing, every time, including with the exact field name and
 token the page had just handed it, while the SAME flow driven through a real
 browser succeeded every time. So this goes through the Playwright sidecar
-(services/browser.py's `act()`) rather than hand-rolling the antiforgery
+(services/browser.py's `browse()`) rather than hand-rolling the antiforgery
 dance — the sidecar's browser fingerprint is what actually clears the WAF,
 not the request shape.
 
-`act()` only hands back rendered TEXT (services/browser.py has no raw-HTML
+`browse()` only hands back rendered TEXT (services/browser.py has no raw-HTML
 passthrough), so parsing works off the page's flattened text rather than its
 `.bus-card` markup. Each result renders as one of two fixed-length line
 groups, in order:
@@ -160,8 +160,7 @@ async def stop_status(stop_no: str) -> list[dict] | None:
         logger.warning("ego_bus_browser_unconfigured")
         return None
     try:
-        result = await browser_service.act([
-            {"action": "goto", "target": _FORM_URL},
+        result = await browser_service.browse(_FORM_URL, steps=[
             {"action": "fill", "target": _INPUT_SELECTOR, "value": stop_no},
             {"action": "click", "target": _SUBMIT_SELECTOR},
         ])

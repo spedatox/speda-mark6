@@ -173,9 +173,6 @@
   "browser_max_images": {
     "label": "Page Images Returned"
   },
-  "playwright_mcp_url": {
-    "label": "Public-Web Browser (playwright-mcp) URL"
-  },
   "gpt_researcher_url": {
     "label": "GPT-Researcher URL"
   },

@@ -14,6 +14,7 @@ from app.profiles.base import AgentProfile
 from app.schemas.sse import SSEEvent, SSEEventType
 from app.services.damage_control import exception_facts, tool_error_details, turn_facts
 from app.services.llm_client import LLMClient
+from app.services.llm_protocol import tool_text
 from app.services.security_response import handled_first
 from app.schemas.tool_outcome import CompletedToolResult, PendingOperation, StepSuspended
 from app.schemas.llm import ProviderError
@@ -364,6 +365,7 @@ class AgentOrchestrator:
 
     async def run(self, context: AgentContext) -> AsyncGenerator[SSEEvent, None]:
         # Transport/protocol errors terminate honestly and retain completed tool exchanges.
+        context.llm = self._client
         protocol = self.incidents
         context.extra.pop("incident_terminal", None)
         context.extra.pop("incident_tool", None)
@@ -1084,7 +1086,7 @@ class AgentOrchestrator:
                                     self.incidents.capture({**turn_facts(context), **details, "event": "tool_returned_error",
                                                             "tool": tool_block.name, "ended_turn": False})
                             yield SSEEvent(type=SSEEventType.TOOL_RESULT,
-                                data={'id': tool_block.id, 'result': str(result_text)[:8000]},
+                                data={'id': tool_block.id, 'result': tool_text(result_text)[:8000]},
                                 session_id=context.session_id, request_id=context.request_id)
                             tool_results.append({
                                 "type": "tool_result",
@@ -1161,7 +1163,7 @@ class AgentOrchestrator:
                                 self.incidents.capture({**turn_facts(context), **details, "event": "tool_returned_error",
                                                         "tool": tool_block.name, "ended_turn": False})
                         yield SSEEvent(type=SSEEventType.TOOL_RESULT,
-                            data={'id':tool_block.id, 'result':str(result)[:8000]}, session_id=context.session_id, request_id=context.request_id)
+                            data={'id':tool_block.id, 'result':tool_text(result)[:8000]}, session_id=context.session_id, request_id=context.request_id)
                         for file in context.extra.get('produced_files', [])[files_before:]:
                             yield SSEEvent(type=SSEEventType.FILE, data=file, session_id=context.session_id, request_id=context.request_id)
                         tool_results.append(

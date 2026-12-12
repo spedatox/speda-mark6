@@ -146,12 +146,9 @@ def record_portal_login(name: str, ok: bool, message: str, landed_url: str = "")
     finding out when an agent reports it cannot read their grades.
 
     It also LEARNS `home_url` the first time a login lands somewhere, if the
-    owner never set one. `ensure_logged_in()` needs a page that actually
-    requires a session to probe "am I still in" — the raw login URL doesn't
-    count, because plenty of portals (OBS among them) render the full login
-    form there unconditionally, session or not, which made every check look
-    like a fresh sign-in was needed and defeated the whole point of checking
-    first. This never overwrites a home_url the owner configured by hand.
+    owner never set one, so the portal's own host is known for matching URLs
+    to credentials. This never overwrites a home_url the owner configured by
+    hand.
     """
     from datetime import datetime, timezone
 

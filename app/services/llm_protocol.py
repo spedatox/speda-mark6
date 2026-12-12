@@ -37,6 +37,18 @@ def portable_content(message):
     return [b for b in blocks(message) if b.get("type") != "_provider_state"]
 
 
+def tool_text(content):
+    """A tool result's text. Tools mostly return a string; one that attaches a
+    picture (the browser's screenshot) returns text and image blocks."""
+    if isinstance(content, list):
+        return "\n\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return content if isinstance(content, str) else ("" if content is None else str(content))
+
+
+def tool_images(content):
+    return [b for b in content if isinstance(b, dict) and b.get("type") == "image"] if isinstance(content, list) else []
+
+
 def image_url(block):
     source = block["source"]
     return f"data:{source['media_type']};base64,{source['data']}"
@@ -115,7 +127,7 @@ def request_body(policy, system, messages, tools, max_tokens):
             if payload is not None:
                 items.extend(payload)
                 continue
-            parts, calls, results = [], [], []
+            parts, calls, results, shown = [], [], [], []
             for b in portable_content(message):
                 kind = b["type"]
                 if kind == "text":
@@ -127,8 +139,14 @@ def request_body(policy, system, messages, tools, max_tokens):
                 elif kind == "tool_use":
                     calls.append({"type": "function_call", "call_id": b["id"], "name": b["name"], "arguments": json.dumps(b["input"])})
                 elif kind == "tool_result":
-                    results.append({"type": "function_call_output", "call_id": b["tool_use_id"], "output": b["content"]})
+                    results.append({"type": "function_call_output", "call_id": b["tool_use_id"], "output": tool_text(b["content"])})
+                    shown.extend(tool_images(b["content"]))
             items.extend(results)
+            if shown:
+                # Function output is text here; a tool's picture follows as the
+                # owner's turn, where an image part is allowed.
+                items.append({"role": "user", "content": [{"type": "input_image", "image_url": image_url(i)} for i in shown]
+                              if spec.vision else [{"type": "input_text", "text": "(The tool attached a picture; this model cannot see images.)"}]})
             if parts:
                 items.append({"role": message["role"], "content": parts})
             items.extend(calls)
@@ -161,7 +179,10 @@ def request_body(policy, system, messages, tools, max_tokens):
                         if call is None:
                             raise ProviderError("orphan_result", "Tool output has no matching call")
                         parts.append({"functionResponse": {**({"id": call["id"]} if not call["id"].startswith("google_") else {}),
-                            "name": call["name"], "response": {"result": b["content"]}}})
+                            "name": call["name"], "response": {"result": tool_text(b["content"])}}})
+                        for picture in tool_images(b["content"]):
+                            parts.append({"inlineData": {"mimeType": picture["source"]["media_type"], "data": picture["source"]["data"]}}
+                                         if spec.vision else {"text": "(The tool attached a picture; this model cannot see images.)"})
             contents.append({"role": "model" if message["role"] == "assistant" else "user", "parts": parts})
         config = {"maxOutputTokens": max_tokens, **policy.wire}
         # Display suppression does not remove signatures/continuation or alter compute.
@@ -178,7 +199,7 @@ def request_body(policy, system, messages, tools, max_tokens):
         if payload is not None:
             output.append(payload)
             continue
-        parts, calls, results = [], [], []
+        parts, calls, results, shown = [], [], [], []
         for b in portable_content(message):
             if b["type"] == "text":
                 parts.append({"type": "text", "text": b["text"]})
@@ -189,8 +210,13 @@ def request_body(policy, system, messages, tools, max_tokens):
             elif b["type"] == "tool_use":
                 calls.append({"id": b["id"], "type": "function", "function": {"name": b["name"], "arguments": json.dumps(b["input"])}})
             elif b["type"] == "tool_result":
-                results.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": b["content"]})
+                results.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": tool_text(b["content"])})
+                shown.extend(tool_images(b["content"]))
         output.extend(results)
+        if shown:
+            # Tool messages carry text only; a tool's picture follows as a user turn.
+            output.append({"role": "user", "content": [{"type": "image_url", "image_url": {"url": image_url(i)}} for i in shown]
+                           if spec.vision else "(The tool attached a picture; this model cannot see images.)"})
         if parts or calls:
             content = "\n\n".join(p["text"] for p in parts) if all(p["type"] == "text" for p in parts) else parts
             output.append({"role": message["role"], "content": content, **({"tool_calls": calls} if calls else {})})

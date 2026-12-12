@@ -31,10 +31,10 @@ async def test_hisar_deposit_confines_writes_and_holds_unknown_delivery(memory, 
 async def test_transit_uses_existing_browser_and_preserves_live_board(memory, monkeypatch):
     called = []
     monkeypatch.setattr(transit.browser_service, 'configured', lambda: True)
-    async def act(actions):
-        called.append(actions)
+    async def browse(url, steps=None, **_):
+        called.append((url, steps))
         return {'text':'Otobüs Nerede?\n413\nANKARA ROUTE\n06 ABC 123, [413], Hız: 30 km, Engelli\n3 dk\n4/10\n1.2.3.4'}
-    monkeypatch.setattr(transit.browser_service, 'act', act)
+    monkeypatch.setattr(transit.browser_service, 'browse', browse)
     result = await BusArrivalsSkill().execute({'stop_number':'12345'}, memory.context())
     assert '413' in result and '3 dk' in result and len(called) == 1
     assert await transit.stop_status('../escape') is None and len(called) == 1

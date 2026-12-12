@@ -11,7 +11,7 @@ from app.services.connection_settings import ConnectionSettings, MASKED
 
 AGENTS = frozenset({'speda', 'ultron', 'optimus', 'friday', 'atomix', 'scourge', 'sentinel', 'orion'})
 BUILTINS = frozenset({'notion', 'brave_search', 'fetch', 'alpha_vantage', 'tavily', 'exa',
-    'github', 'filesystem', 'arxiv', 'cve_intelligence', 'playwright', 'google_gmail',
+    'github', 'filesystem', 'arxiv', 'cve_intelligence', 'google_gmail',
     'google_calendar', 'google_tasks', 'google_drive', 'google_people', 'google_chat', 'microsoft_outlook'})
 
 
