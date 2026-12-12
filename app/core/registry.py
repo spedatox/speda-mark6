@@ -178,6 +178,10 @@ class CapabilityRegistry:
         Claude sees no difference between tiers.
         """
         tools: list[dict] = []
+        # Tools loaded on demand this turn (preload, tool_search). They go after the
+        # always-offered tools so that prefix stays byte-identical across turns and
+        # loop steps and remains in the provider's prompt cache.
+        on_demand: set[str] = set()
 
         if self._task_tool_registered and not (context and context.task_role == "worker"):
             tools.append(_TASK_TOOL_DEFINITION)
@@ -198,6 +202,8 @@ class CapabilityRegistry:
                 continue
             if context is not None and skill.deferred and not include_deferred and skill.name not in context.extra.get("loaded_tools", set()):
                 continue
+            if context is not None and skill.deferred and not include_deferred:
+                on_demand.add(skill.name)
             tools.append(skill.to_tool_definition())
 
         for name, server in self._mcp_tool_map.items():
@@ -210,6 +216,8 @@ class CapabilityRegistry:
                 from app.mcp.client import fingerprint
                 context.extra.setdefault('mcp_schemas', {}).setdefault(name, fingerprint(definition))
             schema = definition["input_schema"]
+            if context is not None and not include_deferred:
+                on_demand.add(name)
             tools.append({"name": name, "description": definition['description'], "input_schema": schema})
 
         if not (context and context.task_role == "worker"):
@@ -226,9 +234,11 @@ class CapabilityRegistry:
         if self._bounded_mail_automation(context):
             tools = [tool for tool in tools if self.call_is_read_only(tool['name'], {})
                      or (context.trigger_payload['mail_calendar_create'] and self._mail_calendar_tool(tool['name']))]
+        tail = sorted((tool for tool in tools if tool["name"] in on_demand), key=lambda tool: tool["name"])
+        tools = [tool for tool in tools if tool["name"] not in on_demand]
         if incident_tool := self._skills.get("report_incident"):
             tools.append(incident_tool.to_tool_definition())
-        return tools
+        return tools + tail
 
     def search_tools(self, query, context=None, *, agent_id=None, allowlist=None, active_servers=None):
         """Search only authorized definitions. Loading never grants authority."""
