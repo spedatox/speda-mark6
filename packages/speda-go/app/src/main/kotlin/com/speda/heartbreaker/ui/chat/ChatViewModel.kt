@@ -34,6 +34,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.speda.heartbreaker.data.PendingAsk
 import com.speda.heartbreaker.data.SkyfallArm
 import com.speda.heartbreaker.data.VoiceLevels
@@ -289,6 +292,163 @@ class ChatViewModel(
     private var turnInFlight = false
     private val attached = mutableSetOf<String>() // request_ids already attached to
 
+    // ── Detached generation ─────────────────────────────────────────────────────
+    // The turn runs on the backend; this phone only watches it. Leaving the chat,
+    // backgrounding the app or the process being killed must never end the work
+    // or bury the answer: only [stop] sends the abort. Three pieces do that:
+    //  • [parked]      a turn whose stream died while the app was away keeps its
+    //                  bubble ("working in the background") instead of an error;
+    //  • [resumeParked] on return asks the backend and either re-attaches to the
+    //                  still-running turn or loads the finished answer;
+    //  • [pendingTurn] the same identity on disk, so a cold start after the
+    //                  process was killed still finds and opens the answer.
+
+    /** Is the activity started? Set by the shell from its lifecycle. */
+    private var appForeground = true
+    /** Bumped every time the app leaves the foreground, so a stream can tell it
+     *  was away even if the failure only surfaces after it came back. */
+    private var backgroundEpoch = 0L
+    private data class ParkedTurn(val requestId: String, val assistantId: String, val sessionId: Int?, val config: AppConfig)
+    private var parked: ParkedTurn? = null
+    private var resumeJob: Job? = null
+    private var recoverJob: Job? = null
+    private var pendingTurn: PendingTurn? = null
+    /** Serialises disk writes of [pendingTurn] so a stale write never lands last. */
+    private val pendingWrites = Mutex()
+
+    /** The app left the foreground. Nothing is cancelled — the stream keeps
+     *  running for as long as Android lets it, and the turn keeps running on
+     *  the backend regardless. */
+    fun onAppBackground() {
+        appForeground = false
+        backgroundEpoch++
+    }
+
+    /** The owner is back: deliver whatever happened to a parked turn while away. */
+    fun onAppForeground() {
+        appForeground = true
+        resumeParked()
+    }
+
+    private fun rememberPending(turn: PendingTurn?, agentId: String) {
+        pendingTurn = turn
+        viewModelScope.launch { pendingWrites.withLock { cache.writePendingTurn(agentId, turn) } }
+    }
+
+    /** The backend reported [requestId] over (or the owner stopped it). */
+    private fun settlePending(requestId: String?) {
+        val p = pendingTurn ?: return
+        if (requestId == null || p.requestId != requestId) return
+        rememberPending(null, p.agentId)
+    }
+
+    /** Ask the backend where a turn stands. Unreachable is its own answer: no
+     *  response is never read as "finished". */
+    private suspend fun backendStatus(cfg: AppConfig, requestId: String, knownSessionId: Int?): TurnDetach.Status {
+        val active = api.fetchActiveRunsOrNull(cfg) ?: return TurnDetach.Status.Unreachable
+        val running = active.firstOrNull { it.requestId == requestId }
+        var sessionId = knownSessionId
+        if (running == null && sessionId == null) {
+            // Sent from a new chat and lost before the first `start` frame: the
+            // attach replay opens with that frame, which names the session.
+            sessionId = try {
+                api.attachStream(cfg, requestId).firstOrNull { it.type == "start" }?.sessionId?.takeIf { it > 0 }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: IgorApi.AttachGone) { null }
+            catch (failure: ApiFailure) { if (failure.retryable) return TurnDetach.Status.Unreachable else null }
+            catch (_: Exception) { return TurnDetach.Status.Unreachable }
+        }
+        return TurnDetach.classify(false, running?.sessionId, sessionId)
+    }
+
+    /** Reopen a parked turn: re-attach if it is still running, otherwise load
+     *  the transcript that now holds its answer. Retries for as long as the
+     *  owner stays and the backend cannot be reached. */
+    private fun resumeParked() {
+        val p = parked ?: return
+        if (!appForeground || resumeJob?.isActive == true) return
+        resumeJob = viewModelScope.launch {
+            while (true) {
+                if (parked !== p || state.value.config != p.config || !appForeground) return@launch
+                val status = backendStatus(p.config, p.requestId, p.sessionId)
+                val sessionId = when (status) {
+                    is TurnDetach.Status.Running -> status.sessionId
+                    is TurnDetach.Status.Finished -> status.sessionId
+                    TurnDetach.Status.Unknown -> {
+                        // The backend never admitted it: nothing ran, so offer the resend.
+                        parked = null
+                        attached.remove(p.requestId)
+                        dispatch(ChatAction.ErrorMessage(p.assistantId, strings.chatMain.networkError, unsent = true))
+                        settlePending(p.requestId)
+                        return@launch
+                    }
+                    TurnDetach.Status.Unreachable -> { delay(RESUME_RETRY_MS); continue }
+                }
+                val rows = try { api.fetchMessages(p.config, sessionId) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { delay(RESUME_RETRY_MS); continue }
+                if (parked !== p || state.value.config != p.config) return@launch
+                parked = null
+                attached.remove(p.requestId)
+                // The view may have moved while we asked; only redraw it if the
+                // owner is still looking at this turn.
+                val active = state.value.activeSessionId
+                if (active != sessionId && !(active == null && p.sessionId == null)) {
+                    dispatch(ChatAction.DeleteMessage(p.assistantId))
+                    return@launch
+                }
+                // Stop any tail first so it cannot leave a second live bubble,
+                // then swap the parked bubble for the backend's transcript.
+                activeRunsWatcherJob?.cancel()
+                dispatch(ChatAction.DeleteMessage(p.assistantId))
+                dispatch(ChatAction.SelectSession(sessionId, rows, state.value.activeProjectId))
+                cache.save(p.config.agentId, sessionId, state.value.messages)
+                startSessionFeeds(sessionId, p.config)
+                // Still running → the watcher re-attaches at once and streams the
+                // rest; finished → the answer is already on screen.
+                startActiveRunsWatcher(sessionId, p.config)
+                if (status is TurnDetach.Status.Finished) {
+                    settlePending(p.requestId)
+                    refreshSessions()
+                    pollTitle(sessionId, p.config)
+                }
+                return@launch
+            }
+        }
+    }
+
+    /** Cold start (or coming back to this agent): find a turn sent before the
+     *  process died and open the session that holds it. */
+    private fun recoverPending(cfg: AppConfig) {
+        recoverJob?.cancel()
+        recoverJob = viewModelScope.launch {
+            val p = cache.loadPendingTurn(cfg.agentId)?.takeIf { it.belongsTo(cfg) } ?: return@launch
+            // A turn sent since launch is newer than anything on disk.
+            if (state.value.config != cfg || pendingTurn != null) return@launch
+            pendingTurn = p
+            while (true) {
+                if (state.value.config != cfg || pendingTurn != p) return@launch
+                if (!appForeground) { delay(RESUME_RETRY_MS); continue }
+                when (val status = backendStatus(cfg, p.requestId, p.sessionId)) {
+                    is TurnDetach.Status.Running -> { openRecovered(status.sessionId); return@launch }
+                    is TurnDetach.Status.Finished -> {
+                        openRecovered(status.sessionId)
+                        settlePending(p.requestId)
+                        return@launch
+                    }
+                    TurnDetach.Status.Unknown -> { settlePending(p.requestId); return@launch }
+                    TurnDetach.Status.Unreachable -> delay(RESUME_RETRY_MS)
+                }
+            }
+        }
+    }
+
+    /** Open the recovered turn's session unless the owner already went elsewhere. */
+    private fun openRecovered(sessionId: Int) {
+        val st = state.value
+        if (st.activeSessionId == null && st.messages.isEmpty()) selectSession(sessionId)
+    }
+
     // ── Config / sessions ─────────────────────────────────────────────────────
 
     /** Point the engine at an agent. Cancels any in-flight turn and reloads. */
@@ -304,9 +464,13 @@ class ChatViewModel(
         activeRunsWatcherJob?.cancel()
         sendJob?.cancel(); reattachJob?.cancel()
         runId = null; turnSessionId = null; turnOriginSessionId = null; turnInFlight = false; attached.clear()
+        // The previous agent's turn stays on disk; it is recovered when the owner
+        // comes back to that agent.
+        resumeJob?.cancel(); recoverJob?.cancel(); pendingTurn = null
         dispatch(ChatAction.SetConfig(config))
         dispatch(ChatAction.NewChat())
         refreshSessions()
+        recoverPending(config)
     }
 
     /** [projectId] binds the new chat to a project; null starts a loose one. */
@@ -466,6 +630,7 @@ class ChatViewModel(
         turnOriginSessionId = sessionAtSend
         turnInFlight = true
         turnSessionId = null
+        rememberPending(PendingTurn(requestId, cfg.agentId, cfg.apiBase, sessionAtSend), cfg.agentId)
 
         var myJob: Job? = null
         myJob = viewModelScope.launch {
@@ -510,6 +675,10 @@ class ChatViewModel(
 
     private fun leaveView() {
         viewEpoch++
+        // A parked bubble belongs to the view it was drawn in. Forget it (the
+        // turn itself is untouched) so returning to its session re-attaches.
+        parked?.let { attached.remove(it.requestId) }
+        parked = null
         _viewScope.value = viewEpoch
         sessionLoadJob?.cancel(); roomJob?.cancel(); workerFeedJob?.cancel()
         feedSession = null
@@ -647,9 +816,16 @@ class ChatViewModel(
     /** Cancel the detached run on the backend, then abort the local fetch. */
     fun stop() {
         userStopped = true
-        val rid = runId
+        val held = parked
+        val rid = runId ?: held?.requestId
         val cfg = state.value.config
         if (rid != null && cfg != null) viewModelScope.launch { api.cancelRun(cfg, rid) }
+        if (held != null) {
+            parked = null
+            resumeJob?.cancel()
+            dispatch(ChatAction.FinishMessage(held.assistantId, held.sessionId ?: 0))
+        }
+        settlePending(rid)
         sendJob?.cancel()
         activeRunsWatcherJob?.cancel()
         reattachJob?.cancel()
@@ -680,7 +856,7 @@ class ChatViewModel(
                     (turnSessionId == sessionId || (turnSessionId == null && turnOriginSessionId == sessionId))
                 if (!isOwnSendActive) {
                     val runs = runCatching { api.fetchActiveRuns(cfg, sessionId) }.getOrNull() ?: emptyList()
-                    val run = runs.firstOrNull { !attached.contains(it.requestId) && it.requestId != runId }
+                    val run = runs.firstOrNull { !attached.contains(it.requestId) && it.requestId != runId && it.requestId != parked?.requestId }
                     if (run != null) {
                         tailActiveRun(
                             run,
@@ -807,6 +983,9 @@ class ChatViewModel(
         // ThinkingDone dispatched) the moment real work resumes, so the panel's
         // "Thought for Ns" pill reads actual wall-clock time, not a guess.
         var thinkingStartedAt: Long? = null
+        val backgroundEpochAtStart = backgroundEpoch
+        var streamSessionId: Int? = fallbackSessionId.takeIf { it != 0 }
+
         fun failTurn(message: String) {
             if (!visible()) return
             stopSpeaking()
@@ -827,6 +1006,24 @@ class ChatViewModel(
             pending.setLength(0)
             charsSoFar += c.length
             if (visible()) dispatch(ChatAction.AppendChunk(assistantId, c))
+        }
+
+        /** The stream died while the app was (or had been) away. The turn is not
+         *  failed — it is still running on the backend — so keep its bubble and
+         *  fetch the outcome when the owner is back. False: report as before. */
+        fun parkIfAway(): Boolean {
+            val rid = runId
+            if (!TurnDetach.shouldPark(rid != null, userStopped, appForeground, backgroundEpoch != backgroundEpochAtStart)) return false
+            flush(); settled = true
+            markThinkingDone()
+            if (!visible() || rid == null) return true
+            // Left in [attached] on purpose: the session watcher must not tail it
+            // behind the parked bubble's back. [resumeParked] releases it.
+            attached.add(rid)
+            dispatch(ChatAction.SetStatus(assistantId, strings.chatMain.statusBackground))
+            sourceConfig?.let { parked = ParkedTurn(rid, assistantId, streamSessionId, it) }
+            if (appForeground) resumeParked()
+            return true
         }
 
         val flusher = launch { while (isActive) { delay(16); flush() } }
@@ -894,6 +1091,9 @@ class ChatViewModel(
                             }
                             runId = event.requestId
                             if (event.sessionId != 0) {
+                                streamSessionId = event.sessionId
+                                pendingTurn?.takeIf { it.requestId == event.requestId && it.sessionId != event.sessionId }
+                                    ?.let { rememberPending(it.copy(sessionId = event.sessionId), it.agentId) }
                                 turnSessionId = event.sessionId
                                 dispatch(ChatAction.TagMessageSession(assistantId, event.sessionId))
                                 (event.data as? JsonObject)?.get("room")?.takeUnless { it is JsonNull }?.let {
@@ -1006,10 +1206,12 @@ class ChatViewModel(
                                 dispatch(ChatAction.DeleteMessage(assistantId))
                             dispatch(ChatAction.FinishMessage(assistantId, event.sessionId))
                             if (roomFormat) dispatch(ChatAction.FinishRoomTurn(event.sessionId.takeIf { it != 0 } ?: turnSessionId ?: fallbackSessionId))
+                            settlePending(runId)
                             onDone(event.sessionId)
                         }
                         "error" -> {
                             flush(); settled = true
+                            settlePending(runId)
                             val message = strOf((event.data as? JsonObject)?.get("message"))
                                 ?: strOf(event.data) ?: strings.chatMain.turnFailed
                             failTurn(message)
@@ -1022,8 +1224,13 @@ class ChatViewModel(
             } catch (e: CancellationException) {
                 flush()
                 if (timedOut) {
-                    runId?.let { attached.remove(it) }
-                    failTurn(timeoutReason.ifEmpty { strings.chatMain.timedOutFallback })
+                    // A process frozen in the background wakes to a watchdog that
+                    // has been "silent" for the whole absence — that is not a
+                    // dead backend.
+                    if (!parkIfAway()) {
+                        runId?.let { attached.remove(it) }
+                        failTurn(timeoutReason.ifEmpty { strings.chatMain.timedOutFallback })
+                    }
                 } else if (userStopped) {
                     if (!settled) {
                         dispatch(ChatAction.FinishMessage(assistantId, fallbackSessionId))
@@ -1039,6 +1246,7 @@ class ChatViewModel(
                 throw e
             } catch (e: IgorApi.AttachGone) {
                 flush(); settled = true
+                settlePending(runId)
                 if (!gotStart && !softLanding) {
                     failTurn(strings.chatMain.networkError)
                     break
@@ -1061,6 +1269,9 @@ class ChatViewModel(
                 }
                 break
             } catch (e: java.net.SocketException) {
+                // Away: reconnecting now only burns the attempts on a network
+                // Android is withholding. Park and ask again on return.
+                if (!appForeground && parkIfAway()) break
                 if (reattach != null && reattachAttempts < streamReconnectAttempts) {
                     reattachAttempts++
                     gotContent = false; gotTool = false; thinkingStartedAt = null
@@ -1069,6 +1280,7 @@ class ChatViewModel(
                     val newFlow = reattach()
                     if (newFlow != null) { currentFlow = newFlow; continue }
                 }
+                if (parkIfAway()) break
                 flush(); settled = true
                 val liveId = runId
                 val stillRunning = liveId != null && cfgOrNull()?.let { c ->
@@ -1089,6 +1301,7 @@ class ChatViewModel(
             } catch (e: Exception) {
                 val msg = e.message.orEmpty()
                 val net = NET_ERROR.containsMatchIn(msg) || e is java.io.IOException && (e !is ApiFailure || e.retryable)
+                if (net && !appForeground && parkIfAway()) break
                 if (net && reattach != null && reattachAttempts < streamReconnectAttempts) {
                     reattachAttempts++
                     gotContent = false; gotTool = false; thinkingStartedAt = null
@@ -1097,6 +1310,7 @@ class ChatViewModel(
                     val newFlow = reattach()
                     if (newFlow != null) { currentFlow = newFlow; continue }
                 }
+                if (net && parkIfAway()) break
                 flush(); settled = true
                 // Last check before accusing the backend of being unreachable:
                 // ask it. Reconnection is exhausted, but if the turn is STILL
@@ -1140,6 +1354,8 @@ class ChatViewModel(
     private fun cfgOrNull(): AppConfig? = state.value.config
 
     private companion object {
+        /** How often a parked turn asks again while the backend is unreachable. */
+        const val RESUME_RETRY_MS = 3_000L
         val NET_ERROR = Regex(
             "failed to fetch|networkerror|load failed|err_connection|unable to resolve|connection refused|timeout|timed out|connection abort|software caused|socketexception|econnreset|broken pipe",
             RegexOption.IGNORE_CASE,

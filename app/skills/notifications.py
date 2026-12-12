@@ -9,6 +9,7 @@ from app.database import AsyncSessionLocal
 from app.services import academic as academic_service
 from app.services import fcm
 from app.skills.base import Skill
+from app.schemas.llm import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -109,4 +110,4 @@ class NotificationsSkill(Skill):
             return f"Delivered to {delivered} device(s)."
         if delivered:
             return f"Delivered to {delivered} device(s). Failures: {'; '.join(failures)}"
-        return f"Delivery failed. {'; '.join(failures)}"
+        raise ProviderError("delivery_failed", f"Delivery failed. {'; '.join(failures)}")

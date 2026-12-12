@@ -61,6 +61,11 @@ data class HbSettings(
      *  Wire value of [com.speda.heartbreaker.domain.OrbCorner]; the phone's
      *  version of store/settings.ts `voiceOrbDock`. */
     val voiceOrbCorner: String = "bottom_end",
+    /** Draw glass as a flat fill instead of real backdrop blur. On by default
+     *  until the blur's frame cost is measured on a mid-range phone; turning it
+     *  off makes the composer float over the transcript and frost it, as the
+     *  desktop's mobile layout does. */
+    val reduceEffects: Boolean = true,
 )
 
 /** store/settings.ts DEFAULT.model — the routing default until the owner picks. */
@@ -88,6 +93,7 @@ class SettingsStore(private val context: Context) {
         val STREAM_DEAD_SECONDS = intPreferencesKey("stream_dead_seconds")
         val SHOW_THINKING = booleanPreferencesKey("show_thinking")
         val VOICE_ORB_CORNER = stringPreferencesKey("voice_orb_corner")
+        val REDUCE_EFFECTS = booleanPreferencesKey("reduce_effects")
     }
 
     val settings: Flow<HbSettings> = context.settingsDataStore.data.map { p ->
@@ -109,6 +115,7 @@ class SettingsStore(private val context: Context) {
             streamDeadSeconds = p[Keys.STREAM_DEAD_SECONDS] ?: 300,
             showThinking = p[Keys.SHOW_THINKING] ?: true,
             voiceOrbCorner = p[Keys.VOICE_ORB_CORNER]?.ifEmpty { null } ?: "bottom_end",
+            reduceEffects = p[Keys.REDUCE_EFFECTS] ?: true,
         )
     }
 
@@ -123,6 +130,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setStreamDeadSeconds(sec: Int) = context.settingsDataStore.edit { it[Keys.STREAM_DEAD_SECONDS] = sec }.let { }
     suspend fun setShowThinking(on: Boolean) = context.settingsDataStore.edit { it[Keys.SHOW_THINKING] = on }.let { }
     suspend fun setVoiceOrbCorner(wire: String) = context.settingsDataStore.edit { it[Keys.VOICE_ORB_CORNER] = wire }.let { }
+    suspend fun setReduceEffects(on: Boolean) = context.settingsDataStore.edit { it[Keys.REDUCE_EFFECTS] = on }.let { }
 
     // ── Atomix health sync ────────────────────────────────────────────────────
 

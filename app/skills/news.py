@@ -33,6 +33,7 @@ from app.models.news_quota import NewsQuota
 from app.models.news_watch import NewsWatch
 from app.news.dedup import normalize_text
 from app.skills.base import Skill
+from app.schemas.llm import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -348,7 +349,7 @@ class NewsDeepDiveSkill(Skill):
             await _quota_refund(purpose)   # never left the client — refund the reservation
             return f"news_deep_dive: could not reach NewsData.io ({type(e).__name__}). Quota not charged."
         except Exception as e:  # noqa: BLE001
-            return f"news_deep_dive: request failed ({type(e).__name__}: {e})."
+            raise ProviderError("request_failed", f"news_deep_dive: request failed ({type(e).__name__}: {e}).")
 
         if resp.status_code == 429:
             return "news_deep_dive: NewsData.io rate-limited the request (upstream 429). Try again later or rely on news_headlines."

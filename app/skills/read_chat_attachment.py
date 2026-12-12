@@ -2,8 +2,6 @@
 
 import asyncio
 import json
-import re
-from itertools import islice
 
 from pypdf.errors import PyPdfError
 
@@ -17,7 +15,7 @@ class ReadChatAttachmentSkill(Skill):
     read_only = True
     description = (
         'Navigates a document shared in this conversation or attached to the active project. '
-        'Search locally by a short term or phrase, then read from the returned page or offset. '
+        'Search by meaning with a question or a short description of what you need (an exact term works too), then read from the returned page or offset. '
         'For PDFs, pass a page number and optionally continue that page using next_offset. '
         'For other files, omit page and start with an offset, or omit offset to start at the beginning. '
         'A PDF search with index_complete=false can be repeated to continue indexing. '
@@ -47,7 +45,10 @@ class ReadChatAttachmentSkill(Skill):
         if mime != PDF:
             if 'page' in args:
                 return json.dumps({'status': 'invalid_arguments', 'message': 'Use an offset for this document.'})
-            result = await asyncio.to_thread(read_document_text, extracted, characters, args.get('query'), offset)
+            if args.get('query') is not None:
+                result = await search_document_text(extracted, characters, args['query'])
+            else:
+                result = await asyncio.to_thread(read_document_text, extracted, characters, None, offset)
         elif searching or 'page' in args:
             try:
                 if searching:
@@ -62,15 +63,22 @@ class ReadChatAttachmentSkill(Skill):
                           ensure_ascii=False)
 
 
+async def search_document_text(text, characters, query):
+    from app.services.passage_search import rank, windows
+    if not query.strip():
+        return {'status': 'invalid_query', 'message': 'Say what to look for in the document.'}
+    best = await rank(query, windows(text), limit=6)
+    results = []
+    for offset, passage, _ in best:
+        # Where the query occurs literally, point at it rather than at the window start.
+        exact = passage.casefold().find(query.strip().casefold())
+        start = offset + exact if exact >= 0 else offset
+        results.append({'offset': start, 'snippet': text_slice(text, max(0, start - 40), 600)})
+    return {'status': 'ok', 'text_characters': characters, 'ranking': 'by meaning; closest first',
+            'results': results}
+
+
 def read_document_text(text, characters, query, offset):
-    if query is not None:
-        term = query.strip()
-        if not term:
-            return {'status': 'invalid_query', 'message': 'Use a term or phrase from the document.'}
-        matches = re.finditer(re.escape(term), text, flags=re.IGNORECASE)
-        return {'status': 'ok', 'text_characters': characters, 'results': [
-            {'offset': hit.start(), 'snippet': text_slice(text, max(0, hit.start() - 40), 600)}
-            for hit in islice(matches, 6)]}
     if offset > characters:
         return {'status': 'invalid_offset', 'text_characters': characters}
     excerpt = text_slice(text, 0, PAGE_RESULT_BYTES)

@@ -2,7 +2,6 @@
 """Local PDF navigation. Original bytes stay in the attachment store."""
 import asyncio
 import io
-import re
 import time
 
 from pypdf import PdfReader
@@ -11,7 +10,6 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.database import write_session
 from app.models.coordination import PdfSearchIndex
-from app.services.lexical import fold
 
 
 # Keep page reads and search responses small even when the source is a book.
@@ -87,28 +85,19 @@ def _extend_index(blob, pages):
     return total
 
 
-def _find_pages(pages, total, query):
-    phrase = ' '.join(fold(query).split())
-    words = set(re.findall(r'[^\W_]+', phrase))
-    if not words:
-        return {'status': 'invalid_query', 'message': 'Use a term or phrase from the document.'}
-    pattern = re.compile(r'(?<!\w)(?:' + '|'.join(re.escape(word) for word in sorted(words)) + r')(?!\w)')
-    hits = []
-    for number, (_, raw) in enumerate(pages, 1):
-        text = ' '.join(raw.split())
-        normalized = fold(text)
-        matches = {match[0] for match in pattern.finditer(normalized)}
-        if not matches:
-            continue
-        exact = normalized.find(phrase)
-        start = exact if exact >= 0 else pattern.search(normalized).start()
-        hits.append((exact >= 0, len(matches), number, text[max(0, start - 100):start + 240]))
-    hits.sort(key=lambda hit: (-hit[0], -hit[1], hit[2]))
+async def _find_pages(pages, total, query):
+    from app.services.passage_search import rank, windows
+    if not query.strip():
+        return {'status': 'invalid_query', 'message': 'Say what to look for in the document.'}
+    passages = [(number, passage) for number, (_, raw) in enumerate(pages, 1)
+                for _, passage in windows(' '.join(raw.split()))]
+    best = await rank(query, passages, limit=6)
     return {'status': 'ok', 'total_pages': total, 'indexed_through_page': len(pages),
-        'index_complete': len(pages) == total, 'matched_pages': len(hits),
+        'index_complete': len(pages) == total, 'matched_pages': len(best),
         'pages_without_indexed_text': sum(status in ('unreadable', 'no_extractable_text') for status, _ in pages),
         'pages_with_partial_indexed_text': sum(status == 'partial_text' for status, _ in pages),
-        'results': [{'page': number, 'snippet': snippet} for _, _, number, snippet in hits[:6]]}
+        'ranking': 'by meaning; closest first',
+        'results': [{'page': number, 'snippet': passage[:340]} for number, passage, _ in best]}
 
 
 async def search_pdf(sessions, owner, source_key, blob, query):
@@ -125,4 +114,4 @@ async def search_pdf(sessions, owner, source_key, blob, query):
             await db.execute(statement.on_conflict_do_update(index_elements=['user_id', 'source_key'],
                 set_={'page_count': total, 'indexed_pages': len(pages), 'pages': pages},
                 where=PdfSearchIndex.indexed_pages < len(pages)))
-    return await asyncio.to_thread(_find_pages, pages, total, query)
+    return await _find_pages(pages, total, query)

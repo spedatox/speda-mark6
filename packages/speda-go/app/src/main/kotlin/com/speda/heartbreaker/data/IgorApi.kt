@@ -359,6 +359,16 @@ class IgorApi(
         }.getOrNull() ?: emptyList()
     }
 
+    /** [fetchActiveRuns] that tells "none running" apart from "could not ask":
+     *  null when the backend was not reached or answered with an error. A turn
+     *  parked while the phone was away must never be declared finished because
+     *  the first request after unlocking failed. */
+    suspend fun fetchActiveRunsOrNull(config: AppConfig): List<ActiveRun>? = withContext(Dispatchers.IO) {
+        runCatching {
+            getString(config, "/chat/active")?.let { json.decodeFromString<List<ActiveRun>>(it) }
+        }.getOrNull()
+    }
+
     suspend fun cancelRun(config: AppConfig, requestId: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()

@@ -28,6 +28,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -51,6 +53,15 @@ import com.speda.heartbreaker.data.HbSettings
 import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.data.ModelInfo
 import com.speda.heartbreaker.data.Uplink
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import com.speda.heartbreaker.designsystem.glass.LocalHazeState
+import com.speda.heartbreaker.designsystem.glass.hbHazeBlur
+import com.speda.heartbreaker.designsystem.glass.hbHazeSource
+import com.speda.heartbreaker.designsystem.glass.rememberHbHazeState
 import com.speda.heartbreaker.designsystem.brand.Brands
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -111,6 +122,11 @@ fun ChatScreen(
     vm.strings = LocalStrings.current
     val config = remember(uplink, agentId) { AppConfig(uplink.apiBase, uplink.apiKey, agentId) }
     LaunchedEffect(config) { vm.onConfig(config) }
+    // Leaving the app never stops a turn — the backend runs it. The view model
+    // only needs to know it was away, so a stream Android cut while backgrounded
+    // is parked rather than failed, and the answer is fetched on return.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onAppBackground() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onAppForeground() }
 
     val state by vm.state.collectAsStateWithLifecycle()
     val viewScope by vm.viewScope.collectAsStateWithLifecycle()
@@ -347,6 +363,17 @@ fun ChatScreen(
         sendTurn(said, emptyList(), emptyList())
     }
 
+    // Real backdrop blur, off unless the owner turns Reduce effects off. One
+    // source (the transcript) and two blurred surfaces over it — the composer
+    // band and the drawer; nothing nested blurs, which is the frame budget.
+    val glass = !settings.reduceEffects
+    val transcriptHaze = rememberHbHazeState()
+    var bottomStackPx by remember { mutableIntStateOf(0) }
+    val bottomStackHeight = with(LocalDensity.current) { bottomStackPx.toDp() }
+    // Only the scrolling transcript runs under the composer; voice mode and the
+    // welcome view lay out above it as they always have.
+    val listUnderComposer = glass && !voiceOn && state.messages.isNotEmpty()
+
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding()) {
             HudStrip(
@@ -367,177 +394,197 @@ fun ChatScreen(
                 RoomMembers(room, addressedAgent, { addressedAgent = it }, { roomActions = true }, settings.locale == "tr")
             }
 
-            // No transcript capture: every glass surface uses the inexpensive fill.
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                    // Voice mode REPLACES the transcript rather than sitting
-                    // beside it. The point of the mode is that the owner is
-                    // listening, not reading a scrollback — so what shows is the
-                    // current answer's evidence and the words as they are said.
-                    if (voiceOn) {
-                        val answers = remember(state.messages) {
-                            state.messages.filter { it.role == com.speda.heartbreaker.domain.Role.Assistant && it.roomNotice == null && !it.isWorkerAnchor }
-                        }
-                        // null pins to the NEWEST, and that is the default rather
-                        // than a stored index: a live turn has to keep arriving on
-                        // screen, and an index would have to be chased forward
-                        // every time a message landed. Only a deliberate step
-                        // backwards sets a number.
-                        val idx = voicePin ?: (answers.size - 1).coerceAtLeast(0)
-                        val live = answers.getOrNull(idx)
-                        Column(Modifier.fillMaxSize()) {
-                            VoiceModeScreen(
-                                reply = live?.content.orEmpty(),
-                                tools = live?.tools ?: emptyList(),
-                                streaming = live?.isStreaming == true,
-                                state = voiceState,
-                                level = vm.voiceLevel,
-                                captionLines = canvas.captionLines,
-                                maxPanels = canvas.maxPanels,
-                                activityAfterMs = canvas.activityAfterMs,
-                                canvasEnabled = canvas.enabled,
-                                revealStaggerMs = canvas.revealStaggerMs,
-                                answerIndex = idx,
-                                answerCount = answers.size,
-                                onAnswer = { i ->
-                                    vm.stopSpeaking()
-                                    // Landing on the newest re-pins, so the board
-                                    // resumes following the conversation.
-                                    voicePin = if (i >= answers.size - 1) null else i.coerceAtLeast(0)
-                                },
-                                canReplay = live != null && !live.isError && live.content.isNotBlank() && !state.isStreaming,
-                                onReplay = { live?.let { vm.replayVoice(it.id) } },
-                                onStopSpeaking = vm::stopSpeaking,
-                                onExit = { vm.setVoice(false) },
-                                prompt = remember(state.messages, live?.id) {
-                                    promptBefore(
-                                        state.messages.map { (it.role == com.speda.heartbreaker.domain.Role.User) to it.content },
-                                        state.messages.indexOfFirst { it.id == live?.id },
+            // The transcript, and under it the composer stack. With glass on
+            // (Reduce effects off) the stack floats over the transcript's foot
+            // and frosts what scrolls beneath it — the desktop's mobile
+            // `.hb-composer`. With it off the two sit one above the other and
+            // every glass surface keeps its inexpensive fill.
+            ComposerOverTranscript(
+                overlap = listUnderComposer,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transcript = {
+                    Box(Modifier.fillMaxSize().then(if (glass) Modifier.hbHazeSource(transcriptHaze) else Modifier)) {
+                                // Voice mode REPLACES the transcript rather than sitting
+                                // beside it. The point of the mode is that the owner is
+                                // listening, not reading a scrollback — so what shows is the
+                                // current answer's evidence and the words as they are said.
+                                if (voiceOn) {
+                                    val answers = remember(state.messages) {
+                                        state.messages.filter { it.role == com.speda.heartbreaker.domain.Role.Assistant && it.roomNotice == null && !it.isWorkerAnchor }
+                                    }
+                                    // null pins to the NEWEST, and that is the default rather
+                                    // than a stored index: a live turn has to keep arriving on
+                                    // screen, and an index would have to be chased forward
+                                    // every time a message landed. Only a deliberate step
+                                    // backwards sets a number.
+                                    val idx = voicePin ?: (answers.size - 1).coerceAtLeast(0)
+                                    val live = answers.getOrNull(idx)
+                                    Column(Modifier.fillMaxSize()) {
+                                        VoiceModeScreen(
+                                            reply = live?.content.orEmpty(),
+                                            tools = live?.tools ?: emptyList(),
+                                            streaming = live?.isStreaming == true,
+                                            state = voiceState,
+                                            level = vm.voiceLevel,
+                                            captionLines = canvas.captionLines,
+                                            maxPanels = canvas.maxPanels,
+                                            activityAfterMs = canvas.activityAfterMs,
+                                            canvasEnabled = canvas.enabled,
+                                            revealStaggerMs = canvas.revealStaggerMs,
+                                            answerIndex = idx,
+                                            answerCount = answers.size,
+                                            onAnswer = { i ->
+                                                vm.stopSpeaking()
+                                                // Landing on the newest re-pins, so the board
+                                                // resumes following the conversation.
+                                                voicePin = if (i >= answers.size - 1) null else i.coerceAtLeast(0)
+                                            },
+                                            canReplay = live != null && !live.isError && live.content.isNotBlank() && !state.isStreaming,
+                                            onReplay = { live?.let { vm.replayVoice(it.id) } },
+                                            onStopSpeaking = vm::stopSpeaking,
+                                            onExit = { vm.setVoice(false) },
+                                            prompt = remember(state.messages, live?.id) {
+                                                promptBefore(
+                                                    state.messages.map { (it.role == com.speda.heartbreaker.domain.Role.User) to it.content },
+                                                    state.messages.indexOfFirst { it.id == live?.id },
+                                                )
+                                            },
+                                            agentName = brand.name,
+                                            language = settings.locale,
+                                            onLanguage = changeLanguage,
+                                            configured = voiceConfigured,
+                                            micState = micState,
+                                            micLevel = voiceInput.level,
+                                            micAvailable = micAvailable,
+                                            onMic = toggleMic,
+                                            orbCorner = orbCornerFromWire(settings.voiceOrbCorner),
+                                            onOrbCorner = { corner -> scope.launch { graph.settings.setVoiceOrbCorner(corner.wire) } },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (live?.isError == true) {
+                                            TurnError(
+                                                error = live.errorNote?.takeIf { it.isNotBlank() }
+                                                    ?: LocalStrings.current.message.somethingWentWrong,
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                                onRetry = if (!state.isStreaming && idx == answers.lastIndex) {
+                                                    { vm.regenerate(live.id, turnOpts(settings)) }
+                                                } else null,
+                                            )
+                                        }
+                                    }
+                                } else if (state.messages.isEmpty()) {
+                                    WelcomeView(
+                                        brand = brand,
+                                        config = config,
+                                        api = graph.api,
+                                        userName = settings.userName,
                                     )
-                                },
-                                agentName = brand.name,
-                                language = settings.locale,
-                                onLanguage = changeLanguage,
-                                configured = voiceConfigured,
-                                micState = micState,
-                                micLevel = voiceInput.level,
-                                micAvailable = micAvailable,
-                                onMic = toggleMic,
-                                orbCorner = orbCornerFromWire(settings.voiceOrbCorner),
-                                onOrbCorner = { corner -> scope.launch { graph.settings.setVoiceOrbCorner(corner.wire) } },
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (live?.isError == true) {
-                                TurnError(
-                                    error = live.errorNote?.takeIf { it.isNotBlank() }
-                                        ?: LocalStrings.current.message.somethingWentWrong,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                                    onRetry = if (!state.isStreaming && idx == answers.lastIndex) {
-                                        { vm.regenerate(live.id, turnOpts(settings)) }
-                                    } else null,
-                                )
-                            }
+                                } else {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                                        contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp + if (listUnderComposer) bottomStackHeight else 0.dp),
+                                    ) {
+                                        items(state.messages, key = { it.id }, contentType = { it.role }) { message ->
+                                            ReplySelection(onSelect = { quote -> if (quote !in replyQuotes) replyQuotes = replyQuotes + quote }, turkish = settings.locale == "tr") {
+                                                MessageItem(
+                                                    message,
+                                                    config = config,
+                                                    downloader = graph.downloader,
+                                                    api = graph.api,
+                                                    showThinking = settings.showThinking,
+                                                    turkish = settings.locale == "tr",
+                                                    onReply = if (message.roomSequence != null && message.roomNotice == null && !message.isWorkerAnchor) ({ replyTarget = message }) else null,
+                                                    onDelete = { vm.deleteMessage(message.id) },
+                                                    onRegenerate = if (message.role == com.speda.heartbreaker.domain.Role.Assistant) {
+                                                        { vm.regenerate(message.id, turnOpts(settings)) }
+                                                    } else null,
+                                                    onEditAndResend = if (message.role == com.speda.heartbreaker.domain.Role.User) {
+                                                        { newText -> vm.editAndResend(message.id, newText, turnOpts(settings)) }
+                                                    } else null,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                    }
+                },
+                bottom = {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { bottomStackPx = it.height }
+                            .then(if (listUnderComposer) Modifier.hbHazeBlur(transcriptHaze, palette, fill = COMPOSER_FROST) else Modifier),
+                    ) {
+                        // A peer's safety gate is waiting on an irreversible operation.
+                        // Above the composer, never inside the transcript — the same reason
+                        // Skyfall gets its own screen: the decision is answered by a button,
+                        // not by scrolling to find it.
+                        val fastArrivalAsk by vm.pendingAsk.collectAsStateWithLifecycle()
+                        (roomError ?: roomConnection ?: workerStatus)?.let { HbText(it, style = HbType.read, color = palette.textDim, modifier = Modifier.padding(horizontal = 12.dp)) }
+                        replyTarget?.let { target ->
+                            HbGlassButton((if (settings.locale == "tr") "Yanıt: " else "Replying to: ") + roomName(target.speaker ?: state.room?.lead ?: agentId) + " ×", onClick = { replyTarget = null })
                         }
-                    } else if (state.messages.isEmpty()) {
-                        WelcomeView(
-                            brand = brand,
+                        PendingAsksTray(
                             config = config,
                             api = graph.api,
-                            userName = settings.userName,
+                            fastArrival = fastArrivalAsk,
+                            onFastArrivalConsumed = { vm.clearPendingAsk() },
                         )
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                            contentPadding = PaddingValues(vertical = 12.dp),
-                        ) {
-                            items(state.messages, key = { it.id }, contentType = { it.role }) { message ->
-                                ReplySelection(onSelect = { quote -> if (quote !in replyQuotes) replyQuotes = replyQuotes + quote }, turkish = settings.locale == "tr") {
-                                    MessageItem(
-                                        message,
-                                        config = config,
-                                        downloader = graph.downloader,
-                                        api = graph.api,
-                                        showThinking = settings.showThinking,
-                                        turkish = settings.locale == "tr",
-                                        onReply = if (message.roomSequence != null && message.roomNotice == null && !message.isWorkerAnchor) ({ replyTarget = message }) else null,
-                                        onDelete = { vm.deleteMessage(message.id) },
-                                        onRegenerate = if (message.role == com.speda.heartbreaker.domain.Role.Assistant) {
-                                            { vm.regenerate(message.id, turnOpts(settings)) }
-                                        } else null,
-                                        onEditAndResend = if (message.role == com.speda.heartbreaker.domain.Role.User) {
-                                            { newText -> vm.editAndResend(message.id, newText, turnOpts(settings)) }
-                                        } else null,
-                                    )
+
+                        Composer(
+                            draftScope = listOf(config, viewScope),
+                            onSteer = { vm.steer(it) },
+                            replyQuotes = replyQuotes,
+                            onRemoveQuote = { index -> replyQuotes = replyQuotes.filterIndexed { i, _ -> i != index } },
+                            isStreaming = state.isStreaming,
+                            agentName = brand.name,
+                            models = models,
+                            model = settings.model,
+                            budgetMode = budgetMode,
+                            onBudgetToggle = {
+                                val next = !(budgetMode ?: false)
+                                budgetMode = next                       // optimistic…
+                                scope.launch { budgetMode = graph.api.setBudgetMode(config, next) }  // …then the truth
+                            },
+                            voiceOn = voiceOn,
+                            onVoiceToggle = { vm.setVoice(!voiceOn) },
+                            onModelChange = { scope.launch { graph.settings.setModel(it) } },
+                            // Optimistic: the stop must land under the thumb immediately.
+                            // The write is a persisted server-side setting whose truth
+                            // arrives with the next /models fetch, so a failed call leaves
+                            // the optimistic value showing rather than springing back with
+                            // no explanation.
+                            onModelThinking = { modelId, level ->
+                                models = models.map {
+                                    if (it.id == modelId) it.copy(thinking = level, thinkingPinned = true) else it
                                 }
-                            }
-                        }
-                    }
-            }
-
-            // A peer's safety gate is waiting on an irreversible operation.
-            // Above the composer, never inside the transcript — the same reason
-            // Skyfall gets its own screen: the decision is answered by a button,
-            // not by scrolling to find it.
-            val fastArrivalAsk by vm.pendingAsk.collectAsStateWithLifecycle()
-            (roomError ?: roomConnection ?: workerStatus)?.let { HbText(it, style = HbType.read, color = palette.textDim, modifier = Modifier.padding(horizontal = 12.dp)) }
-            replyTarget?.let { target ->
-                HbGlassButton((if (settings.locale == "tr") "Yanıt: " else "Replying to: ") + roomName(target.speaker ?: state.room?.lead ?: agentId) + " ×", onClick = { replyTarget = null })
-            }
-            PendingAsksTray(
-                config = config,
-                api = graph.api,
-                fastArrival = fastArrivalAsk,
-                onFastArrivalConsumed = { vm.clearPendingAsk() },
-            )
-
-            Composer(
-                draftScope = listOf(config, viewScope),
-                onSteer = { vm.steer(it) },
-                replyQuotes = replyQuotes,
-                onRemoveQuote = { index -> replyQuotes = replyQuotes.filterIndexed { i, _ -> i != index } },
-                isStreaming = state.isStreaming,
-                agentName = brand.name,
-                models = models,
-                model = settings.model,
-                budgetMode = budgetMode,
-                onBudgetToggle = {
-                    val next = !(budgetMode ?: false)
-                    budgetMode = next                       // optimistic…
-                    scope.launch { budgetMode = graph.api.setBudgetMode(config, next) }  // …then the truth
-                },
-                voiceOn = voiceOn,
-                onVoiceToggle = { vm.setVoice(!voiceOn) },
-                onModelChange = { scope.launch { graph.settings.setModel(it) } },
-                // Optimistic: the stop must land under the thumb immediately.
-                // The write is a persisted server-side setting whose truth
-                // arrives with the next /models fetch, so a failed call leaves
-                // the optimistic value showing rather than springing back with
-                // no explanation.
-                onModelThinking = { modelId, level ->
-                    models = models.map {
-                        if (it.id == modelId) it.copy(thinking = level, thinkingPinned = true) else it
-                    }
-                    scope.launch {
-                        graph.api.setModelThinking(config, modelId, level)
-                        models = graph.api.fetchModels(config)
+                                scope.launch {
+                                    graph.api.setModelThinking(config, modelId, level)
+                                    models = graph.api.fetchModels(config)
+                                }
+                            },
+                            onModelDaybreak = { modelId, enabled ->
+                                val saved = graph.api.setModelDaybreak(config, modelId, enabled)
+                                models = graph.api.fetchModels(config)
+                                saved
+                            },
+                            language = settings.locale,
+                            onLanguageChange = changeLanguage,
+                            onHandsFree = if (voiceOn && micAvailable && voiceConfigured) toggleMic else null,
+                            handsFreeOn = micState != MicState.OFF,
+                            mentionMembers = state.room?.members,
+                            onSend = sendTurn,
+                            onStop = { vm.stop() },
+                            modifier = Modifier.navigationBarsPadding(),
+                        )
                     }
                 },
-                onModelDaybreak = { modelId, enabled ->
-                    val saved = graph.api.setModelDaybreak(config, modelId, enabled)
-                    models = graph.api.fetchModels(config)
-                    saved
-                },
-                language = settings.locale,
-                onLanguageChange = changeLanguage,
-                onHandsFree = if (voiceOn && micAvailable && voiceConfigured) toggleMic else null,
-                handsFreeOn = micState != MicState.OFF,
-                mentionMembers = state.room?.members,
-                onSend = sendTurn,
-                onStop = { vm.stop() },
-                modifier = Modifier.navigationBarsPadding(),
             )
         }
 
+        // The drawer slides over the transcript, so with glass on it refracts it.
+        CompositionLocalProvider(LocalHazeState provides if (glass) transcriptHaze else null) {
         SidebarDrawer(
             open = drawerOpen,
             brand = brand,
@@ -562,6 +609,7 @@ fun ChatScreen(
             onToggleComms = { drawerOpen = false; commsOpen = true },
             onToggleBoard = { drawerOpen = false; boardOpen = true },
         )
+        }
         if (roomActions) RoomActions(state.room, state.isStreaming || membershipBusy, roomError, settings.locale == "tr",
             { action, id -> vm.changeMember(action, id) }, { roomActions = false })
 
@@ -656,3 +704,34 @@ private fun turnOpts(settings: HbSettings) = IgorApi.StreamOpts(
     model = settings.model.ifEmpty { null },
     systemPrompt = settings.systemPrompt.ifBlank { null },
 )
+
+/** The composer's frosted band — `.hb-composer` in the desktop's mobile CSS,
+ *  rgba(6, 12, 16, 0.55) over blur(28px). */
+private val COMPOSER_FROST = Color(red = 6, green = 12, blue = 16, alpha = 140)
+
+/**
+ * The transcript with the composer stack at its foot. [overlap] lets the
+ * transcript run the full height under the stack (glass); otherwise it ends
+ * where the stack begins. Measured in one pass so the stacked layout never
+ * shows a frame of overlap while the composer grows.
+ */
+@Composable
+private fun ComposerOverTranscript(
+    overlap: Boolean,
+    transcript: @Composable () -> Unit,
+    bottom: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(contents = listOf(transcript, bottom), modifier = modifier) { (transcriptMeasurables, bottomMeasurables), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val stack = bottomMeasurables.map { it.measure(loose) }
+        val stackHeight = stack.maxOfOrNull { it.height } ?: 0
+        val height = constraints.maxHeight
+        val listHeight = if (overlap) height else (height - stackHeight).coerceAtLeast(0)
+        val list = transcriptMeasurables.map { it.measure(constraints.copy(minHeight = listHeight, maxHeight = listHeight)) }
+        layout(constraints.maxWidth, height) {
+            list.forEach { it.place(0, 0) }
+            stack.forEach { it.place(0, height - it.height) }
+        }
+    }
+}

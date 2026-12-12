@@ -37,6 +37,7 @@ import httpx
 from app.config import settings
 from app.core.context import AgentContext
 from app.skills.base import Skill
+from app.schemas.llm import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +108,7 @@ class IPGeolocateSkill(Skill):
                 d = resp.json()
         except Exception as exc:
             logger.warning("ip_geolocate_failed", extra={"error": str(exc), "request_id": context.request_id})
-            return f"ip_geolocate: lookup failed ({_exc_msg(exc)})."
+            raise ProviderError("lookup_failed", f"ip_geolocate: lookup failed ({_exc_msg(exc)}).")
 
         if d.get("status") != "success":
             return f"ip_geolocate: no result for '{target}' ({d.get('message', 'unknown error')})."
@@ -191,7 +192,7 @@ class IPReputationSkill(Skill):
                 d = resp.json().get("data", {})
         except Exception as exc:
             logger.warning("ip_reputation_failed", extra={"error": str(exc), "request_id": context.request_id})
-            return f"ip_reputation: lookup failed ({_exc_msg(exc)})."
+            raise ProviderError("lookup_failed", f"ip_reputation: lookup failed ({_exc_msg(exc)}).")
 
         score = d.get("abuseConfidenceScore", 0)
         verdict = "CLEAN" if score == 0 else "LOW" if score < 25 else "SUSPICIOUS" if score < 75 else "MALICIOUS"
@@ -277,7 +278,7 @@ class URLhausLookupSkill(Skill):
         d, err = await _abuse_ch_post(endpoint, data=payload)
         if err:
             logger.warning("urlhaus_failed", extra={"error": err, "request_id": context.request_id})
-            return f"urlhaus_lookup: lookup failed ({err})."
+            raise ProviderError("lookup_failed", f"urlhaus_lookup: lookup failed ({err}).")
 
         status = d.get("query_status")
         if status in ("no_results", "http_error"):
@@ -350,7 +351,7 @@ class ThreatFoxLookupSkill(Skill):
         )
         if err:
             logger.warning("threatfox_failed", extra={"error": err, "request_id": context.request_id})
-            return f"threatfox_lookup: lookup failed ({err})."
+            raise ProviderError("lookup_failed", f"threatfox_lookup: lookup failed ({err}).")
 
         status = d.get("query_status")
         if status == "no_result":
@@ -409,7 +410,7 @@ class MalwareBazaarLookupSkill(Skill):
         )
         if err:
             logger.warning("malwarebazaar_failed", extra={"error": err, "request_id": context.request_id})
-            return f"malwarebazaar_lookup: lookup failed ({err})."
+            raise ProviderError("lookup_failed", f"malwarebazaar_lookup: lookup failed ({err}).")
 
         status = d.get("query_status")
         if status == "hash_not_found":
@@ -472,7 +473,7 @@ class PwnedPasswordSkill(Skill):
                 body = resp.text
         except Exception as exc:
             logger.warning("pwned_password_failed", extra={"error": str(exc), "request_id": context.request_id})
-            return f"pwned_password_check: lookup failed ({_exc_msg(exc)})."
+            raise ProviderError("lookup_failed", f"pwned_password_check: lookup failed ({_exc_msg(exc)}).")
 
         count = 0
         for line in body.splitlines():
@@ -579,7 +580,7 @@ class DarkWebSearchSkill(Skill):
             )
         except Exception as exc:
             logger.warning("darkweb_search_failed", extra={"error": _exc_msg(exc), "request_id": context.request_id})
-            return f"darkweb_search: search failed ({_exc_msg(exc)})."
+            raise ProviderError("search_failed", f"darkweb_search: search failed ({_exc_msg(exc)}).")
 
         results = []
         for block in _AHMIA_RESULT_RE.findall(body):
@@ -676,7 +677,7 @@ class OTXLookupSkill(Skill):
                 d = resp.json()
         except Exception as exc:
             logger.warning("otx_lookup_failed", extra={"error": _exc_msg(exc), "request_id": context.request_id})
-            return f"otx_lookup: lookup failed ({_exc_msg(exc)})."
+            raise ProviderError("lookup_failed", f"otx_lookup: lookup failed ({_exc_msg(exc)}).")
 
         pinfo = d.get("pulse_info") or {}
         count = pinfo.get("count", 0)
@@ -780,7 +781,7 @@ class ShodanLookupSkill(Skill):
                 return "shodan_lookup: provide either 'ip' (host lookup) or 'query' (search)."
         except Exception as exc:
             logger.warning("shodan_lookup_failed", extra={"error": _exc_msg(exc), "request_id": context.request_id})
-            return f"shodan_lookup: lookup failed ({_exc_msg(exc)})."
+            raise ProviderError("lookup_failed", f"shodan_lookup: lookup failed ({_exc_msg(exc)}).")
 
 
 # ── Hunter.io — email discovery (free tier) ──────────────────────────────────
@@ -857,7 +858,7 @@ class EmailDiscoverySkill(Skill):
                 return "email_discovery: provide either 'domain' (find emails) or 'email' (verify one)."
         except Exception as exc:
             logger.warning("email_discovery_failed", extra={"error": _exc_msg(exc), "request_id": context.request_id})
-            return f"email_discovery: lookup failed ({_exc_msg(exc)})."
+            raise ProviderError("lookup_failed", f"email_discovery: lookup failed ({_exc_msg(exc)}).")
 
 
 # ── Crypto address tracing — mempool.space / Etherscan / Blockchair ──────────
@@ -1079,7 +1080,7 @@ class CryptoTraceSkill(Skill):
                 payload = resp.json()
         except Exception as exc:
             logger.warning("crypto_trace_failed", extra={"error": _exc_msg(exc), "request_id": context.request_id})
-            return f"crypto_trace: Blockchair lookup failed ({_exc_msg(exc)})."
+            raise ProviderError("lookup_failed", f"crypto_trace: Blockchair lookup failed ({_exc_msg(exc)}).")
 
         data = payload.get("data") or {}
 
@@ -1208,7 +1209,7 @@ class IntelXSearchSkill(Skill):
                     await asyncio.sleep(1.0)
         except Exception as exc:
             logger.warning("intelx_search_failed", extra={"error": _exc_msg(exc), "request_id": context.request_id})
-            return f"intelx_search: search failed ({_exc_msg(exc)})."
+            raise ProviderError("search_failed", f"intelx_search: search failed ({_exc_msg(exc)}).")
 
         if not records:
             return f"intelx_search: no Intelligence X records for '{term}'."

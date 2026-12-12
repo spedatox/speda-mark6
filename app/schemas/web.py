@@ -13,9 +13,10 @@ class WebScanRequest(BaseModel):
     # watch (one silent scan), so keep it fixed for the life of the watcher.
     watch_id: str = Field(max_length=64, description="e.g. 'akademik_takvim'.")
     url: str = Field(max_length=2048)
-    # Comma-separated or a list. Empty = report ANY new line on the page.
+    # What the owner wants to hear about, comma-separated or a list; judged by meaning.
+    # Empty = report ANY new line on the page.
     look_for: str | list[str] = ""
-    # Regex for lines to drop before diffing — clocks, counters, "son güncelleme".
+    # What to disregard, in plain words — clocks, counters, "son güncelleme". Judged by meaning.
     ignore: str = Field(default="", max_length=512)
     max_added: int = Field(default=40, ge=1, le=200)
 

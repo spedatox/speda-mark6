@@ -47,3 +47,4 @@ class AgentContext:
     tool_call_id: str | None = None
     prompt_datetime: str | None = None
     output_token_cap: int | None = None
+    llm: object | None = None                # LLMClient, set by AgentOrchestrator.run — for model judgments in tools

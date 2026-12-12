@@ -4,6 +4,7 @@
 package com.speda.heartbreaker.data
 
 import com.speda.heartbreaker.domain.ChatMessage
+import com.speda.heartbreaker.domain.PendingTurn
 import com.speda.heartbreaker.domain.Session
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -98,5 +99,30 @@ class MessageCache(cacheRoot: File) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    // ── The turn in flight ───────────────────────────────────────────────────
+    // On disk rather than in memory because the point is
+    // to outlive the process: Android may kill the app while the backend is
+    // still answering, and the owner must find that answer when they return.
+
+    private fun pendingFile(agentId: String) = File(dir, "pending_turn_$agentId.json")
+
+    /** Write (or with null, clear) the agent's in-flight turn. */
+    suspend fun writePendingTurn(agentId: String, turn: PendingTurn?) = withContext(Dispatchers.IO) {
+        if (agentId.isEmpty()) return@withContext
+        runCatching {
+            val f = pendingFile(agentId)
+            if (turn == null) f.delete() else f.writeText(turn.encode().toString())
+        }
+    }
+
+    suspend fun loadPendingTurn(agentId: String): PendingTurn? = withContext(Dispatchers.IO) {
+        if (agentId.isEmpty()) return@withContext null
+        runCatching {
+            val f = pendingFile(agentId)
+            if (!f.exists()) return@runCatching null
+            (json.parseToJsonElement(f.readText()) as? JsonObject)?.let(PendingTurn::decode)
+        }.getOrNull()
     }
 }

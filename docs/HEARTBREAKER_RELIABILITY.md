@@ -30,6 +30,19 @@ source code was executed or copied into product implementation.
   `GET /legion/sessions/{id}/snapshot` followed by
   `GET /legion/sessions/{id}/attach?after={sequence}`. Supervisor assessments
   arriving after worker completion remain reachable in the task journal and feed.
+- **Leaving the app never stops a turn (SPEDA Go).** The turn runs in the
+  backend coordinator, and the SSE stream only watches it. Only
+  `POST /chat/cancel` (the Stop button) ends a turn. If the stream drops while
+  the app is backgrounded or frozen, or after it was, the turn is *parked*: it
+  keeps its bubble ("working in the background") rather than showing an error
+  or an `unsent` resend. When the app comes back, `GET /chat/active` decides
+  what happens. A running turn is re-attached; a finished one is shown by
+  reloading the session transcript. An unreachable backend is retried and never
+  treated as finished. The turn's identity is also kept on disk
+  (`pending_turn_{agent}.json`), so after the process is killed a cold start
+  opens the session that holds the answer. The client code is in
+  `ChatViewModel` (`parkIfAway`, `resumeParked`, `recoverPending`) and
+  `domain/DetachedTurn.kt`.
 - **Recovery never dispatches work.** The feed performs authenticated GETs only.
   A stream failure recovers the canonical snapshot with bounded backoff. A 30-second
   inactivity watchdog recovers stalled connections; terminal permission/protocol

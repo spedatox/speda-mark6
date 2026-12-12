@@ -31,6 +31,7 @@ from app.config import settings
 from app.core.context import AgentContext
 from app.services import places as place_store
 from app.skills.base import Skill
+from app.schemas.llm import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +254,7 @@ class OnDutyPharmacySkill(Skill):
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             return f"on_duty_pharmacies: couldn't reach NosyAPI ({type(e).__name__})."
         except Exception as e:  # noqa: BLE001
-            return f"on_duty_pharmacies: request failed ({type(e).__name__}: {e})."
+            raise ProviderError("request_failed", f"on_duty_pharmacies: request failed ({type(e).__name__}: {e}).")
 
         if resp.status_code != 200:
             return (

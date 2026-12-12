@@ -32,6 +32,7 @@ from app.services import places as place_store
 from app.services import routes as route_store
 from app.core.context import AgentContext
 from app.skills.base import Skill
+from app.schemas.llm import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -400,7 +401,7 @@ class GetRouteSkill(Skill):
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             return f"get_route: couldn't reach Google Routes ({type(e).__name__})."
         except Exception as e:  # noqa: BLE001
-            return f"get_route: request failed ({type(e).__name__}: {e})."
+            raise ProviderError("request_failed", f"get_route: request failed ({type(e).__name__}: {e}).")
 
         if resp.status_code != 200:
             detail = resp.text[:200]
@@ -624,7 +625,7 @@ class FindPlacesSkill(Skill):
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             return f"find_places: couldn't reach Google Places ({type(e).__name__})."
         except Exception as e:  # noqa: BLE001
-            return f"find_places: request failed ({type(e).__name__}: {e})."
+            raise ProviderError("request_failed", f"find_places: request failed ({type(e).__name__}: {e}).")
 
         if resp.status_code == 403:
             return ("find_places: Places API returned HTTP 403 — the Maps key is refused (API not enabled, "

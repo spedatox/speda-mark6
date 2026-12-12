@@ -665,6 +665,10 @@ val Tr = AppStrings(
         showThinkingHint = "Bir model düşüncesini akışa aktarırken açılır akıl yürütme panelini "
             + "göster. Kapatmak sadece burada gizler — yakalanmasını ve Telegram dahil her "
             + "yüzeyle paylaşılmasını durduran, Yapılandırma altındaki arka uç ayarıdır.",
+        reduceEffects = "Efektleri azalt",
+        reduceEffectsHint = "Camı, arkasındakini bulanıklaştırmak yerine düz bir renk olarak çizer. "
+            + "Buzlu cam için kapatın: yazma alanı o zaman sohbetin üzerinde süzülür. "
+            + "Bulanıklık pil tüketir ve yavaş telefonlarda takılabilir.",
         streamReconnect = "Kopan yanıtları yeniden bağla",
         streamReconnectHint = "Bir tur, bu uygulama dinlemeyi bıraksa bile sunucuda çalışmaya devam eder — uygulamadan çıkmak, sohbet değiştirmek, ağ geçişi. Kopan bir yanıtın, hata vermek yerine onu üretmeye devam eden tura sessizce kaç kez yeniden bağlanacağı.",
         reconnectNever = "Asla",

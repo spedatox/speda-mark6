@@ -25,8 +25,8 @@ OPENAI_VOICES={'alloy','ash','ballad','cedar','coral','echo','fable','marin','no
 
 
 class Voice:
-    def __init__(self,sessions,profiles,budget,config):
-        self.sessions,self.profiles,self.budget,self.config=sessions,profiles,budget,config
+    def __init__(self,sessions,profiles,budget,config,client=None):
+        self.sessions,self.profiles,self.budget,self.config,self.client=sessions,profiles,budget,config,client
 
     def providers(self):
         return [provider for provider,key in [('azure',self.config.azure_speech_key),('openai',self.config.openai_api_key),('elevenlabs',self.config.elevenlabs_api_key)] if key]
@@ -146,7 +146,7 @@ class Voice:
         if p not in self.providers(): raise CoordinationError('voice_unconfigured','The selected voice provider is not configured',503)
         # The voice follows the requested locale, so one reply keeps one voice;
         # what the provider is told about language follows the text itself.
-        spoken,language=await asyncio.to_thread(prepare_for_speech,body.text,resolved['locale'])
+        spoken,language=await prepare_for_speech(self.client,body.text,resolved['locale'],user_id=owner,agent_id=body.agent_id or 'speda')
         if not spoken or len(spoken)>MAX_CHARS: raise CoordinationError('voice_text','Speech text must contain 1 to 3000 characters',422)
         if p=='azure':
             region=self.config.azure_speech_region

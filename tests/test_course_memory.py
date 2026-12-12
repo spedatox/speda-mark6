@@ -94,10 +94,15 @@ async def test_course_name_uses_timetable_and_archive_heading(memory):
         await db.commit()
         context = memory.context(agent_id="ultron")
         context.db = db
+        answers = {"GENERAL ACCOUNTING": ["MIS243"], "Financial Accounting": ["mis 243"], "Accounting": []}
+        context.llm = _CourseJudge(answers)
         args = {"course_name": "  GENERAL   ACCOUNTING  "}
         listing = json.loads(await skill.execute(args, context))
         assert listing["status"] == "select_term"
         assert [record["record_id"] for record in listing["records"]] == [saved["id"], older["id"]]
+        shown = context.llm.asked[0]["courses"]
+        assert "General Accounting" in shown["MIS243"] and "MIS243 — Financial Accounting" in shown["MIS243"]
+        assert "MIS215" not in shown  # another owner's course is never offered
         result = json.loads(await skill.execute({**args, "term": term}, context))
         assert result["status"] == "found"
         assert result["record_id"] == saved["id"]
@@ -105,6 +110,22 @@ async def test_course_name_uses_timetable_and_archive_heading(memory):
         result = json.loads(await skill.execute({"course_name": "Financial Accounting", "term": term}, context))
         assert result["record_id"] == saved["id"]
         assert json.loads(await skill.execute({"course_name": "Accounting"}, context))["status"] == "no_matches"
+        # No judgment available: every saved record is listed for the agent to choose from.
+        context.llm = None
+        listing = json.loads(await skill.execute({"course_name": "Accounting", "term": term}, context))
+        assert listing["status"] == "select_course" and len(listing["records"]) == 2
+
+
+class _CourseJudge:
+    def __init__(self, answers):
+        self.answers, self.asked = answers, []
+
+    async def create_message(self, **kwargs):
+        asked = json.loads(kwargs["messages"][0]["content"])
+        self.asked.append(asked)
+        reply = json.dumps({"codes": self.answers.get(asked["owner_said"], [])})
+        block = type("Block", (), {"type": "text", "text": reply})()
+        return type("Message", (), {"content": [block]})()
 
 
 async def test_ultron_can_update_course_memory_preserving_notes_and_enforcing_owner_gate(memory):

@@ -9,12 +9,25 @@ announcement must survive extraction (with its link), and a rotating clock must
 not be able to fake one.
 """
 
+import json
+
 from app.services.web_watch import (
+    _relevant,
     extract_lines,
-    fingerprint,
-    matches_terms,
     page_title,
 )
+
+
+class _Judge:
+    """A stand-in model that keeps the given line indices and records what it was asked."""
+
+    def __init__(self, reply):
+        self.reply, self.asked = reply, []
+
+    async def create_message(self, **kwargs):
+        self.asked.append(json.loads(kwargs["messages"][0]["content"]))
+        block = type("Block", (), {"type": "text", "text": self.reply})()
+        return type("Message", (), {"content": [block]})()
 
 CALENDAR_HTML = """
 <html><head><title>Akademik Takvim</title>
@@ -46,22 +59,11 @@ def test_entities_are_unescaped():
     assert any("© Üniversite" in l for l in extract_lines(CALENDAR_HTML))
 
 
-def test_ignore_regex_drops_the_rotating_clock():
-    lines = extract_lines(CALENDAR_HTML, ignore="son güncelleme|©")
-    assert not any("Son güncelleme" in l for l in lines)
-    assert not any("©" in l for l in lines)
-    # …without taking the real content with it.
-    assert any("Akademik Takvim" in l for l in lines)
-
-
-def test_clock_alone_does_not_change_the_fingerprint_when_ignored():
+def test_rotating_clock_changes_the_raw_lines_so_meaning_must_decide():
     later = CALENDAR_HTML.replace("28.07.2026 14:33", "28.07.2026 15:03")
-    assert fingerprint(extract_lines(CALENDAR_HTML, ignore="son güncelleme")) == fingerprint(
-        extract_lines(later, ignore="son güncelleme")
-    )
-    # And without the ignore rule it DOES — i.e. the rule is what buys silence,
-    # not luck.
-    assert fingerprint(extract_lines(CALENDAR_HTML)) != fingerprint(extract_lines(later))
+    before = set(extract_lines(CALENDAR_HTML))
+    added = [l for l in extract_lines(later) if l not in before]
+    assert added == ["Son güncelleme: 28.07.2026 15:03"]
 
 
 def test_new_announcement_shows_up_as_an_added_line():
@@ -69,18 +71,29 @@ def test_new_announcement_shows_up_as_an_added_line():
         "</ul>",
         '<li><a href="/files/vize-sonuc.pdf">Vize sınav sonuçları açıklandı</a></li></ul>',
     )
-    before = set(extract_lines(CALENDAR_HTML, ignore="son güncelleme"))
-    added = [l for l in extract_lines(published, ignore="son güncelleme") if l not in before]
+    before = set(extract_lines(CALENDAR_HTML))
+    added = [l for l in extract_lines(published) if l not in before]
     assert added == ["Vize sınav sonuçları açıklandı [/files/vize-sonuc.pdf]"]
 
 
-def test_keyword_match_folds_turkish_case_and_diacritics():
-    line = "VİZE SINAV SONUÇLARI AÇIKLANDI"
-    assert matches_terms(line, ["sınav sonuç"])
-    assert matches_terms(line, ["vize"])
-    assert not matches_terms(line, ["bütünleme"])
-    # No terms configured = report anything new.
-    assert matches_terms(line, [])
+async def test_the_model_keeps_what_the_watch_is_for_and_drops_noise():
+    added = ["Son güncelleme: 28.07.2026 15:03", "Final notları açıklandı [/files/final.pdf]"]
+    judge = _Judge('{"keep": [1]}')
+    kept = await _relevant(judge, "obs", ["sınav sonuçları"], "clocks", added)
+    assert kept == ["Final notları açıklandı [/files/final.pdf]"]
+    assert judge.asked[0]["look_for"] == ["sınav sonuçları"]
+    assert [row["line"] for row in judge.asked[0]["added_lines"]] == added
+
+
+async def test_a_watch_without_a_purpose_reports_every_added_line_without_a_model_call():
+    judge = _Judge('{"keep": []}')
+    assert await _relevant(judge, "page", [], "", ["a new line"]) == ["a new line"]
+    assert judge.asked == []
+
+
+async def test_no_answer_means_judge_again_next_poll_not_send_unfiltered():
+    assert await _relevant(_Judge("not json"), "obs", ["vize"], "", ["anything"]) is None
+    assert await _relevant(None, "obs", ["vize"], "", ["anything"]) is None
 
 
 def test_page_title():

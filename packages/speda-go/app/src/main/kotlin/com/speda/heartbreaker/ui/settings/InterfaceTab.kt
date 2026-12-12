@@ -117,6 +117,17 @@ fun InterfaceTab(config: AppConfig, graph: AppGraph) {
             )
         }
 
+        SectionHeader(t.settingsInterface.reduceEffects)
+        Panel {
+            ToggleRow(
+                label = t.settingsInterface.reduceEffects,
+                subtitle = t.settingsInterface.reduceEffectsHint,
+                checked = settings.reduceEffects,
+                enabled = true,
+                onToggle = { on -> scope.launch { graph.settings.setReduceEffects(on) } },
+            )
+        }
+
         SectionHeader(t.settingsInterface.streamReconnect)
         Panel {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

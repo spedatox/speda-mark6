@@ -13,6 +13,7 @@ from pathlib import Path
 from app.config import settings
 from app.core.context import AgentContext
 from app.skills.base import Skill
+from app.schemas.llm import ProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -642,4 +643,4 @@ class DocumentsSkill(Skill):
                     "error": str(e),
                 },
             )
-            return f"Document generation failed: {e}"
+            raise ProviderError("document_generation_failed", f"Document generation failed: {e}")

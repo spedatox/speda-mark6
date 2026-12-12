@@ -33,7 +33,7 @@ router = APIRouter(tags=["web-watch"])
 async def scan_page(request: Request, body: WebScanRequest) -> dict:
     """What appeared on this page since the last ack. Costs zero tokens."""
     validate_n8n_secret(request)
-    return await web_watch.scan(**body.model_dump())
+    return await web_watch.scan(**body.model_dump(), client=getattr(request.app.state, "llm_client", None))
 
 
 @router.post("/web/watch/ack", response_model=WebAckResponse)

@@ -295,7 +295,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     from app.services.delivery import Deliveries
     from app.services.telegram_gateway import TelegramGateway
     from app.services.voice import Voice
-    app.state.voice = Voice(AsyncSessionLocal, profiles, global_budget, settings)
+    app.state.voice = Voice(AsyncSessionLocal, profiles, global_budget, settings, client)
     coordinator.voice = app.state.voice
     app.state.deliveries = Deliveries(AsyncSessionLocal, settings, profiles, voice=app.state.voice)
     coordinator.deliveries = app.state.deliveries

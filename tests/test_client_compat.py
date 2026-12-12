@@ -30,7 +30,7 @@ async def test_title_is_generated_after_reply_and_visible_to_clients(memory, str
             calls.append(kwargs)
             started.set()
             await finish_title.wait()
-            return reply('```text\nTitle: “Kütleçekim Dalgaları Rehberi”.\n```')
+            return reply('```json\n{"title": "“Kütleçekim Dalgaları Rehberi”."}\n```')
 
     bits.coordinator.titles = SessionTitles(memory.sessions, TitleClient())
     app = create_app()
@@ -269,7 +269,7 @@ async def test_chat_searches_and_jumps_to_pages_in_large_pdf(memory, monkeypatch
             found = result_from(args["messages"], "search-pdf")
             assert found["index_complete"] and found["indexed_through_page"] == 1500
             assert found["pages_without_indexed_text"] == 1
-            assert [result["page"] for result in found["results"]] == [1497]
+            assert found["results"][0]["page"] == 1497  # ranked by meaning; the literal hit leads
             call_id, inputs = "read-pdf-page", {"id": preview["id"], "page": found["results"][0]["page"]}
         else:
             call_id = None
@@ -307,7 +307,7 @@ async def test_chat_searches_and_jumps_to_pages_in_large_pdf(memory, monkeypatch
         def unexpected_rescan(*args):
             pytest.fail("A complete cached PDF index should be reused")
         monkeypatch.setattr(pdf_navigation, "_extend_index", unexpected_rescan)
-        assert json.loads(await skill.execute({"id": stored.id, "query": "quasarledger"}, ctx))["matched_pages"] == 1
+        assert json.loads(await skill.execute({"id": stored.id, "query": "quasarledger"}, ctx))["results"][0]["page"] == 1497
         assert json.loads(await skill.execute({"id": stored.id, "page": 7}, ctx))["status"] == "no_extractable_text"
         assert json.loads(await skill.execute({"id": stored.id, "page": 1500}, ctx))["next_page"] is None
 

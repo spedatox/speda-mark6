@@ -33,8 +33,6 @@ _release_check = re.compile(r"speda-pg-(?:restore|app-check)-[a-f0-9]{12}")
 HUGE_FACTOR = 10
 SURGE_SOURCES = 5
 TELEGRAM_TEXT = 3900
-_tool_failure = re.compile(r"^(?:[a-z_]+: (?:request|lookup|search) failed|"
-                           r"Document generation failed|Delivery failed|The browser could not load that page)")
 
 
 def turn_facts(context):
@@ -76,8 +74,6 @@ def exception_facts(exc):
 def tool_error_details(result):
     if not isinstance(result, str):
         return None
-    if _tool_failure.match(result):
-        return {"diagnostic_message": clean_message(result.split("\n", 1)[0])}
     if not result.startswith("{"):
         return None
     try:

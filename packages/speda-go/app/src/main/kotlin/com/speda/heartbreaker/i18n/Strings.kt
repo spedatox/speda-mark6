@@ -777,6 +777,8 @@ data class AppStrings(
         val locationAwareness: String,
         val showThinking: String,
         val showThinkingHint: String,
+        val reduceEffects: String,
+        val reduceEffectsHint: String,
         val streamReconnect: String,
         val streamReconnectHint: String,
         val reconnectNever: String,

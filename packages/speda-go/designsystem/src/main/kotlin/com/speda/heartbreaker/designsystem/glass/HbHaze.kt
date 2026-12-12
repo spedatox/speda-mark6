@@ -69,12 +69,14 @@ fun Modifier.hbHazeSource(state: HazeState): Modifier = this.hazeSource(state)
  * material's fill/tint/rim draw over the blurred backdrop:
  * `Modifier.hbHazeBlur(state).hbGlass(...)`.
  */
-fun Modifier.hbHazeBlur(state: HazeState, palette: HbPalette? = null): Modifier =
+fun Modifier.hbHazeBlur(state: HazeState, palette: HbPalette? = null, fill: Color? = null): Modifier =
     this.hazeEffect(state = state) {
         blurRadius = BLUR_RADIUS
         // saturate(140%) is approximated by a light accent-neutral tint; the
-        // material's own milky tint carries most of the frosted body.
+        // material's own milky tint carries most of the frosted body. A slab
+        // with no material of its own (the composer's frosted band) passes its
+        // CSS fill instead.
         backgroundColor = palette?.void ?: Color(0xFF04080A)
-        tints = listOf(HazeTint(Color.White.copy(alpha = 0.02f)))
+        tints = listOf(HazeTint(fill ?: Color.White.copy(alpha = 0.02f)))
         noiseFactor = 0f
     }

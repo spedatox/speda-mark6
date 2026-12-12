@@ -2,12 +2,14 @@
 import json
 from contextlib import asynccontextmanager
 import asyncio
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
 from app.models.coordination import AgentStep, Room
+from app.schemas.llm import Block
 from app.schemas.client_compat import ClientChat
 from app.schemas.coordination import CreateRoom, RoomInput
 from app.services.client_compat import ClientCompatibility
@@ -105,10 +107,24 @@ async def test_public_message_addresses_peer_without_owner_relay(memory, questio
         reply("@Orion, check whether external workers use it before restricting access."),
         reply("I'll check which workers require access."),
     ], contributions=3)
+    judged = []
+
+    async def judge(**kwargs):
+        # The background model reading who a reply addresses: only Orion's first message asks Scourge.
+        asked = json.loads(kwargs["messages"][0]["content"])
+        if "colleagues" not in asked:  # another background check (the promise audit) — nothing to report
+            return SimpleNamespace(content=[Block(type="text", text='{"unbacked": []}')])
+        judged.append(asked)
+        found = [{"agent": "scourge", "question": question}] if question in asked["message"] else []
+        block = Block(type="text", text=json.dumps({"addressed": found}))
+        return SimpleNamespace(content=[block])
+
+    bits.client.create_message = judge
     room = await bits.coordinator.create(1, CreateRoom(members=["orion", "scourge"]))
     adapter = ClientCompatibility(bits.coordinator)
     turn = await completed(bits, adapter, session_id=await session_id(memory, room),
         addressed_agent_id="orion", message="Assess the exposed listener")
+    assert judged[0]["speaker"] == "orion" and "scourge" in judged[0]["colleagues"]
     result = await bits.coordinator.inspect_run(1, turn["run_id"])
     assert result["status"] == "succeeded"
     events = (await bits.coordinator.events(1, room["id"]))["events"]

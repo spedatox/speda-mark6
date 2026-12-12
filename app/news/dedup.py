@@ -8,22 +8,20 @@ Two-stage dedup keeps one row per story even when NTV, Hürriyet and Sabah all
 run it at once — which is exactly what protects the Tier-2 API budget:
 
 1. Canonical URL — lowercased host+path with tracking query params stripped.
-2. Normalized-title hash — lowercased, Turkish diacritics folded, punctuation
-   and short stopwords removed, first N content tokens hashed. Near-identical
-   headlines across outlets collapse to the same key.
+2. Same story, other wording — headline embeddings compared by meaning
+   (app/news/collector.py). The title hash here is only the exact-headline
+   fast path: lowercased, Turkish diacritics folded, punctuation dropped.
 
 Everything here is pure and side-effect free so it is trivially unit-testable.
 """
 
 import hashlib
-import re
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 
 # Query params that never identify the article — drop them for canonical URLs.
-_TRACKING_PARAMS = re.compile(
-    r"^(utm_|fbclid$|gclid$|ref$|ref_src$|_ga$|mc_cid$|mc_eid$|spm$)", re.I
-)
+_TRACKING_PREFIXES = ("utm_",)
+_TRACKING_NAMES = frozenset({"fbclid", "gclid", "ref", "ref_src", "_ga", "mc_cid", "mc_eid", "spm"})
 
 # Turkish char folding so "Şırnak"/"sirnak" and "OSTİM"/"ostim" match. Applied
 # after lowercasing (Turkish 'İ'.lower() → 'i̇' with a combining dot, handled).
@@ -32,15 +30,6 @@ _TR_FOLD = str.maketrans({
     "ü": "u", "Ü": "u", "ö": "o", "Ö": "o", "ç": "c", "Ç": "c",
     "â": "a", "î": "i", "û": "u",
 })
-
-# Short filler words that add no dedup signal (TR + a few EN).
-_STOPWORDS = frozenset({
-    "ve", "ile", "bir", "bu", "da", "de", "mi", "için", "the", "a", "an",
-    "to", "of", "in", "on", "son", "dakika",
-})
-
-_TITLE_TOKENS = 8  # how many leading content tokens define a story's identity
-
 
 def normalize_text(s: str) -> str:
     """Lowercase, fold Turkish diacritics, collapse whitespace. Used for both
@@ -52,8 +41,7 @@ def normalize_text(s: str) -> str:
     s = (s or "").translate(_TR_FOLD).casefold()
     s = "".join(ch for ch in unicodedata.normalize("NFD", s)
                 if not unicodedata.combining(ch))
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
+    return " ".join(s.split())
 
 
 def canonical_url(url: str) -> str:
@@ -67,18 +55,20 @@ def canonical_url(url: str) -> str:
     path = parts.path.rstrip("/") or "/"
     kept = [
         kv for kv in parts.query.split("&")
-        if kv and not _TRACKING_PARAMS.match(kv.split("=", 1)[0])
+        if kv and not _is_tracking(kv.split("=", 1)[0])
     ]
     query = "&".join(sorted(kept))
     return urlunsplit((parts.scheme.lower(), host, path, query, ""))
 
 
+def _is_tracking(name: str) -> bool:
+    name = name.lower()
+    return name.startswith(_TRACKING_PREFIXES) or name in _TRACKING_NAMES
+
+
 def title_hash(title: str) -> str:
-    """A stable fingerprint of a headline's meaning: normalize, strip
-    punctuation, drop stopwords, hash the first few content tokens. Two outlets'
-    wording of the same story yields the same hash."""
-    norm = normalize_text(title)
-    norm = re.sub(r"[^\w\s]", " ", norm)
-    tokens = [t for t in norm.split() if t and t not in _STOPWORDS]
-    key = " ".join(tokens[:_TITLE_TOKENS])
-    return hashlib.sha1(key.encode("utf-8")).hexdigest()  # noqa: S324 (not security)
+    """Fingerprint of a headline's exact wording, ignoring case, diacritics and
+    punctuation. Reworded copies of the same story are caught by meaning in the
+    collector, not here."""
+    norm = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in normalize_text(title))
+    return hashlib.sha1(" ".join(norm.split()).encode("utf-8")).hexdigest()  # noqa: S324 (not security)

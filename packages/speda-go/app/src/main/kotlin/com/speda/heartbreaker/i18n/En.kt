@@ -665,6 +665,10 @@ val En = AppStrings(
         showThinkingHint = "Display the collapsible reasoning panel when a model streams its "
             + "thinking. Off just hides it here — the backend setting under Configuration is "
             + "what stops it being captured and shared with every surface, Telegram included.",
+        reduceEffects = "Reduce effects",
+        reduceEffectsHint = "Draw glass as a flat tint instead of blurring what is behind it. "
+            + "Turn off for frosted glass: the composer then floats over the conversation. "
+            + "Blur costs battery and can stutter on slower phones.",
         streamReconnect = "Reconnect dropped answers",
         streamReconnectHint = "A turn keeps running on the backend even when this app stops listening — leaving the app, switching chats, a network handoff. This is how many times a dropped answer silently re-attaches to the turn still producing it instead of failing.",
         reconnectNever = "Never",

@@ -93,12 +93,21 @@ async def test_transcription_silence_and_real_duration_validation(memory,tmp_pat
 
 async def test_elevenlabs_hears_turkish_numbers_in_turkish_under_an_english_toggle(memory,tmp_path,monkeypatch):
     bits,voice,budget=await service(memory,tmp_path); await enable(budget)
-    calls=[]
+    calls,asked=[],[]
     async def transport(method,url,**kwargs): calls.append(kwargs); return 200,b'ID3fixture-audio'
     monkeypatch.setattr('app.services.voice.request_bytes',transport)
+
+    class Model:
+        """The background model's rewrite: language read from the text, digits as Turkish words."""
+        async def create_message(self,**kwargs):
+            asked.append(json.loads(kwargs['messages'][0]['content']))
+            text=json.dumps({'locale':'tr-TR','spoken':'Kritik uyarı: yedinci günü geçmeden iptal etmezsen otomatik ücret çekiyorlar.'},ensure_ascii=False)
+            return type('M',(),{'content':[type('B',(),{'type':'text','text':text})()]})()
+    voice.client=Model()
     await voice.speak(1,SpeakRequest(text='Kritik uyarı: 7. günü geçmeden iptal etmezsen otomatik ücret çekiyorlar.',
         voice='elevenlabs:eleven_v4:fixturevoice',locale='en-US'))
     payload=calls[-1]['json']
     assert payload['language_code']=='tr'
     assert payload['text']=='Kritik uyarı: yedinci günü geçmeden iptal etmezsen otomatik ücret çekiyorlar.'
+    assert asked[0]=={'requested_locale':'en-US','reply':'Kritik uyarı: 7. günü geçmeden iptal etmezsen otomatik ücret çekiyorlar.'}
     await bits.coordinator.shutdown()
