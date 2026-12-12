@@ -32,6 +32,37 @@ RECONCILE_MIN_SPLIT = 8000
 # Transient failures retry with backoff (2, 4, 8, 16, 32 min) before parking.
 MAX_ATTEMPTS = 6
 
+# What belongs on the owner's open-items list is a judgment about meaning, so the model makes it.
+LIFECYCLE_JUDGE = (
+    "You decide whether something an assistant wants to put on its owner's list of open items really is one. "
+    "An open item is something in the owner's life that will be over at some point, with an end the assistant "
+    "could recognise: a thing lost, a task or message pending, something planned or booked, waiting on someone, "
+    "an exam period, a trip, an incident being fixed, a promise someone made. These are NOT open items: a "
+    "lasting fact about the owner or another person (roles, relationships, identity, possessions, where he "
+    "lives); a preference, rule or standing instruction for how to treat him; something that already happened "
+    "and is over; and the assistant's own bookkeeping (records waiting to be filed or corrected, a correction "
+    "to pass on, a message it did not understand, a reference it could not resolve). Reply with JSON only: "
+    '{"open_item": true or false, "file_as": "person|organization|place|project|course|fact|preference|'
+    'event|internal|none", "reason": "<one sentence>"}. file_as says where a non-item belongs: "internal" '
+    'for the assistant\'s own bookkeeping, "none" when it is an open item.'
+)
+REMEMBER_CATEGORIES = {"person", "organization", "place", "project", "course", "fact", "preference", "event"}
+RECLASSIFY_JUDGE = (
+    "You are cleaning up an owner's list of open items. Many entries are not open items at all. For each "
+    "entry decide one verdict. \"keep\": a real open item in the owner's life that will be over at some point "
+    "(pending, waiting, planned, booked, lost, an incident being fixed, a promise). \"refile\": lasting "
+    "knowledge that was parked here: a fact about the owner (a role, relationship, possession, where he lives), "
+    "a person, organization, place, project or course, a preference, rule or standing instruction for how to "
+    "treat him, or a finished event. \"bookkeeping\": the assistant's own housekeeping, not something in his "
+    "life: records waiting to be filed or corrected, a correction queued for another agent, a message it did "
+    "not understand, a reference or antecedent it could not resolve. When an entry mixes a real open item "
+    "with facts, keep it. Use only what the entry says; never add facts. Reply with JSON only: "
+    '{"items": [{"record_id": "...", "verdict": "keep|refile|bookkeeping", "category": '
+    '"person|organization|place|project|course|fact|preference|event (refile only)", "title": "short stable '
+    'name (refile only)", "text": "the lasting knowledge, complete, with absolute dates (refile only)", '
+    '"reason": "<one sentence>"}]}'
+)
+
 
 def _retry(attempts: int):
     """Back off a transient failure; park it only after MAX_ATTEMPTS tries."""
@@ -218,6 +249,7 @@ class Orion:
         if basis not in {"owner_statement", "tool_result", "tool_observation"}:
             raise ValueError("basis must be 'owner_statement' or 'tool_result'")
         evidence_note = str(args.get("evidence_note") or "").strip()[:1000]
+        ends_when = str(args.get("ends_when") or "").strip()[:500]
         try:
             today = datetime.now(ZoneInfo(context.timezone)).date()
         except (ValueError, ZoneInfoNotFoundError):
@@ -241,6 +273,12 @@ class Orion:
                         break
         prior = existing.payload if existing else {}
         title = title or existing.title
+        ends_when = ends_when or prior.get("ends_when") or ""
+        if not existing:
+            if not ends_when:
+                raise ValueError("ends_when is required: say what will end this item. Something with no "
+                                 "end is not an open item; file a fact, person or rule with remember")
+            await self._admit_open_item(context, title, summary, ends_when)
 
         def day(key):
             value = args.get(key) or prior.get(key)
@@ -262,7 +300,8 @@ class Orion:
                     or f"Is '{title}' still open?")
         state_payload = State(summary=summary, status=status, review_on=review_on, verified_on=today,
                               starts_on=starts_on, ends_on=ends_on, closed_on=today if terminal else None,
-                              question=question, salience=salience).model_dump(mode="json")
+                              question=question, salience=salience,
+                              ends_when=ends_when).model_dump(mode="json")
         phase, _ = classify_state_phase(state_payload, today)
 
         agent = getattr(context, "agent_id", None) or "agent"
@@ -289,6 +328,297 @@ class Orion:
         return {"status": "closed" if terminal else "updated" if existing else "opened",
                 "record_id": record["id"], "version": record["version"], "title": title,
                 "state": status, "phase": phase, "review_on": state_payload["review_on"]}
+
+    async def reclassify_open_items(self, user_id, timezone_name, *, apply=False, limit=400, batch=15):
+        """One cleanup pass over the open-items list: keep, refile into memory, or close as bookkeeping.
+
+        A dry run (the default) only reports what it would do. Applying refiles the
+        lasting knowledge under the item's own evidence first, and only then closes
+        the item as superseded, so nothing is lost if a step is refused.
+        """
+        from datetime import date
+        from zoneinfo import ZoneInfo
+        from app.models.iacon import IaconRecord
+        from app.services.model_judge import ask_json
+        today = datetime.now(ZoneInfo(timezone_name)).date()
+        async with self.sessions() as db:
+            rows = (await db.execute(select(IaconRecord).where(
+                IaconRecord.user_id == user_id, IaconRecord.kind == "state",
+                IaconRecord.status == "accepted", IaconRecord.payload["closed_on"].as_string().is_(None),
+            ).order_by(IaconRecord.updated_at.desc()).limit(limit))).scalars().all()
+        by_id = {r.id: r for r in rows}
+        report = {"apply": apply, "examined": len(rows), "keep": 0, "refile": 0, "bookkeeping": 0,
+                  "unjudged": 0, "failed": 0, "items": []}
+        client = getattr(self.budget, "client", None)
+        for start in range(0, len(rows), batch):
+            chunk = rows[start:start + batch]
+            verdict = await ask_json(client, system=RECLASSIFY_JUDGE, user_id=user_id, agent_id="orion",
+                purpose="open_item_cleanup", max_tokens=6000, timeout=120,
+                payload={"today": today.isoformat(), "items": [{"record_id": r.id, "title": r.title,
+                    "summary": r.payload.get("summary", ""), "status": r.payload.get("status"),
+                    **({"ends_when": r.payload["ends_when"]} if r.payload.get("ends_when") else {})}
+                    for r in chunk]})
+            judged = {str(i.get("record_id")): i for i in (verdict or {}).get("items", []) if isinstance(i, dict)}
+            for row in chunk:
+                item = judged.get(row.id)
+                choice = str((item or {}).get("verdict") or "")
+                if choice not in {"keep", "refile", "bookkeeping"} or (
+                        choice == "refile" and (item.get("category") not in REMEMBER_CATEGORIES
+                                                or not str(item.get("text") or "").strip())):
+                    report["unjudged"] += 1
+                    continue
+                entry = {"record_id": row.id, "title": row.title, "verdict": choice,
+                         "reason": str(item.get("reason") or "")[:300]}
+                if choice == "refile":
+                    entry.update(category=item["category"], new_title=str(item.get("title") or row.title)[:256],
+                                 text=str(item["text"]).strip())
+                if apply and choice != "keep":
+                    try:
+                        entry["outcome"] = await self._retire_open_item(user_id, by_id[row.id], entry, today)
+                    except (ValueError, Conflict) as exc:
+                        entry["outcome"] = {"status": "failed", "reason": str(exc)[:300]}
+                        report["failed"] += 1
+                        report["items"].append(entry)
+                        continue
+                report[choice] += 1
+                if choice != "keep":
+                    report["items"].append(entry)
+        logger.info("open_item_cleanup", extra={k: report[k] for k in
+            ("apply", "examined", "keep", "refile", "bookkeeping", "unjudged", "failed")})
+        return report
+
+    async def _retire_open_item(self, user_id, row, entry, today):
+        """Refile first under the item's own evidence, then close the item as superseded."""
+        from app.models.iacon import IaconRecord
+        from app.schemas.iacon import State
+        from app.services.memory_store import capture_source
+        refiled = None
+        if entry["verdict"] == "refile":
+            async with self.sessions() as db:
+                roles = {s.source_role for s in (await db.execute(select(MemoryChange).where(
+                    MemoryChange.user_id == user_id,
+                    MemoryChange.id.in_([e["source_id"] for e in row.evidence])))).scalars()}
+                category, title, text = entry["category"], entry["new_title"], entry["text"]
+                same_name = None
+                if category in {"person", "organization", "place", "project", "course"}:
+                    folded = fold(title)
+                    same_name = next((r for r in (await db.execute(select(IaconRecord).where(
+                        IaconRecord.user_id == user_id, IaconRecord.kind == "entity",
+                        IaconRecord.status == "accepted").limit(2000))).scalars()
+                        if fold(r.title) == folded), None)
+            # An agent's account of what the owner said is relayed speech, not his own words.
+            mode = "owner_report" if roles == {"owner"} else "reported_speech"
+            links = []
+            if same_name is not None:
+                # Never overwrite a known entity from a summary; attach the knowledge to it.
+                kind, payload = "claim", {"text": text[:8000], "mode": mode, "scope": "personal"}
+                links = [{"target_id": same_name.id, "relation": "about"}]
+            elif category in {"person", "organization", "place", "project", "course"}:
+                kind, payload = "entity", {"entity_type": category, "aliases": [], "description": text[:4000]}
+            elif category == "event":
+                kind, payload = "episode", {"description": text[:8000]}
+            elif category == "preference":
+                kind, payload = "preference", {"text": text[:8000], "mode": mode}
+            else:
+                kind, payload = "claim", {"text": text[:8000], "mode": mode, "scope": "standing"}
+            refiled = await self.catalogue.apply(user_id, Command(
+                command_id=f"cleanup:{row.id}:{row.version}", kind=kind, title=title, payload=payload,
+                evidence=row.evidence, links=links), actor="orion")
+        account = (f"orion closed open item '{row.title}' on {today.isoformat()} in the open-items cleanup: "
+                   + (f"refiled as {refiled['kind']} record {refiled['id']}. " if refiled else
+                      "not an open item in the owner's life but assistant bookkeeping. ") + entry["reason"])
+        async with write_session(self.sessions) as db:
+            source = await capture_source(db, user_id=user_id, source_key=f"cleanup:{row.id}:{row.version}",
+                content=account, source_role="action", provenance={"agent_id": "orion", "basis": "cleanup"})
+            source.outcome = "iacon_interpreted"
+        # Older imported states can carry fields the current contract does not; keep only its own.
+        prior = {k: v for k, v in row.payload.items() if k in State.model_fields}
+        prior.update(status="superseded", closed_on=today.isoformat(), verified_on=today.isoformat(),
+                     review_on=max(str(prior.get("review_on") or today.isoformat()), today.isoformat()),
+                     summary=(str(prior.get("summary", "")) + " | " + account)[-4000:])
+        await self.catalogue.apply(user_id, Command(
+            command_id=f"cleanup-close:{row.id}:{row.version}", record_id=row.id,
+            expected_version=row.version, kind="state", title=row.title,
+            payload=State.model_validate(prior).model_dump(mode="json"),
+            evidence=[{"source_id": source.id, "start": 0, "end": len(account), "quote": account}]),
+            actor="orion")
+        return {"status": "done", **({"refiled_as": refiled["id"]} if refiled else {})}
+
+    async def _admit_open_item(self, context, title, summary, ends_when):
+        """Refuse lasting knowledge and the assistant's own bookkeeping as open items.
+
+        The model judges meaning. With no answer the item is admitted: losing a
+        real open item costs more than one misfiled entry the cleanup can move.
+        """
+        from app.services.model_judge import ask_json
+        client = getattr(context, "llm", None) or getattr(self.budget, "client", None)
+        verdict = await ask_json(client, system=LIFECYCLE_JUDGE, user_id=context.user_id,
+            agent_id=getattr(context, "agent_id", None) or "speda", request_id=context.request_id,
+            purpose="open_item_admission", max_tokens=200,
+            payload={"title": title, "summary": summary, "ends_when": ends_when})
+        if not verdict or verdict.get("open_item") is not False:
+            return
+        file_as = str(verdict.get("file_as") or "")
+        reason = str(verdict.get("reason") or "")[:300]
+        if file_as in REMEMBER_CATEGORIES:
+            raise ValueError(f"Not an open item: {reason} It is lasting knowledge; file it with remember "
+                             f"as category '{file_as}'.")
+        raise ValueError(f"Not an open item in the owner's life: {reason} If it is a fact or a correction, "
+                         "file it now with remember; if you did not understand him, ask him in your reply.")
+
+    async def owner_evidence(self, context, quote: str) -> dict:
+        """Bind the owner's own words from this conversation to an exact source span.
+
+        Owner messages are stored as sources the moment they arrive, long before
+        the index can find them. The agent supplies the words; this finds which
+        of the owner's recent messages in this conversation holds them and
+        returns the span, so a fresh message is citable in the same turn.
+        """
+        quote = str(quote or "").strip()
+        if not quote:
+            raise ValueError("owner_words is required: quote the owner's own words from this conversation")
+        scope = []
+        if getattr(context, "session_id", None):
+            scope.append(MemoryChange.session_id == context.session_id)
+        if source_id := getattr(context, "memory_source_id", None):
+            scope.append(MemoryChange.id == source_id)
+        if run_id := getattr(context, "run_id", None):
+            scope.append(MemoryChange.provenance["run_id"].as_string() == run_id)
+        if not scope:
+            raise ValueError("No owner message in this conversation to quote")
+        async with self.sessions() as db:
+            sources = (await db.execute(select(MemoryChange).where(
+                MemoryChange.user_id == context.user_id, MemoryChange.source_role == "owner",
+                MemoryChange.revoked.is_(False), or_(*scope),
+            ).order_by(MemoryChange.id.desc()).limit(60))).scalars().all()
+        for source in sources:
+            candidate = {"evidence": [{"quote": quote}]}
+            _align_evidence_spans(candidate, source.id, source.content, 0, len(source.content))
+            item = candidate["evidence"][0]
+            if "start" in item and source.content[item["start"]:item["end"]] == item["quote"]:
+                return item
+        raise ValueError("Those words are not in the owner's messages in this conversation; "
+                         "quote what he actually wrote, word for word")
+
+    async def remember(self, context, args: dict):
+        """File one piece of owner knowledge in its own Iacon category.
+
+        People, organisations, places, projects and courses are entities; a
+        standing fact is a claim; what the owner wants or forbids is a
+        preference; something that happened is an episode. Open items with a
+        lifecycle stay with declare_state. Evidence is the owner's own words
+        from this conversation, or an agent's account of a tool result.
+        """
+        from datetime import date
+        from app.models.iacon import IaconRecord
+        from app.services.memory_store import capture_source, fold
+
+        category = str(args.get("category") or "").strip()
+        kind = {"person": "entity", "organization": "entity", "place": "entity", "project": "entity",
+                "course": "entity", "fact": "claim", "preference": "preference", "event": "episode",
+                "pattern": "pattern"}.get(category)
+        if not kind:
+            raise ValueError("category must be person, organization, place, project, course, fact, "
+                             "preference, event or pattern; open items go to track_state")
+        title = str(args.get("title") or "").strip()[:256]
+        text = str(args.get("text") or "").strip()
+        record_id = str(args.get("record_id") or "").strip() or None
+        if not text or not (title or record_id):
+            raise ValueError("text and either title or record_id are required")
+        basis = str(args.get("basis") or "owner_statement").strip()
+        if basis not in {"owner_statement", "tool_result"}:
+            raise ValueError("basis must be 'owner_statement' or 'tool_result'")
+        if kind == "preference" and basis != "owner_statement":
+            raise ValueError("A preference is what the owner said; quote his words")
+        about = [str(r).strip() for r in (args.get("about") or []) if str(r).strip()][:16]
+        supports = list(dict.fromkeys(str(r).strip() for r in (args.get("supports") or []) if str(r).strip()))[:16]
+        if kind == "pattern":
+            # A pattern is the agent's induction over records, never something the owner said.
+            basis = "inference"
+            if len(supports) < 3:
+                raise ValueError("A pattern needs at least three supporting record_ids in supports: "
+                                 "one event is a fact, two a coincidence, a pattern survives the third")
+            if args.get("confidence") not in {"low", "medium", "high"} or not str(args.get("countermeasure") or "").strip():
+                raise ValueError("A pattern needs confidence (low, medium or high) and a countermeasure")
+
+        async with self.sessions() as db:
+            existing = None
+            if record_id:
+                existing = await db.get(IaconRecord, record_id)
+                if (not existing or existing.user_id != context.user_id or existing.status != "accepted"
+                        or existing.kind != kind):
+                    raise ValueError(f"record_id is not an active {category} record; find it with memory_lookup")
+            elif kind == "entity":
+                folded = fold(title)
+                for row in (await db.execute(select(IaconRecord).where(
+                        IaconRecord.user_id == context.user_id, IaconRecord.kind == "entity",
+                        IaconRecord.status == "accepted").limit(2000))).scalars():
+                    if fold(row.title) == folded:
+                        # Same name is not proof of same person; the agent decides.
+                        raise ValueError(json.dumps({
+                            "reason": "An entity with this name already exists. If it is the same one, "
+                                      "pass its record_id to correct it; if it is someone else, use a "
+                                      "distinguishing title.",
+                            "record_id": row.id, "title": row.title,
+                            "description": str(row.payload.get("description") or "")[:400]},
+                            ensure_ascii=False))
+        title = title or existing.title
+        prior = existing.payload if existing else {}
+
+        def day(key):
+            value = args.get(key)
+            return date.fromisoformat(str(value)[:10]) if value else prior.get(key)
+
+        if kind == "entity":
+            aliases = list(dict.fromkeys([*(prior.get("aliases") or []),
+                *(str(a).strip()[:128] for a in (args.get("aliases") or []) if str(a).strip())]))[:32]
+            payload = {"entity_type": category, "aliases": aliases, "description": text[:4000]}
+        elif kind == "episode":
+            payload = {"description": text[:8000], "occurred_on": day("occurred_on"),
+                       "occurred_until": day("occurred_until"),
+                       "time_wording": str(args.get("time_wording") or prior.get("time_wording") or "")[:256]}
+        elif kind == "pattern":
+            payload = {"text": text[:2000], "confidence": args["confidence"],
+                       "countermeasure": str(args["countermeasure"]).strip()[:1000]}
+        else:
+            payload = {"text": text[:8000],
+                       "mode": "owner_report" if basis == "owner_statement" else "tool_observation",
+                       "valid_from": day("valid_from"), "valid_until": day("valid_until")}
+            if kind == "claim":
+                # A fact about the owner himself stands in every agent's context; one about
+                # someone else is linked to them and found through recall.
+                payload["scope"] = prior.get("scope") or ("personal" if about else "standing")
+
+        if basis == "owner_statement":
+            evidence = [await self.owner_evidence(context, args.get("owner_words"))]
+        else:
+            note = str(args.get("evidence_note") or "").strip()[:1000]
+            if basis == "inference":
+                note = note or "induced from records " + ", ".join(supports)
+            elif not note:
+                raise ValueError("evidence_note is required for tool_result: which tool, and what it returned")
+            agent = getattr(context, "agent_id", None) or "agent"
+            origin = "by induction over earlier records" if basis == "inference" else "from a tool result"
+            account = f"{agent} recorded {category} '{title}' {origin}. {text} Evidence: {note}"
+            async with write_session(self.sessions) as db:
+                source = await capture_source(db, user_id=context.user_id,
+                    source_key=f"agent-memory:{context.request_id}:{uuid4().hex}", content=account,
+                    source_role="action", session_id=getattr(context, "session_id", None) or None,
+                    provenance={"agent_id": agent, "request_id": context.request_id, "basis": basis})
+                source.outcome = "iacon_interpreted"
+            evidence = [{"source_id": source.id, "start": 0, "end": len(account), "quote": account}]
+
+        command = Command(
+            command_id=f"remember:{context.request_id}:{uuid4().hex[:12]}",
+            record_id=existing.id if existing else None,
+            expected_version=existing.version if existing else 0,
+            kind=kind, title=title, payload=payload, evidence=evidence,
+            links=[*({"target_id": r, "relation": "about"} for r in about if r != (record_id or "")),
+                   *({"target_id": r, "relation": "supports"} for r in supports if r != (record_id or ""))],
+        )
+        record = await self.catalogue.apply(context.user_id, command, actor="agent")
+        return {"status": "corrected" if existing else "saved", "record_id": record["id"],
+                "version": record["version"], "category": category, "title": title}
 
     async def day_transcript(self, user_id, day, tz):
         """One local day of conversation across every agent, as OWNER / AGENT / TOOL lines."""
@@ -733,5 +1063,6 @@ class Orion:
         return [{"record_id": r.id, "expected_version": r.version, "title": r.title,
                  "status": r.payload.get("status"), "summary": str(r.payload.get("summary", ""))[:220],
                  "starts_on": r.payload.get("starts_on"), "ends_on": r.payload.get("ends_on"),
-                 "verified_on": r.payload.get("verified_on"), "updated_at": r.updated_at.isoformat()}
+                 "verified_on": r.payload.get("verified_on"), "updated_at": r.updated_at.isoformat(),
+                 **({"ends_when": r.payload["ends_when"]} if r.payload.get("ends_when") else {})}
                 for r in rows]

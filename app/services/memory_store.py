@@ -188,7 +188,8 @@ class MemoryStore:
                     return await self.publish(context, stable_key=stable_key, kind=kind,
                         title=title, sections=sections, aliases=aliases,
                         expected_revision=expected_revision, db=own_db, source_only_ids=source_only_ids)
-        if not sections or kind not in {"core", "person", "situation", "project", "course", "episode", "narrative"}:
+        if not sections or kind not in {"core", "person", "situation", "project", "course", "episode", "narrative",
+                                    "organization", "place", "pattern"}:
             raise ValueError("A serving unit needs sourced sections and a known kind")
         if len(sections) > 64 or len(stable_key) > 256 or len(title) > 256:
             raise ValueError("Serving unit exceeds its bounded shape")

@@ -75,6 +75,7 @@ class State(Strict):
     closed_on: date | None = None
     question: str = Field(min_length=1, max_length=500)
     salience: Literal["high", "normal", "low"] = "normal"
+    ends_when: str = Field(default="", max_length=500)
 
     @model_validator(mode="after")
     def lifecycle(self):
@@ -86,6 +87,13 @@ class State(Strict):
         if self.starts_on and self.ends_on and self.ends_on < self.starts_on:
             raise ValueError("Invalid state interval")
         return self
+
+
+class Pattern(Strict):
+    """Something the owner repeatedly does, induced from at least three supporting records."""
+    text: str = Field(min_length=1, max_length=2000)
+    confidence: Literal["low", "medium", "high"]
+    countermeasure: str = Field(min_length=1, max_length=1000)
 
 
 class Document(Strict):
@@ -121,10 +129,10 @@ class Command(Strict):
     command_id: str = Field(min_length=1, max_length=128)
     record_id: RecordId | None = None
     expected_version: int = Field(default=0, ge=0)
-    kind: Literal["entity", "claim", "preference", "episode", "state", "document"]
+    kind: Literal["entity", "claim", "preference", "episode", "state", "document", "pattern"]
     title: str = Field(min_length=1, max_length=256)
     payload: dict = Field(json_schema_extra={"oneOf": [model.model_json_schema() for model in
-        (Entity, Claim, Episode, State, Document)]})
+        (Entity, Claim, Episode, State, Document, Pattern)]})
     evidence: list[Evidence] = Field(min_length=1, max_length=32)
     links: list[Link] = Field(default_factory=list, max_length=32)
     retract: bool = False
@@ -132,8 +140,11 @@ class Command(Strict):
     @model_validator(mode="after")
     def typed(self):
         model = {"entity": Entity, "claim": Claim, "preference": Claim,
-                 "episode": Episode, "state": State, "document": Document}[self.kind]
+                 "episode": Episode, "state": State, "document": Document, "pattern": Pattern}[self.kind]
         self.payload = model.model_validate(self.payload).model_dump(mode="json")
+        if self.kind == "state" and not self.payload.get("ends_when"):
+            # Commands saved before ends_when existed must replay to the same fingerprint.
+            self.payload.pop("ends_when", None)
         for start, end in (("valid_from", "valid_until"), ("occurred_on", "occurred_until")):
             if self.payload.get(start) and self.payload.get(end) and self.payload[end] < self.payload[start]:
                 raise ValueError("Invalid temporal interval")

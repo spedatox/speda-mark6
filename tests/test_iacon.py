@@ -394,7 +394,8 @@ async def test_track_state_opens_and_closes_from_a_tool_result(memory):
     worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)
     ctx = replace(memory.context(), agent_id="speda")
     opened = await worker.declare_state(ctx, {"title": "Follow-up email to Enes", "status": "waiting",
-        "summary": "Draft shown to the owner; waiting for approval to send.", "basis": "owner_statement"})
+        "summary": "Draft shown to the owner; waiting for approval to send.", "basis": "owner_statement",
+        "ends_when": "the email is sent or the owner drops it"})
     assert opened["status"] == "opened"
     assert [s["record_id"] for s in await worker.open_states(1)] == [opened["record_id"]]
     closed = await worker.declare_state(ctx, {"record_id": opened["record_id"], "status": "completed",
@@ -407,6 +408,173 @@ async def test_track_state_opens_and_closes_from_a_tool_result(memory):
     async with memory.sessions() as db:
         source = await db.get(MemoryChange, record["evidence"][0]["source_id"])
         assert source.source_role == "action" and "gmail_send" in source.content
+
+
+async def owner_said(memory, text):
+    async with memory.sessions() as db, db.begin():
+        source = await capture_source(db, user_id=1, source_key=f"message:test:{uuid4()}", content=text)
+        return source.id
+
+
+async def test_remember_files_a_fresh_owner_correction_in_its_own_category(memory):
+    catalogue = Catalogue(memory.store)
+    worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)
+    message = "no. TDV IS a ngo. And My third presidency is GENÇ İHH University Departmant media president."
+    ctx = replace(memory.context(), agent_id="speda", memory_source_id=await owner_said(memory, message))
+    saved = await worker.remember(ctx, {"category": "fact", "title": "Owner is media president of Genç İHH",
+        "text": "The owner is Media President of the Genç İHH University Department (an NGO), stated 2026-12-12.",
+        # The model's copy differs in whitespace; the stored quote is the message's own text.
+        "owner_words": "My third presidency is GENÇ İHH University  Departmant media president"})
+    assert saved["status"] == "saved" and saved["category"] == "fact"
+    record = await catalogue.get(1, saved["record_id"])
+    assert record["kind"] == "claim" and record["payload"]["mode"] == "owner_report"
+    evidence = record["evidence"][0]
+    assert evidence["source_id"] == ctx.memory_source_id
+    assert message[evidence["start"]:evidence["end"]] == evidence["quote"]
+    assert await worker.open_states(1) == []  # a fact is not an open item
+
+    with pytest.raises(ValueError, match="not in the owner's messages"):
+        await worker.remember(ctx, {"category": "fact", "title": "Married", "text": "He is married.",
+                                    "owner_words": "I am married"})
+    # Another conversation's message is not this turn's evidence.
+    elsewhere = await owner_said(memory, "I hate tea")
+    assert elsewhere != ctx.memory_source_id
+    with pytest.raises(ValueError, match="not in the owner's messages"):
+        await worker.remember(ctx, {"category": "preference", "title": "Tea", "text": "Hates tea.",
+                                    "owner_words": "I hate tea"})
+
+
+async def test_remember_asks_before_merging_a_known_name_and_corrects_by_record_id(memory):
+    catalogue = Catalogue(memory.store)
+    worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)
+    first = "Sümeyye Tarakçı is my sister's mother-in-law"
+    ctx = replace(memory.context(), agent_id="speda", memory_source_id=await owner_said(memory, first))
+    person = await worker.remember(ctx, {"category": "person", "title": "Sümeyye Tarakçı",
+        "text": "The owner's sister's mother-in-law.", "owner_words": first})
+    with pytest.raises(ValueError) as refused:
+        await worker.remember(ctx, {"category": "person", "title": "sümeyye tarakçı",
+            "text": "Founding member of Siberay.", "owner_words": first})
+    assert json.loads(str(refused.value))["record_id"] == person["record_id"]
+    second = "Tarakçı is spelled with ç, people write Tarakci"
+    ctx = replace(ctx, memory_source_id=await owner_said(memory, second))
+    corrected = await worker.remember(ctx, {"category": "person", "record_id": person["record_id"],
+        "text": "The owner's sister's mother-in-law; not the Sümeyye on the Siberay roster.",
+        "aliases": ["Sümeyye Tarakci"], "owner_words": "people write Tarakci"})
+    assert corrected["status"] == "corrected" and corrected["version"] == 2
+    record = await catalogue.get(1, person["record_id"])
+    assert record["payload"]["entity_type"] == "person" and "Sümeyye Tarakci" in record["payload"]["aliases"]
+
+
+async def test_remember_from_a_tool_result_never_invents_a_preference(memory):
+    catalogue = Catalogue(memory.store)
+    worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)
+    ctx = replace(memory.context(), agent_id="speda")
+    with pytest.raises(ValueError, match="preference is what the owner said"):
+        await worker.remember(ctx, {"category": "preference", "title": "Early meetings",
+            "text": "Prefers early meetings.", "basis": "tool_result", "evidence_note": "calendar"})
+    with pytest.raises(ValueError, match="open items go to track_state"):
+        await worker.remember(ctx, {"category": "state", "title": "x", "text": "y"})
+    event = await worker.remember(ctx, {"category": "event", "title": "İHH talk attended",
+        "text": "Attended Dr. Zahir Elbek's talk at Genç İHH.", "occurred_on": "2026-12-12",
+        "basis": "tool_result", "evidence_note": "calendar_list returned event 9b46 at 13:45"})
+    record = await catalogue.get(1, event["record_id"])
+    assert record["kind"] == "episode" and record["payload"]["occurred_on"] == "2026-12-12"
+    async with memory.sessions() as db:
+        source = await db.get(MemoryChange, record["evidence"][0]["source_id"])
+        assert source.source_role == "action" and "calendar_list" in source.content
+
+
+def judge(*replies):
+    return FakeClient([json.dumps(r) if isinstance(r, dict) else r for r in replies])
+
+
+async def test_an_open_item_needs_an_end_and_lasting_knowledge_is_turned_away(memory):
+    catalogue = Catalogue(memory.store)
+    worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)
+    ctx = replace(memory.context(), agent_id="speda")
+    with pytest.raises(ValueError, match="ends_when is required"):
+        await worker.declare_state(ctx, {"title": "Presidencies", "summary": "Siberay and TDV."})
+    ctx.llm = judge({"open_item": False, "file_as": "fact", "reason": "A role he holds has no end."})
+    with pytest.raises(ValueError, match="remember as category 'fact'"):
+        await worker.declare_state(ctx, {"title": "Owner's presidencies", "summary": "Siberay and TDV.",
+                                         "ends_when": "all three are recorded"})
+    ctx.llm = judge({"open_item": False, "file_as": "internal", "reason": "Its own filing queue."})
+    with pytest.raises(ValueError, match="Not an open item in the owner's life"):
+        await worker.declare_state(ctx, {"title": "Corrections pending indexing", "summary": "Blocked.",
+                                         "ends_when": "the message is indexed"})
+    assert await worker.open_states(1) == []
+    # No answer from the judge never costs the owner a real open item.
+    ctx.llm = judge("not json")
+    opened = await worker.declare_state(ctx, {"title": "Earbuds case missing", "summary": "Lost at the dorm.",
+                                              "ends_when": "the owner finds or replaces it"})
+    assert opened["status"] == "opened"
+    assert (await worker.open_states(1))[0]["ends_when"] == "the owner finds or replaces it"
+
+
+async def test_patterns_need_three_records_and_reach_the_owner_model_with_their_countermeasure(memory):
+    from app.services.owner_model import OwnerModel
+    catalogue = Catalogue(memory.store)
+    worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)
+    ctx = replace(memory.context(), agent_id="speda")
+    note = {"basis": "tool_result", "evidence_note": "calendar_list showed the deadline passed"}
+    misses = [(await worker.remember(ctx, {"category": "event", "title": f"Missed deadline {n}",
+        "text": f"Submitted assignment {n} after its deadline.", **note}))["record_id"] for n in range(3)]
+    with pytest.raises(ValueError, match="three supporting"):
+        await worker.remember(ctx, {"category": "pattern", "title": "Late submissions", "text": "x",
+            "confidence": "high", "countermeasure": "y", "supports": misses[:2]})
+    pattern = await worker.remember(ctx, {"category": "pattern", "title": "Submits at the last minute",
+        "text": "He starts assignments the night before they are due.", "confidence": "medium",
+        "countermeasure": "Put a first-draft checkpoint two days before every deadline.", "supports": misses})
+    record = await catalogue.get(1, pattern["record_id"])
+    assert record["kind"] == "pattern" and len([l for l in record["links"] if l["relation"] == "supports"]) == 3
+    message = "I am unmarried, I have no girlfriend"
+    ctx = replace(ctx, memory_source_id=await owner_said(memory, message))
+    await worker.remember(ctx, {"category": "fact", "title": "Relationship status",
+        "text": "The owner is unmarried and has no girlfriend (2026-12-12).", "owner_words": message})
+    block = await OwnerModel(memory.store).get(memory.context())
+    assert "## Patterns he repeats" in block.text
+    assert "first-draft checkpoint two days before every deadline" in block.text
+    standing = block.text.split("## Identity")[1].split("##")[0]
+    assert "unmarried" in standing
+
+
+async def test_cleanup_refiles_knowledge_closes_bookkeeping_and_keeps_real_items(memory):
+    catalogue = Catalogue(memory.store)
+    verdicts = {}
+    client = FakeClient()
+    worker = Orion(catalogue, await funded(memory, client), None, lambda stage: stage)
+    ctx = replace(memory.context(), agent_id="speda", llm=judge(*["{}"] * 3))
+    real = await worker.declare_state(ctx, {"title": "Earbuds case missing", "summary": "Lost at the dorm.",
+                                            "ends_when": "found"})
+    fact = await worker.declare_state(ctx, {"title": "Owner facts: no car, no PS5",
+        "summary": "Owner said he has no car and no PS5.", "ends_when": "never"})
+    junk = await worker.declare_state(ctx, {"title": "'sure' — antecedent unresolved",
+        "summary": "Could not tell what 'sure' referred to.", "ends_when": "resolved"})
+    verdicts = {"items": [
+        {"record_id": real["record_id"], "verdict": "keep", "reason": "Lost item."},
+        {"record_id": fact["record_id"], "verdict": "refile", "category": "fact",
+         "title": "Owner has no car and no PS5", "text": "The owner owns no car and no PS5.", "reason": "Lasting fact."},
+        {"record_id": junk["record_id"], "verdict": "bookkeeping", "reason": "Unresolved reference."}]}
+    client.outputs = [json.dumps(verdicts), json.dumps(verdicts)]
+    dry = await worker.reclassify_open_items(1, "Europe/Istanbul")
+    assert (dry["keep"], dry["refile"], dry["bookkeeping"]) == (1, 1, 1)
+    assert len(await worker.open_states(1)) == 3  # a dry run changes nothing
+    done = await worker.reclassify_open_items(1, "Europe/Istanbul", apply=True)
+    assert done["failed"] == 0
+    assert [s["record_id"] for s in await worker.open_states(1)] == [real["record_id"]]
+    refiled = next(i for i in done["items"] if i["verdict"] == "refile")["outcome"]["refiled_as"]
+    record = await catalogue.get(1, refiled)
+    assert record["kind"] == "claim" and record["payload"]["scope"] == "standing"
+    closed = await catalogue.get(1, junk["record_id"])
+    assert closed["payload"]["status"] == "superseded" and "bookkeeping" in closed["payload"]["summary"]
+
+
+def test_remember_is_offered_to_answering_agents_not_workers():
+    from app.skills.iacon import RememberSkill
+    skill = RememberSkill(object())
+    assert skill.available(SimpleNamespace(task_role="interactive", agent_id="speda"))
+    assert not skill.available(SimpleNamespace(task_role="worker", agent_id="speda"))
+    assert "remember" in ProfileRegistry().profiles["speda"].tools
 
 
 def test_action_record_keeps_only_calls_that_change_something():

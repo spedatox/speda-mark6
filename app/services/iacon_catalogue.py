@@ -123,6 +123,10 @@ class Catalogue:
                 IaconRecord.status == "accepted"))).scalars())
             if found != targets:
                 raise ValueError("Links require existing active records belonging to this owner")
+        # One event is a fact, two a coincidence; a pattern is what survives the third.
+        if command.kind == "pattern" and not command.retract and len(
+                {link.target_id for link in command.links if link.relation == "supports"}) < 3:
+            raise ValueError("A pattern needs at least three supporting records linked as 'supports'")
         old = await db.get(IaconRecord, command.record_id) if command.record_id else None
         if command.record_id and (not old or old.user_id != user_id or old.kind != command.kind
                                    or old.version != command.expected_version):
@@ -250,9 +254,12 @@ class Catalogue:
                 historical=bool(original.provenance.get("historical")),
                 valid_from=(original.provenance.get("valid_from") or "")[:10] or None,
                 valid_until=(original.provenance.get("valid_until") or "")[:10] or None))
-        kind = {"entity": {"person": "person", "project": "project", "course": "course"}.get(
+        kind = {"entity": {"person": "person", "project": "project", "course": "course",
+                           "organization": "organization", "place": "place"}.get(
             row.payload.get("entity_type"), "episode"), "state": "situation",
-            "preference": "core"}.get(row.kind, "episode")
+            "preference": "core", "pattern": "pattern",
+            # A standing fact about the owner is always in front of every agent.
+            "claim": "core" if row.payload.get("scope") == "standing" else "episode"}.get(row.kind, "episode")
         await self.store.publish(SimpleNamespace(user_id=user_id), stable_key=key, kind=kind,
             title=row.title, sections=sections, aliases=row.payload.get("aliases", []), db=db,
             source_only_ids={s.id for s in sources.values() if not s.provenance.get("eligible_for_context", True)})

@@ -40,13 +40,16 @@ class TrackStateSkill(Skill):
     description = (
         "Keep the owner's list of open items true: things lost, pending, planned, waiting on someone, or "
         "in progress — a missing item, a draft awaiting approval, an email to send, a booking, a trip, an "
-        "exam period, a promise someone made. Use action='open' the moment one starts, 'update' when it "
+        "exam period, a promise someone made. Use action='open' the moment one starts, with ends_when saying "
+        "what will end it, 'update' when it "
         "changes, and 'close' (status completed or cancelled) the moment it ends — including when YOU end "
         "it with a tool, e.g. right after a send, booking or calendar write succeeds, or when the owner "
         "says it is found, done or no longer needed. Use action='list' to see every open item with its "
         "record_id before asking the owner about one or before closing one; pass that record_id to update "
         "or close so the right item changes. Do not use it for one-off facts or preferences with no "
-        "lifecycle, and never close an item because time passed or the owner went quiet. Returns the "
+        "lifecycle (people, roles, standing rules, corrections) or for your own bookkeeping; file those with "
+        "remember, and an opening without an end is refused. Never close an "
+        "item because time passed or the owner went quiet. Returns the "
         "record_id, version and resulting state, or the open list for action='list'."
     )
     input_schema = {
@@ -68,6 +71,9 @@ class TrackStateSkill(Skill):
             "review_on": {"type": "string", "description": "Optional date to check on it again (YYYY-MM-DD)."},
             "salience": {"type": "string", "enum": ["high", "normal", "low"], "default": "normal"},
             "question": {"type": "string", "description": "The one question that would settle it."},
+            "ends_when": {"type": "string",
+                          "description": "Required to open: the event, answer or date that will end this item, "
+                                         "e.g. 'the owner says the case is found' or 'the exam on 2026-12-20 is over'."},
         },
         "required": ["action"],
     }
@@ -93,6 +99,80 @@ class TrackStateSkill(Skill):
             return json.dumps(await self.orion.declare_state(context, args), ensure_ascii=False)
         except ValueError as exc:
             return json.dumps({"status": "rejected", "reason": str(exc)[:500]})
+
+
+class RememberSkill(Skill):
+    name = "remember"
+    read_only = False
+    description = (
+        "File one piece of knowledge about the owner's world in its proper place in memory: a person, "
+        "organization, place, project or course he deals with; a standing fact (who he is, what roles he "
+        "holds, how things are); a preference, rule or prohibition he stated; an event that happened; or a "
+        "pattern he repeats, once at least three records you can cite show it, with a confidence and the "
+        "countermeasure you will apply before it happens again. "
+        "Use it the moment the owner tells you or corrects one of these, including in this very turn: put "
+        "his own words, copied exactly from his message in this conversation, in owner_words, and the tool "
+        "finds the message itself, so you do not need a source ID and it works before indexing catches up. "
+        "To correct an existing record, pass its record_id from memory_lookup with the full corrected text. "
+        "Do NOT use it for open items with a lifecycle (pending, waiting, planned, lost, in progress); those "
+        "belong in track_state. Do not use it for passing chatter or for your own guesses. Returns the "
+        "record_id and version, or the reason it was refused (for a name that already exists, the existing "
+        "record so you can decide whether it is the same one)."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "category": {"type": "string",
+                         "enum": ["person", "organization", "place", "project", "course",
+                                  "fact", "preference", "event", "pattern"],
+                         "description": "What kind of knowledge this is. A standing rule for how to treat "
+                                        "him is a preference; a role he holds is a fact; something he does "
+                                        "again and again is a pattern."},
+            "title": {"type": "string", "description": "Short stable name, e.g. 'Sümeyye Tarakçı' or "
+                                                      "'Owner is president of Siberay'."},
+            "text": {"type": "string", "description": "The knowledge itself, complete and with absolute "
+                                                     "dates. On a correction, the full corrected text."},
+            "owner_words": {"type": "string",
+                            "description": "For basis owner_statement: the owner's own words that support "
+                                           "this, copied exactly from his message in this conversation."},
+            "basis": {"type": "string", "enum": ["owner_statement", "tool_result"],
+                      "default": "owner_statement",
+                      "description": "owner_statement when he said it; tool_result when a tool showed it."},
+            "evidence_note": {"type": "string",
+                              "description": "For tool_result: which tool, and what it returned."},
+            "record_id": {"type": "string", "description": "The existing record to correct, from memory_lookup."},
+            "aliases": {"type": "array", "items": {"type": "string"},
+                        "description": "Other names or spellings, for people, places and organizations."},
+            "about": {"type": "array", "items": {"type": "string"},
+                      "description": "record_ids of the people, places or projects this is about."},
+            "occurred_on": {"type": "string", "description": "For an event: the date (YYYY-MM-DD)."},
+            "occurred_until": {"type": "string", "description": "For an event: the last day, if several."},
+            "time_wording": {"type": "string", "description": "For an event: how he described when, if vague."},
+            "valid_from": {"type": "string", "description": "For a fact: since when it holds (YYYY-MM-DD)."},
+            "valid_until": {"type": "string", "description": "For a fact: until when it holds (YYYY-MM-DD)."},
+            "supports": {"type": "array", "items": {"type": "string"},
+                         "description": "For a pattern: at least three record_ids of the events or facts it is "
+                                        "induced from."},
+            "confidence": {"type": "string", "enum": ["low", "medium", "high"],
+                           "description": "For a pattern: high is the way things go, medium likely, low a "
+                                          "hypothesis you are watching."},
+            "countermeasure": {"type": "string",
+                               "description": "For a pattern: what you will do, before it fires, to design around it."},
+        },
+        "required": ["category", "text"],
+    }
+
+    def __init__(self, orion):
+        self.orion = orion
+
+    def available(self, context):
+        return self.orion is not None and context.task_role != "worker" and context.agent_id in TRACKING_AGENTS
+
+    async def execute(self, args, context):
+        try:
+            return json.dumps(await self.orion.remember(context, args), ensure_ascii=False)
+        except ValueError as exc:
+            return json.dumps({"status": "rejected", "reason": str(exc)[:1000]}, ensure_ascii=False)
 
 
 class RefreshMemorySkill(Skill):

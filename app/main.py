@@ -197,7 +197,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     from app.services.library import LibraryService
     from app.services.library_embeddings import LocalLibraryEmbedder
     from app.services.library_controls import LibraryControls
-    from app.skills.iacon import IaconProposeSkill, TrackStateSkill, RefreshMemorySkill
+    from app.skills.iacon import IaconProposeSkill, TrackStateSkill, RememberSkill, RefreshMemorySkill
     catalogue = Catalogue(memory_store)
     budget = MaintenanceBudget(AsyncSessionLocal, client)
     preparer = Orion(catalogue, budget, model_policy, orchestrator.build_iacon_prompt,
@@ -225,6 +225,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     await registry.register_skill(SearchHistorySkill(lookup))
     await registry.register_skill(IaconProposeSkill(preparer))
     await registry.register_skill(TrackStateSkill(preparer))
+    await registry.register_skill(RememberSkill(preparer))
     await registry.register_skill(RefreshMemorySkill(preparer))
     titles = SessionTitles(AsyncSessionLocal, client)
     chat_turns = ChatTurns(session_manager, profile, orchestrator, preparer, AsyncSessionLocal, titles=titles)
