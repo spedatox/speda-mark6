@@ -353,10 +353,12 @@ class Orion:
         report = {"apply": apply, "examined": len(rows), "keep": 0, "refile": 0, "bookkeeping": 0,
                   "records": 0, "unjudged": [], "failed": 0, "items": []}
         client = getattr(self.budget, "client", None)
+        # The same model as Orion's memory maintenance, which is metered and routed for this work.
+        _, maintenance = await self.budget.policy(user_id)
         for start in range(0, len(rows), batch):
             chunk = rows[start:start + batch]
             verdict = await ask_json(client, system=RECLASSIFY_JUDGE, user_id=user_id, agent_id="orion",
-                purpose="open_item_cleanup", max_tokens=8000, timeout=180,
+                purpose="open_item_cleanup", max_tokens=8000, timeout=180, model=maintenance.model,
                 payload={"today": today.isoformat(), "items": [{"record_id": r.id, "title": r.title,
                     "summary": r.payload.get("summary", ""), "status": r.payload.get("status"),
                     **({"ends_when": r.payload["ends_when"]} if r.payload.get("ends_when") else {})}

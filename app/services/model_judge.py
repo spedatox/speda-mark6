@@ -27,7 +27,7 @@ def parse_json_object(text: str):
 
 async def ask_json(client, *, system: str, payload, user_id: int, agent_id: str = "speda",
                    max_tokens: int = 600, timeout: float = 12, request_id: str | None = None,
-                   purpose: str = "judgment"):
+                   purpose: str = "judgment", model: str | None = None):
     """One background model call whose reply must be a JSON object. None when unavailable."""
     if client is None:
         return None
@@ -35,12 +35,14 @@ async def ask_json(client, *, system: str, payload, user_id: int, agent_id: str 
     try:
         async with asyncio.timeout(timeout):
             response = await client.create_message(
-                model=None, system=system, messages=[{"role": "user", "content": content}],
+                model=model, system=system, messages=[{"role": "user", "content": content}],
                 role="background", tools=[], max_tokens=max_tokens,
                 user_id=user_id, agent_id=agent_id)
     except Exception as exc:  # noqa: BLE001 — callers choose how to treat "no answer"
         logger.info("model_judge_unavailable", extra={"request_id": request_id, "purpose": purpose,
-                                                      "error_type": type(exc).__name__})
+                                                      "error_type": type(exc).__name__,
+                                                      "error_code": getattr(exc, "code", None),
+                                                      "error": str(exc)[:300]})
         return None
     text = "\n".join(block.text for block in response.content
                      if getattr(block, "type", "") == "text" and getattr(block, "text", None))

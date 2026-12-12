@@ -292,7 +292,11 @@ class ProviderStream:
                 except ValueError as exc:
                     raise ProviderError("invalid_event", "Provider returned invalid JSON") from exc
                 if event.get("error") or event.get("type") == "error":
-                    raise ProviderError("provider_failed", "Provider reported an error while streaming")
+                    # Keep the provider's own reason: "no credits" and "bad request" need different fixes.
+                    detail = event.get("error") if isinstance(event.get("error"), dict) else {}
+                    reason = detail.get("code") or detail.get("type") or ""
+                    raise ProviderError("provider_failed", "Provider reported an error while streaming"
+                                        + (f": {reason}" if reason else ""))
                 if protocol == "responses":
                     kind = event.get("type")
                     if kind == "response.output_text.delta":
