@@ -59,25 +59,6 @@ class Base(DeclarativeBase):
     type_annotation_map = {datetime: UTCNaive()}
 
 
-# Columns added to tables that already exist in deployed databases. create_all
-# never alters an existing table, so each one is added here, once, if missing.
-_LATE_COLUMNS = {
-    "route_geometries": {"extra_json": "TEXT"},
-}
-
-
-def _add_late_columns(sync_conn) -> None:
-    from sqlalchemy import inspect, text
-    inspector = inspect(sync_conn)
-    for table, columns in _LATE_COLUMNS.items():
-        if not inspector.has_table(table):
-            continue
-        present = {c["name"] for c in inspector.get_columns(table)}
-        for name, ddl in columns.items():
-            if name not in present:
-                sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
-
-
 async def init_db() -> None:
     """Create all tables. Called in the lifespan handler before anything else."""
     # Import all models so their tables are registered on Base.metadata
@@ -85,7 +66,6 @@ async def init_db() -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_add_late_columns)
         # create_all only installs model indexes when creating the table.
         # Existing stores need the same owner/session lookup paths.
         from app.models.message import Message

@@ -738,6 +738,8 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
   const mapRef = useRef<maplibregl.Map | null>(null)
   const placeMarkers = useRef<maplibregl.Marker[]>([])
   const [failed, setFailed] = useState<string | null>(null)
+  // Bumped once the route layers exist, so the selection effect repaints them.
+  const [layersTick, setLayersTick] = useState(0)
   const [tilesDown, setTilesDown] = useState(false)
   const height = expanded ? 460 : (spec.height ?? 240)
 
@@ -934,7 +936,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
           } })
       })
       // Paint the current selection now that the layers exist.
-      map.fire('hb:layers')
+      setLayersTick(t => t + 1)
       } catch (e) {
         console.error('[MapBlock] failed to draw route layers', e)
         setFailed(e instanceof Error ? e.message : String(e))
@@ -968,10 +970,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
       })
     }
     apply()
-    // Layers arrive with the style; paint again the moment they do.
-    map.on('hb:layers', apply)
-    return () => { map.off('hb:layers', apply) }
-  }, [spec, selectedRoute])
+  }, [spec, selectedRoute, layersTick])
 
   /* Opened place → fly to it and lift its marker. */
   useEffect(() => {

@@ -19,6 +19,7 @@ ADDITIONS={
     'compat_automation_admissions':{'created_at':'TIMESTAMP'},
     'native_automations':{'connection_binding':"JSON NOT NULL DEFAULT '{{}}'"},
     'native_telegram_inputs':{'model':'VARCHAR(255)','reply_context':'JSON'},
+    'route_geometries':{'extra_json':'TEXT'},
 }
 
 

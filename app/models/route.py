@@ -70,8 +70,8 @@ class RouteGeometry(Base):
     # endpoint names, stops along the way, Google's warnings ("this route has
     # tolls"), what was avoided, and the departure/arrival/leave-by times. One
     # column rather than one each because the card reads it whole and nothing
-    # queries into it. Added after the table existed — see database.py
-    # `_LATE_COLUMNS`.
+    # queries into it. Added after the table existed: deployed databases get
+    # it from the reviewed list in scripts/migrate_native_rest.py.
     extra_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
