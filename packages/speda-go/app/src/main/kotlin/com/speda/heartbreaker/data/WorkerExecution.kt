@@ -25,9 +25,10 @@ data class WorkerExecution(
     val result: JsonElement? = null,
     @SerialName("can_interrupt") val canInterrupt: Boolean? = null,
     @SerialName("can_message") val canMessage: Boolean? = null,
+    val callsign: String? = null,
 ) {
     fun toRun() = SubagentRun(id = executionId, executionId = executionId,
-        agent = role ?: worker ?: "worker", workerRole = role ?: worker, label = label ?: task,
+        agent = role ?: worker ?: "worker", workerRole = role ?: worker, callsign = callsign, label = label ?: task,
         ownerAgent = ownerAgent ?: agentId, executionType = executionType ?: backend,
         source = if ((executionType ?: backend) == "forge") "forge" else "legion",
         report = (result as? JsonPrimitive)?.contentOrNull ?: ((result as? JsonObject)?.get("report") as? JsonPrimitive)?.contentOrNull ?: ((result as? JsonObject)?.get("reason") as? JsonPrimitive)?.contentOrNull,

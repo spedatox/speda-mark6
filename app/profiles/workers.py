@@ -21,6 +21,9 @@ class WorkerSpec:
     team_lead: str | None = None
     runtime_role: str | None = None
     tool_scope: frozenset[str] | None = None
+    # Names given to this role's workers in a chat, so the owner can tell them
+    # apart. Cosmetic: a callsign grants nothing and carries no persona.
+    callsigns: tuple[str, ...] = ()
 
 
 _CONTRACT = ('Return a concise result with evidence, checks actually performed, limitations and unresolved questions. '
@@ -44,10 +47,12 @@ WORKER_SPECS = MappingProxyType({
         _CONTRACT + 'Complete only the bounded assignment with the supplied read-only tools. Coding changes or security execution require the appropriate Forge role.'),
     'autobot': WorkerSpec('autobot', 'Engineering changes and verification inside the bound project', 'high', 30,
         _CONTRACT + 'Perform the assigned engineering work in the isolated project artifact. Record changed paths and checks, retaining canonical integration as a separate operation.',
-        backend='forge', read_only=False, team='autobots', team_lead='optimus', runtime_role='coder'),
+        backend='forge', read_only=False, team='autobots', team_lead='optimus', runtime_role='coder',
+        callsigns=('Ultra Magnus', 'Bumblebee', 'Ratchet', 'Ironhide', 'Wheeljack')),
     'decepticon': WorkerSpec('decepticon', 'Authorized local code and dependency security assessment', 'high', 30,
         _CONTRACT + 'Assess only the authorized local project scope and produce evidence-backed findings. Tool permissions and network isolation remain enforced by Forge; the role name grants no additional access.',
-        backend='forge', read_only=False, team='decepticons', team_lead='scourge', runtime_role='pentester'),
+        backend='forge', read_only=False, team='decepticons', team_lead='scourge', runtime_role='pentester',
+        callsigns=('Dreadwing', 'Starscream', 'Soundwave', 'Shockwave', 'Skyquake')),
     'forge_reviewer': WorkerSpec('forge_reviewer', 'Read-only code review of an exact project artifact revision', 'high', 30,
         _CONTRACT + 'Review the exact predecessor artifact without modifying it. Cite concrete file locations, explain findings, and state which checks were or were not run.',
         backend='forge', team='review', runtime_role='reviewer'),

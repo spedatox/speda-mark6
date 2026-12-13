@@ -37,6 +37,17 @@ class SubagentEventsTest {
     }
 
     @Test
+    fun serverCallsignNamesTheWorkerAndSurvivesTheOfflineCache() {
+        var run = foldSubagentEvent(null, event("""{"id":"child","execution_id":"child","sequence":1,"phase":"started","role":"autobot","owner_agent":"optimus","source":"forge","callsign":"Bumblebee"}"""))
+        run = foldSubagentEvent(run, event("""{"id":"child","sequence":2,"phase":"text","text":"Working"}"""))
+        assertEquals("Bumblebee · Autobot · supervised by Optimus", workerLabel(run))
+        val payload = event("""{"id":"message","role":"assistant","content":"Parent reply","tools":[],"subagents":[{"id":"child","role":"decepticon","owner_agent":"scourge","callsign":"Starscream","running":false}]}""")
+        val message = com.speda.heartbreaker.data.MessageJson.parseMessage(payload)
+        val restored = com.speda.heartbreaker.data.MessageJson.parseArray(com.speda.heartbreaker.data.MessageJson.encodeArray(listOf(message))).single()
+        assertEquals("Starscream · Decepticon · supervised by Scourge", workerLabel(restored.subagents!!.single()))
+    }
+
+    @Test
     fun persistedWorkerMetadataAndStepsSurviveHistoryAndOfflineCache() {
         val payload = event("""{"id":"message","role":"assistant","content":"Parent reply","tools":[],"subagents":[{"id":"child","execution_id":"child","agent":"autobot","role":"autobot","owner_agent":"optimus","source":"forge","status":"succeeded","running":false,"lastSequence":9,"steps":[{"kind":"tool","tool":"read_file","toolCallId":"call","result":"Recorded evidence"}]}]}""")
         val message = com.speda.heartbreaker.data.MessageJson.parseMessage(payload)

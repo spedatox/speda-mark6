@@ -259,6 +259,7 @@ export interface ActiveLegionRun {
   role?: string
   status?: string
   execution_type?: 'legion' | 'forge'
+  callsign?: string | null
   ticket: number
   agent: string
   label: string
@@ -2572,6 +2573,7 @@ export interface WorkerExecution {
   agent_id?: string
   can_interrupt?: boolean
   can_message?: boolean
+  callsign?: string | null
 }
 
 export async function fetchWorkerExecutions(config: AppConfig, sessionId?: number): Promise<WorkerExecution[]> {

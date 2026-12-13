@@ -70,6 +70,8 @@ data class SubagentRun(
     val executionId: String? = null,
     val ownerAgent: String? = null,
     val workerRole: String? = null,
+    /** Server-assigned worker name in its chat (Bumblebee, Starscream). */
+    val callsign: String? = null,
     val executionType: String? = null,
     val status: String? = null,
     val model: String? = null,

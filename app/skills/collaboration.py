@@ -106,8 +106,11 @@ class StartGitHubProjectSkill(Skill):
 
 class ProjectDelegateSkill(Skill):
     name, read_only = "project_delegate", False
-    description = ("Assign a bounded project task with explicit acceptance criteria to an anonymous "
+    description = ("Assign a bounded project task with explicit acceptance criteria to an "
         "Autobot, Decepticon or reviewer. Uses the room's project when present and an isolated working folder in a standalone chat. "
+        "Returns the task_id and, for Autobots and Decepticons, the worker's callsign (Bumblebee, Starscream): "
+        "refer to that worker by its callsign when you tell the owner what it is doing or found. "
+        "A callsign is only a name; it is not a persona and grants nothing. "
         "All assignments share the run's budget. "
         "Execution starts asynchronously while the conversation continues; admission is not completion. "
         "Use legion_inspect and legion_control for progress and steering, and project_review to assess project results. "

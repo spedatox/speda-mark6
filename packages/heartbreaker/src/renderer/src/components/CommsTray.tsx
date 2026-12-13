@@ -65,7 +65,7 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
   // SSE connection instead of message.subagents.
   const openLegionRun = (run: ActiveLegionRun) => {
     openWorker({ id: run.execution_id || `legion-bg-${run.ticket}`, executionId: run.execution_id,
-      ownerAgent: run.owner_agent, workerRole: run.role, executionType: run.execution_type, status: run.status,
+      ownerAgent: run.owner_agent, workerRole: run.role, callsign: run.callsign || undefined, executionType: run.execution_type, status: run.status,
       agent: run.agent, label: run.label, running: true, steps: [],
       source: run.execution_type === 'forge' ? 'forge' : 'legion' }, run.ticket)
   }
@@ -73,7 +73,7 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
   const openExecution = (execution: WorkerExecution) => {
     openWorker({ id: execution.execution_id, executionId: execution.execution_id,
       agent: execution.role || execution.worker || execution.agent || 'worker', label: execution.label || execution.task || 'Worker task',
-      ownerAgent: execution.owner_agent || execution.agent_id, workerRole: execution.role || execution.worker,
+      ownerAgent: execution.owner_agent || execution.agent_id, workerRole: execution.role || execution.worker, callsign: execution.callsign || undefined,
       executionType: execution.execution_type || execution.backend, source: execution.execution_type === 'forge' || execution.backend === 'forge' ? 'forge' : 'legion',
       status: execution.status, model: execution.model, canInterrupt: execution.can_interrupt, canMessage: execution.can_message,
       running: ['queued', 'running', 'staging', 'waiting_input', 'waiting_dependency'].includes(execution.status || ''), steps: [] })
@@ -218,7 +218,7 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
             const running = ['queued', 'running', 'staging', 'waiting_input', 'waiting_dependency'].includes(execution.status || '')
             return <button key={execution.execution_id} type="button" onClick={() => openExecution(execution)}
               style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '5px 0', background: 'transparent', border: 0, textAlign: 'left', color: 'var(--hb-text-dim)', cursor: 'pointer' }}>
-              <span style={{ color: running ? 'var(--hb-cyan)' : 'var(--hb-text)' }}>{workerLabel({ id: execution.execution_id, agent: role, label: '', running, steps: [], workerRole: role, ownerAgent: execution.owner_agent || execution.agent_id, executionType: execution.execution_type || execution.backend, source: execution.execution_type === 'forge' || execution.backend === 'forge' ? 'forge' : 'legion' })} · {execution.status}</span>
+              <span style={{ color: running ? 'var(--hb-cyan)' : 'var(--hb-text)' }}>{workerLabel({ id: execution.execution_id, agent: role, label: '', running, steps: [], workerRole: role, callsign: execution.callsign || undefined, ownerAgent: execution.owner_agent || execution.agent_id, executionType: execution.execution_type || execution.backend, source: execution.execution_type === 'forge' || execution.backend === 'forge' ? 'forge' : 'legion' })} · {execution.status}</span>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{execution.label || execution.task}</span>
             </button>
           })}

@@ -138,6 +138,7 @@ object MessageJson {
             executionId = o["executionId"].asStringOrNull() ?: o["execution_id"].asStringOrNull(),
             ownerAgent = o["ownerAgent"].asStringOrNull() ?: o["owner_agent"].asStringOrNull(),
             workerRole = o["workerRole"].asStringOrNull() ?: o["role"].asStringOrNull(),
+            callsign = o["callsign"].asStringOrNull(),
             executionType = o["executionType"].asStringOrNull() ?: o["execution_type"].asStringOrNull(),
             canInterrupt = (o["canInterrupt"] ?: o["can_interrupt"]).asStringOrNull()?.let { it == "true" },
             canMessage = (o["canMessage"] ?: o["can_message"]).asStringOrNull()?.let { it == "true" },
@@ -207,7 +208,7 @@ object MessageJson {
                 put("id", run.id); put("agent", run.agent); put("label", run.label); put("running", run.running)
                 run.prompt?.let { put("prompt", it) }; run.report?.let { put("report", it) }; run.ok?.let { put("ok", it) }
                 run.source?.let { put("source", it) }; run.executionId?.let { put("executionId", it) }
-                run.ownerAgent?.let { put("ownerAgent", it) }; run.workerRole?.let { put("workerRole", it) }
+                run.ownerAgent?.let { put("ownerAgent", it) }; run.workerRole?.let { put("workerRole", it) }; run.callsign?.let { put("callsign", it) }
                 run.executionType?.let { put("executionType", it) }; run.status?.let { put("status", it) }; run.model?.let { put("model", it) }
                 run.canInterrupt?.let { put("canInterrupt", it) }; run.canMessage?.let { put("canMessage", it) }
                 run.lastSequence?.let { put("lastSequence", it) }

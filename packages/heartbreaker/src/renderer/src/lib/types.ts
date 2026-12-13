@@ -63,6 +63,8 @@ export interface SubagentRun {
   executionId?: string
   ownerAgent?: string
   workerRole?: string
+  /** Server-assigned worker name in its chat (Bumblebee, Starscream). */
+  callsign?: string
   executionType?: 'legion' | 'forge'
   status?: string
   model?: string

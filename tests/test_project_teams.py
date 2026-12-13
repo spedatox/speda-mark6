@@ -124,6 +124,43 @@ async def test_speda_cross_team_admission_preserves_actual_delegator(memory,tmp_
         await bits.coordinator.shutdown()
 
 
+async def test_workers_get_distinct_callsigns_in_a_chat_and_reviewers_none(memory,tmp_path):
+    async def executor(*args,**kwargs): raise AssertionError('This test only admits work')
+    bits=await project_setup(memory,tmp_path,[],executor)
+    context,room=await admitted_context(memory,bits)
+    try:
+        names=[]
+        for index,role in enumerate(('autobot','autobot','decepticon','reviewer')):
+            context.tool_call_id=f'assign-{index}'
+            names.append((await bits.projects.delegate(context,Delegate(role=role,task=f'Bounded work {index}',
+                acceptance=['Keep attribution'])))['callsign'])
+        assert names==['Ultra Magnus','Bumblebee','Dreadwing',None]
+        context.tool_call_id='assign-0'
+        assert (await bits.projects.delegate(context,Delegate(role='autobot',task='Bounded work 0',
+            acceptance=['Keep attribution'])))['callsign']=='Ultra Magnus'
+        events=(await bits.coordinator.events(1,room['id']))['events']
+        queued=[e['payload']['callsign'] for e in events if e['kind']=='project_queued']
+        assert queued==['Ultra Magnus','Bumblebee','Dreadwing',None]
+        tasks={t['callsign'] for t in (await bits.projects.inspect(1,bits.project['id']))['tasks']}
+        assert tasks=={'Ultra Magnus','Bumblebee','Dreadwing',None}
+        # Once the roster is spent, a finished worker's name comes back first.
+        async with memory.sessions() as db, db.begin():
+            for name in ('Ratchet','Ironhide','Wheeljack'):
+                db.add(ProjectTask(id=name.lower().ljust(32,'0'),project_id=bits.project['id'],run_id=context.run_id,
+                    operation_id=name,parent_step=context.step_id,owner_agent='speda',role='autobot',
+                    task='Earlier work',acceptance=[],callsign=name,status='running'))
+            bumblebee=await db.scalar(select(ProjectTask).where(ProjectTask.callsign=='Bumblebee'))
+            bumblebee.status='succeeded'
+        from app.services.projects import assign_callsign
+        async with memory.sessions() as db:
+            assert await assign_callsign(db,room['id'],'autobot')=='Bumblebee'
+            assert await assign_callsign(db,room['id'],'autobot',prefer='Ironhide')=='Bumblebee'
+            assert await assign_callsign(db,room['id'],'autobot',prefer='Bumblebee')=='Bumblebee'
+            assert await assign_callsign(db,room['id'],'reviewer') is None
+    finally:
+        await bits.coordinator.shutdown()
+
+
 async def test_assignments_are_binding_fenced_idempotent_and_workers_cannot_delegate(memory,tmp_path):
     async def executor(*args,**kwargs): raise AssertionError('This test only admits work')
     bits=await project_setup(memory,tmp_path,[],executor)

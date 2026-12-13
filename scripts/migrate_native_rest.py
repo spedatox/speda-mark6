@@ -17,6 +17,7 @@ import app.models  # noqa: F401
 
 ADDITIONS={
     'compat_automation_admissions':{'created_at':'TIMESTAMP'},
+    'coord_project_tasks':{'callsign':'VARCHAR(32)'},
     'native_automations':{'connection_binding':"JSON NOT NULL DEFAULT '{{}}'"},
     'native_telegram_inputs':{'model':'VARCHAR(255)','reply_context':'JSON'},
     'route_geometries':{'extra_json':'TEXT'},

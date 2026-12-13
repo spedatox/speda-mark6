@@ -94,7 +94,43 @@ def worker_metadata(task):
         "team": spec.team, "team_lead": spec.team_lead, "runtime_role": spec.runtime_role,
         "read_only": spec.read_only, "owner_agent": task.owner_agent,
         "supervisor_agent": task.owner_agent, "parent_step": task.parent_step,
-        "parent_step_id": task.parent_step}
+        "parent_step_id": task.parent_step, "callsign": task.callsign}
+
+
+_FINISHED = {'succeeded', 'failed', 'cancelled', 'interrupted', 'expired', 'blocked'}
+
+
+async def assign_callsign(db, room_id, role, *, prefer=None):
+    """Name a new worker so the owner can follow it through the chat.
+
+    Prefer a name nobody in this room has carried yet, so one name means one
+    worker for the whole conversation; once the roster is spent, reuse a name
+    whose worker has finished. `prefer` keeps a coding job's rounds under one name.
+    """
+    from app.profiles.workers import worker_spec
+    roster = worker_spec(role).callsigns
+    if not roster:
+        return None
+    rows = (await db.execute(select(ProjectTask.callsign, ProjectTask.status).join(
+        CoordinationRun, ProjectTask.run_id == CoordinationRun.id).where(
+        CoordinationRun.room_id == room_id, ProjectTask.callsign.is_not(None)))).all()
+    used = {name for name, _ in rows}
+    busy = {name for name, status in rows if status not in _FINISHED}
+    if prefer and prefer not in busy:
+        return prefer
+    for name in roster:
+        if name not in used:
+            return name
+    for name in roster:
+        if name not in busy:
+            return name
+    # More of one team at work than the roster has names: Bumblebee 2.
+    number = 2
+    while True:
+        for name in roster:
+            if f"{name} {number}" not in busy:
+                return f"{name} {number}"
+        number += 1
 
 
 def cell_image_for(settings, role):
@@ -292,7 +328,7 @@ class Projects:
                             or task.dependencies != body.dependencies or task.project_id != project.id
                             or task.owner_agent != context.agent_id):
                         raise CoordinationError("task_conflict", "Worker operation ID belongs to another assignment")
-                    return {"task_id": task.id, "status": task.status}
+                    return {"task_id": task.id, "status": task.status, "callsign": task.callsign}
             legion_count=await db.scalar(select(func.count()).select_from(LegionExecution).where(LegionExecution.run_id == context.run_id))
             if len(rows) + legion_count >= 8:
                 raise CoordinationError("task_limit", "This run has reached its eight-task queue limit")
@@ -305,13 +341,14 @@ class Projects:
                     raise CoordinationError("dependency_scope", "Dependencies must belong to this supervisor and execution project")
             task = ProjectTask(id=uuid4().hex, project_id=project.id, run_id=context.run_id,
                 operation_id=operation, parent_step=context.step_id, owner_agent=context.agent_id,
-                role=body.role, task=body.task, acceptance=body.acceptance, dependencies=body.dependencies)
+                role=body.role, task=body.task, acceptance=body.acceptance, dependencies=body.dependencies,
+                callsign=await assign_callsign(db, room.id, body.role))
             db.add(task)
             await db.flush()
             await self.coordinator.event(db, room, "project_queued", context.agent_id,
                 {**worker_metadata(task), "task": task.task, "acceptance": task.acceptance,
                  "dependencies": task.dependencies, "project_id": project.id}, context.run_id, context.step_id)
-        return {"task_id": task.id, "status": "queued"}
+        return {"task_id": task.id, "status": "queued", "callsign": task.callsign}
 
     def kick(self, run_id):
         """Dispatch after the supervisor tool receipt commits; keep the chat alive."""

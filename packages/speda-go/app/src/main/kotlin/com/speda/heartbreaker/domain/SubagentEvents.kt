@@ -25,6 +25,7 @@ fun foldSubagentEvent(previous: SubagentRun?, event: JsonObject): SubagentRun {
         executionId = event.workerText("execution_id") ?: run.executionId,
         ownerAgent = event.workerText("owner_agent") ?: run.ownerAgent,
         workerRole = event.workerText("role") ?: run.workerRole,
+        callsign = event.workerText("callsign") ?: run.callsign,
         executionType = event.workerText("execution_type") ?: run.executionType,
         status = status,
         lastSequence = sequence ?: run.lastSequence,
@@ -61,13 +62,15 @@ fun foldSubagentEvent(previous: SubagentRun?, event: JsonObject): SubagentRun {
 
 fun workerLabel(run: SubagentRun): String {
     val role = (run.workerRole ?: run.agent).removePrefix("forge_")
-    val name = when {
+    val corps = when {
         role in setOf("autobot", "coder") -> "Autobot"
         role in setOf("decepticon", "pentester") -> "Decepticon"
         run.source == "forge" || run.executionType == "forge" -> "Forge · $role"
         run.source == "legion" || run.executionType == "legion" -> "Legion · $role"
         else -> role
     }
+    // The server's callsign (Bumblebee) names the worker; the corps says what it is.
+    val name = run.callsign?.let { "$it · $corps" } ?: corps
     val owner = run.ownerAgent?.let { if (it == "nightcrawler" || it == "friday") "Friday" else it.replaceFirstChar { char -> char.uppercase() } }
     return if (owner.isNullOrEmpty()) name else "$name · supervised by $owner"
 }

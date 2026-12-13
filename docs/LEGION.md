@@ -26,6 +26,16 @@ its approved ability to assign either team; that does not invent a contribution
 from Optimus or Scourge. Optimus cannot assign Decepticons, Scourge cannot assign
 Autobots, and workers cannot spawn more workers or transfer authority.
 
+Each Autobot and Decepticon gets a callsign so the owner can follow it through
+the chat: Autobots are Ultra Magnus, Bumblebee, Ratchet, Ironhide and Wheeljack;
+Decepticons are Dreadwing, Starscream, Soundwave, Shockwave and Skyquake. A new
+worker takes the first name not yet used in that chat, then the first whose
+worker has finished; past five at once it becomes "Bumblebee 2". Every round of
+one coding job keeps its first round's name. The name is stored on the task
+(`coord_project_tasks.callsign`), sent with every worker event and returned to
+the supervisor by `project_delegate`. It is cosmetic: it grants nothing and
+is not a persona.
+
 `profiles/workers.py` owns declarative instructions, role aliases, iteration limits
 and tool scope. `forge_coder`, `forge_pentester`, `reviewer` and `general-purpose`
 remain aliases. The orchestrator assembles read-worker prompts. Forge assembles its

@@ -150,6 +150,9 @@ class ProjectTask(Base):
     base_revision: Mapped[str | None] = mapped_column(String(128))
     result: Mapped[dict | None] = mapped_column(JSON)
     cancelled: Mapped[bool] = mapped_column(default=False)
+    # The worker's name in its chat (Bumblebee, Starscream). Added after the
+    # table existed: deployed databases get it from scripts/migrate_native_rest.py.
+    callsign: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class CellReceipt(Base):

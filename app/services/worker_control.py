@@ -203,6 +203,7 @@ class WorkerControl:
             'run_id':run.id,'room_id':room.id,'project_id':row.project_id if project else None,
             'agent_id':row.owner_agent,'owner_agent':row.owner_agent,'supervisor_agent':row.owner_agent,
             'team_lead':spec.team_lead,'team':spec.team,
+            'callsign':getattr(row,'callsign',None) if project else None,
             'role':role,'worker':spec.worker_id,'backend':kind,'execution_type':kind,'session_id':room.session_id,
             'parent_request_id':run.input_id,'parent_step_id':row.parent_step,
             'background':True if project else row.background,
@@ -253,7 +254,7 @@ class WorkerControl:
         rows = await self.list(owner,session_id)
         return [{'ticket':row['ticket_id'],'execution_id':row['execution_id'],'agent':row['role'],
             'label':row['label'],'source':row['backend'],'owner_agent':row['owner_agent'],
-            'room_session_id':row['session_id'],'status':row['status'],
+            'callsign':row['callsign'],'room_session_id':row['session_id'],'status':row['status'],
             'running_s':max(0,time.time()-datetime.fromisoformat(row['created_at']).replace(tzinfo=timezone.utc).timestamp())}
             for row in rows if row['stored_status'] in ACTIVE and row['status'] != 'unknown']
 
@@ -263,7 +264,7 @@ class WorkerControl:
             page=await self.events(owner,row['execution_id'])
             card={'id':row['execution_id'],'executionId':row['execution_id'],'agent':row['worker'],
                 'label':row['label'],'prompt':row['task'],'source':row['backend'],'executionType':row['backend'],
-                'ownerAgent':row['owner_agent'],'workerRole':row['worker'],'status':row['status'],
+                'ownerAgent':row['owner_agent'],'workerRole':row['worker'],'callsign':row['callsign'],'status':row['status'],
                 'running':row['stored_status'] in ACTIVE and row['status'] != 'unknown',
                 'canInterrupt':row['can_interrupt'],'canMessage':row['can_message'],'model':row['model'],
                 'ok':row['stored_status'] == 'succeeded','steps':[], 'lastSequence':page['next_cursor'],
@@ -307,7 +308,8 @@ class WorkerControl:
             return None
         common = {'execution_id':task_id,'id':task_id,'source':'forge','execution_type':'forge',
             'agent':payload.get('role',event['speaker']), 'owner_agent':payload.get('owner_agent'),
-            'role':payload.get('role'), 'label':payload.get('role',event['speaker'])}
+            'role':payload.get('role'), 'label':payload.get('role',event['speaker']),
+            'callsign':payload.get('callsign')}
         if kind in {'project_queued','project_started'}:
             return {**common,'phase':'started','task':payload.get('task'),'status':'queued' if kind == 'project_queued' else 'running'}
         if kind == 'project_result':
@@ -350,7 +352,7 @@ class WorkerControl:
             'ok':payload.get('status') == 'succeeded' if payload.get('phase') == 'finished' else None,
             'agent':snapshot['role'],'role':snapshot['role'],'label':snapshot['label'],
             'source':snapshot['backend'],'execution_type':snapshot['backend'],'owner_agent':snapshot['owner_agent'],
-            'team_lead':snapshot['team_lead'],'team':snapshot['team'],
+            'team_lead':snapshot['team_lead'],'team':snapshot['team'],'callsign':snapshot['callsign'],
             'parent_step_id':snapshot['parent_step_id'],
             'sequence':event['sequence'],'event_id':f"{event['room_id']}:{event['sequence']}"}
 

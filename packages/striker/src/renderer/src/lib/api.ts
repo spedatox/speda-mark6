@@ -1580,6 +1580,7 @@ export interface WorkerExecution {
   agent_id?: string
   can_interrupt?: boolean
   can_message?: boolean
+  callsign?: string | null
 }
 
 export async function fetchWorkerExecutions(config: AppConfig, sessionId?: number): Promise<WorkerExecution[]> {

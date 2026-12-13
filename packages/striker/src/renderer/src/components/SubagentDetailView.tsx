@@ -263,7 +263,7 @@ export default function SubagentDetailView({ run: initialRun, onClose }: Props) 
       setRun(previous => {
         if ((previous.lastSequence ?? 0) > (info.last_sequence ?? 0)) return { ...previous, model: previous.model ?? info.model }
         return { ...previous, ownerAgent: info.owner_agent || info.agent_id || previous.ownerAgent,
-          workerRole: info.role || info.worker || previous.workerRole, executionType: info.execution_type || info.backend,
+          workerRole: info.role || info.worker || previous.workerRole, callsign: info.callsign || previous.callsign, executionType: info.execution_type || info.backend,
           status: info.status, model: info.model, canInterrupt: info.can_interrupt, canMessage: info.can_message,
           running: ['admitted', 'queued', 'running', 'staging', 'waiting_input', 'waiting_dependency', 'cancel_requested'].includes(info.status ?? 'unknown'),
           report: typeof info.result === 'string' ? info.result : info.result?.report ?? info.result?.reason ?? previous.report }

@@ -42,6 +42,14 @@ test('corps labels retain the real supervisor rather than impersonating a person
   assert.equal(workerLabel({ ...run, workerRole: 'research', source: 'legion', executionType: 'legion', ownerAgent: 'friday' }), 'Legion · research · supervised by Friday')
 })
 
+test('a server callsign names the worker and keeps its corps and supervisor', () => {
+  const run = fold(null, event(1, 'started', { agent: 'autobot', callsign: 'Bumblebee' }))
+  assert.equal(run.callsign, 'Bumblebee')
+  assert.equal(fold(run, event(2, 'text', { text: 'working' })).callsign, 'Bumblebee')
+  assert.equal(workerLabel(run), 'Bumblebee · Autobot · supervised by Optimus')
+  assert.equal(workerLabel({ ...run, workerRole: 'decepticon', ownerAgent: 'scourge', callsign: 'Starscream' }), 'Starscream · Decepticon · supervised by Scourge')
+})
+
 
 test('task controls use only execution routes and stream reconnect carries its cursor', async () => {
   const apiSource = fs.readFileSync(path.join(__dirname, '../src/renderer/src/lib/api.ts'), 'utf8')

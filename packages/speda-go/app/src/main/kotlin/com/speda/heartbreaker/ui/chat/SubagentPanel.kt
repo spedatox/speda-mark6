@@ -88,7 +88,7 @@ private fun SubagentRunCard(initialRun: SubagentRun, config: AppConfig?, api: Ig
         try {
             val metadata = api.inspectWorkerExecution(config, executionId)
             val snapshot = metadata.toRun()
-            if ((metadata.lastSequence ?: 0) >= (run.lastSequence ?: 0)) run = run.copy(ownerAgent = snapshot.ownerAgent ?: run.ownerAgent, workerRole = snapshot.workerRole ?: run.workerRole,
+            if ((metadata.lastSequence ?: 0) >= (run.lastSequence ?: 0)) run = run.copy(ownerAgent = snapshot.ownerAgent ?: run.ownerAgent, workerRole = snapshot.workerRole ?: run.workerRole, callsign = snapshot.callsign ?: run.callsign,
                 executionType = snapshot.executionType, model = snapshot.model, status = snapshot.status,
                 running = snapshot.running, report = snapshot.report ?: run.report,
                 canInterrupt = snapshot.canInterrupt, canMessage = snapshot.canMessage)

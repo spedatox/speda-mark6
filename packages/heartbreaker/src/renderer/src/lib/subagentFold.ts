@@ -10,7 +10,7 @@ export function foldLegionEvent(run: SubagentRun | null, event: Record<string, u
     prompt?: string; text?: string; tool?: string; input?: unknown
     result?: string; error?: string; report?: string; ok?: boolean
     source?: SubagentRun['source']; tool_call_id?: string
-    execution_id?: string; owner_agent?: string; role?: string; status?: string
+    execution_id?: string; owner_agent?: string; role?: string; status?: string; callsign?: string
     execution_type?: 'legion' | 'forge'; event_id?: string | number; sequence?: number
   }
   const sequence = Number.isSafeInteger(e.sequence) && (e.sequence ?? 0) > 0 ? e.sequence : undefined
@@ -26,6 +26,7 @@ export function foldLegionEvent(run: SubagentRun | null, event: Record<string, u
   if (e.execution_id) next.executionId = e.execution_id
   if (e.owner_agent) next.ownerAgent = e.owner_agent
   if (e.role) next.workerRole = e.role
+  if (e.callsign) next.callsign = e.callsign
   if (e.execution_type) next.executionType = e.execution_type
   if (e.status) next.status = e.status
   if (sequence != null) next.lastSequence = sequence
@@ -58,9 +59,7 @@ export function foldLegionEvent(run: SubagentRun | null, event: Record<string, u
   return next
 }
 
-export function workerName(run: SubagentRun): string {
-  const namedAutobot = [run.agent, run.workerRole].find(value => /^Autobot [1-9]\d*$/i.test(value ?? ''))
-  if (namedAutobot) return `Autobot ${namedAutobot.split(' ')[1]}`
+function corpsName(run: SubagentRun): string {
   const role = run.workerRole || run.agent
   const normalized = role.replace(/^forge_/, '')
   return ['autobot', 'coder'].includes(normalized) ? 'Autobot'
@@ -69,9 +68,17 @@ export function workerName(run: SubagentRun): string {
     : run.source === 'legion' || run.executionType === 'legion' ? `Legion · ${normalized}` : role
 }
 
-/** The worker's corps/role and actual supervisor, never an invented persona. */
+/** The server's callsign (Bumblebee) when it gave one, else the corps. */
+export function workerName(run: SubagentRun): string {
+  if (run.callsign) return run.callsign
+  const namedAutobot = [run.agent, run.workerRole].find(value => /^Autobot [1-9]\d*$/i.test(value ?? ''))
+  if (namedAutobot) return `Autobot ${namedAutobot.split(' ')[1]}`
+  return corpsName(run)
+}
+
+/** The worker's name, corps/role and actual supervisor, never an invented persona. */
 export function workerLabel(run: SubagentRun): string {
-  const name = workerName(run)
+  const name = run.callsign ? `${run.callsign} · ${corpsName(run)}` : workerName(run)
   const owner = run.ownerAgent === 'nightcrawler' || run.ownerAgent === 'friday' ? 'Friday'
     : run.ownerAgent ? run.ownerAgent[0].toUpperCase() + run.ownerAgent.slice(1) : ''
   return owner ? `${name} · supervised by ${owner}` : name

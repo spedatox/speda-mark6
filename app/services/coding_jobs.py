@@ -268,7 +268,7 @@ class CodingJobs:
             raise
 
     async def _start_round(self, context, job, text, acceptance):
-        from app.services.projects import worker_metadata
+        from app.services.projects import assign_callsign, worker_metadata
         job_id = job.id
         desk = await self._desk_of(job)
         async with self._desk_locks.setdefault(desk.id, asyncio.Lock()):
@@ -312,10 +312,13 @@ class CodingJobs:
                     limits=limits, deadline=time.time() + settings.optimus_office_round_minutes * 60,
                     executor=self.coordinator.identity, lease_until=time.time() + 60))
                 await db.flush()
+                # Every round of a job is the same Autobot to the owner.
+                previous = await db.get(ProjectTask, job.task_ids[-1]) if job.task_ids else None
                 task = ProjectTask(id=task_id, project_id=desk.project_id, run_id=run_id,
                                    operation_id=f"office:{job.id}:{number}", parent_step=context.step_id or task_id,
                                    owner_agent=context.agent_id, role="autobot", task=text, acceptance=acceptance,
-                                   dependencies=[])
+                                   dependencies=[], callsign=await assign_callsign(
+                                       db, room.id, "autobot", prefer=previous.callsign if previous else None))
                 db.add(task)
                 db.add(OfficeRound(task_id=task_id, job_id=job.id, run_id=run_id, room_id=room.id, number=number))
                 job.task_ids = [*job.task_ids, task_id]
@@ -326,7 +329,7 @@ class CodingJobs:
                      "project_id": desk.project_id, "office": {"repository": job.repository, "job_id": job.id,
                                                                "round": number}}, run_id, context.step_id)
         self._launch(task_id, run_id)
-        return {"job_id": job.id, "task_id": task_id, "round": number, "status": "working",
+        return {"job_id": job.id, "task_id": task_id, "round": number, "status": "working", "callsign": task.callsign,
                 "repository": job.repository, "publishes_to": job.default_branch if desk.mine else job.branch,
                 "next": ("The round works in the background in its own run, up to "
                          f"{settings.optimus_office_round_minutes} minutes and {settings.optimus_office_round_steps} worker steps. "
