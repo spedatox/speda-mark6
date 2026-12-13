@@ -164,6 +164,16 @@ _XLSX_TYPES = (
 )
 
 
+def _structured(data: bytes, kind: str, fallback) -> str:
+    """Reading-order text with tables, revisions, notes and formulas; the flat reader if that fails."""
+    from app.services.office_read import read_office
+    try:
+        return read_office(data, kind)
+    except Exception as exc:
+        logger.warning("structured_read_failed", extra={"kind": kind, "error": type(exc).__name__})
+        return fallback(data)
+
+
 def _raw_extract(name: str, media_type: str, data: bytes) -> str:
     n = name.lower()
     mt = (media_type or "").lower()
@@ -171,10 +181,12 @@ def _raw_extract(name: str, media_type: str, data: bytes) -> str:
     if mt in _PDF_TYPES or n.endswith(".pdf"):
         return _extract_pdf(data)
     if mt in _DOCX_TYPES or n.endswith(".docx"):
-        return _extract_docx(data)
+        return _structured(data, "docx", _extract_docx)
     if mt in _PPTX_TYPES or n.endswith(".pptx"):
-        return _extract_pptx(data)
-    if mt in _XLSX_TYPES or n.endswith((".xlsx", ".xlsm")):
+        return _structured(data, "pptx", _extract_pptx)
+    if (mt in _XLSX_TYPES and mt != "application/vnd.ms-excel") or n.endswith((".xlsx", ".xlsm")):
+        return _structured(data, "xlsx", _extract_xlsx)
+    if mt in _XLSX_TYPES:
         return _extract_xlsx(data)
     if n.endswith((".csv", ".tsv")) or mt == "text/csv":
         return _extract_csv(data)

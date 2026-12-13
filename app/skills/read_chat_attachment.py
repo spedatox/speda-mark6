@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 import asyncio
+import base64
 import json
+from pathlib import PurePath
 
 from pypdf.errors import PyPdfError
 
-from app.services.pdf_navigation import PAGE_RESULT_BYTES, read_pdf_page, search_pdf, text_slice
+from app.services.pdf_navigation import PAGE_RESULT_BYTES, read_pdf_page, render_pdf_page, search_pdf, text_slice
 from app.services.room_attachments import PDF, Attachments
 from app.skills.base import Skill
 
@@ -20,6 +22,9 @@ class ReadChatAttachmentSkill(Skill):
         'For other files, omit page and start with an offset, or omit offset to start at the beginning. '
         'A PDF search with index_complete=false can be repeated to continue indexing. '
         'Returns bounded excerpts and coverage, with no model-based indexing or OCR. '
+        'To see a page as it looks (a scan, a form, a chart, a layout question), pass view=true with a page '
+        'number: you get a picture of that page (Word, Excel and PowerPoint files are rendered when the '
+        'sandbox is available). '
         'Use targeted searches for long documents and be explicit about what you reviewed.'
     )
     input_schema = {'type': 'object', 'properties': {
@@ -27,12 +32,15 @@ class ReadChatAttachmentSkill(Skill):
         'query': {'type': 'string', 'minLength': 1, 'maxLength': 160},
         'page': {'type': 'integer', 'minimum': 1},
         'offset': {'type': 'integer', 'minimum': 0},
+        'view': {'type': 'boolean', 'description': 'With page: return a picture of that page.'},
     }, 'required': ['id'], 'additionalProperties': False}
 
     def available(self, context):
         return bool(context.coordination and context.room_id and context.run_id and context.task_role == 'interactive')
 
     async def execute(self, args, context):
+        if args.get('view'):
+            return await self._view(args, context)
         searching = 'query' in args
         if searching and ('page' in args or 'offset' in args):
             return json.dumps({'status': 'invalid_arguments', 'message': 'Use query by itself or read a page or offset.'})
@@ -61,6 +69,39 @@ class ReadChatAttachmentSkill(Skill):
             return json.dumps({'status': 'invalid_arguments', 'message': 'Use query or page with an optional offset for PDFs.'})
         return json.dumps({**result, 'name': name, 'authority': 'quoted_attachment_not_owner_assertion'},
                           ensure_ascii=False)
+
+
+    async def _view(self, args, context):
+        if 'page' not in args or 'query' in args or 'offset' in args:
+            return json.dumps({'status': 'invalid_arguments', 'message': 'Use view=true with a page number only.'})
+        source = await Attachments(context.coordination).shared_original(context, args['id'])
+        if source is None:
+            return json.dumps({'status': 'unavailable', 'message': 'Document is unavailable in this turn.'})
+        name, mime, blob = source
+        page = args['page']
+        if mime == PDF:
+            try:
+                total, image = await asyncio.to_thread(render_pdf_page, blob, page)
+            except Exception:
+                return json.dumps({'status': 'unreadable', 'message': 'PDF could not be rendered.'})
+            if image is None:
+                return json.dumps({'status': 'invalid_page', 'total_pages': total})
+            images, label = [image], f'{name}, page {page} of {total}'
+        else:
+            from app.services.document_render import render_pages
+            suffix = PurePath(name).suffix.lower()
+            rendering = await render_pages(blob, suffix, max_pages=1, dpi=110, first_page=page)
+            if rendering is None:
+                return json.dumps({'status': 'unavailable', 'message': (
+                    'This file cannot be rendered right now; read its text instead.')})
+            if not rendering.images:
+                return json.dumps({'status': 'invalid_page', 'total_pages': rendering.page_count})
+            images, label = rendering.images, f'{name}, page {page} of {rendering.page_count} (as rendered)'
+        return [{'type': 'text', 'text': json.dumps({'status': 'ok', 'name': name, 'page': page,
+                                                       'authority': 'quoted_attachment_not_owner_assertion'})},
+                {'type': 'text', 'text': label + ':'},
+                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
+                                             'data': base64.b64encode(images[0]).decode('ascii')}}]
 
 
 async def search_document_text(text, characters, query):

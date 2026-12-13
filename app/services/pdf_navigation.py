@@ -52,7 +52,32 @@ def preview_pdf(blob):
         if len(excerpt) < len(text):
             excerpt += '\n[More text on this page.]'
         preview.append(f'--- Page {index + 1} ---\n' + (excerpt or f'[{status.replace("_", " ")}]'))
+    if all(_page_text(reader.pages[i])[0] != 'text' for i in range(min(2, count))):
+        preview.append('[These pages have no text layer (a scan or a picture of text). Look at them with '
+                       'read_chat_attachment view=true and a page number, and read them from the picture.]')
     return '\n\n'.join(preview)
+
+
+PAGE_VIEW_PIXELS = 1600
+
+
+def render_pdf_page(blob, page):
+    """One page as a JPEG, rendered locally; its longer side at most PAGE_VIEW_PIXELS."""
+    import pypdfium2
+    document = pypdfium2.PdfDocument(blob)
+    try:
+        total = len(document)
+        if not 1 <= page <= total:
+            return total, None
+        sheet = document[page - 1]
+        width, height = sheet.get_size()
+        scale = min(2.0, PAGE_VIEW_PIXELS / max(width, height, 1))
+        image = sheet.render(scale=scale).to_pil().convert('RGB')
+        out = io.BytesIO()
+        image.save(out, format='JPEG', quality=80)
+        return total, out.getvalue()
+    finally:
+        document.close()
 
 
 def read_pdf_page(blob, page, offset):

@@ -256,7 +256,7 @@ def test_render_command_converts_then_rasterises_and_cleans_up():
 
     command = _command("document.docx", 4, 80, "abc")
     assert "soffice -env:UserInstallation=file:///tmp/speda-lo-abc --headless --convert-to pdf" in command
-    assert "pdfinfo document.pdf" in command and "-l 4 document.pdf page" in command
+    assert "pdfinfo document.pdf" in command and "-f 1 -l 4 document.pdf page" in command
     count_only = _command("document.docx", 0, 80, "abc")
     assert "pdftoppm" not in count_only and "pdfinfo document.pdf" in count_only
 

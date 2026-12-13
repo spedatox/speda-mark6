@@ -30,31 +30,35 @@ _SUFFIXES = {".docx", ".xlsx", ".pptx", ".odt", ".doc", ".pdf"}
 @dataclass
 class Rendering:
     page_count: int
-    images: list[bytes]          # JPEG, first pages only
+    images: list[bytes]          # JPEG, consecutive pages from first_page
+    first_page: int = 1
 
     def blocks(self, label: str) -> list[dict]:
         import base64
         out: list[dict] = []
-        for number, image in enumerate(self.images, 1):
+        for number, image in enumerate(self.images, self.first_page):
             out.append({"type": "text", "text": f"{label}, page {number} of {self.page_count}:"})
             out.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                     "data": base64.b64encode(image).decode("ascii")}})
         return out
 
 
-def _command(name: str, max_pages: int, dpi: int, job: str) -> str:
+def _command(name: str, max_pages: int, dpi: int, job: str, first_page: int = 1) -> str:
     profile = f"/tmp/speda-lo-{job}"
     convert = (f"HOME={profile} soffice -env:UserInstallation=file://{profile} --headless "
                f"--convert-to pdf --outdir . {name} >/dev/null 2>&1")
     if name.endswith(".pdf"):
         convert = "true"
     pdf = re.sub(r"\.[a-z]+$", ".pdf", name)
-    pages = (f"pdftoppm -r {dpi} -jpeg -jpegopt quality=72 -l {max_pages} {pdf} page; ls page-*.jpg | sort -V; "
+    last = first_page + max_pages - 1
+    pages = (f"pdftoppm -r {dpi} -jpeg -jpegopt quality=72 -f {first_page} -l {last} {pdf} page; "
+             f"ls page-*.jpg | sort -V; "
              if max_pages > 0 else "")
     return f"set -e; {convert}; pdfinfo {pdf} | sed -n 's/^Pages: *//p'; {pages}rm -rf {profile}"
 
 
-async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int = 80) -> Rendering | None:
+async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int = 80,
+                       first_page: int = 1) -> Rendering | None:
     if not settings.sandbox_url or suffix not in _SUFFIXES:
         return None
     base = settings.sandbox_url.rstrip("/")
@@ -67,7 +71,7 @@ async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int
         if status >= 300:
             return None
         status, body = await request_bytes("POST", f"{base}/exec", timeout=RENDER_TIMEOUT + 10, maximum=200_000,
-                                           json={"command": _command(name, max_pages, dpi, job),
+                                           json={"command": _command(name, max_pages, dpi, job, first_page),
                                                  "timeout": RENDER_TIMEOUT, "workdir": folder})
         if status >= 300:
             return None
@@ -84,7 +88,7 @@ async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int
                                                 maximum=MAX_PAGE_BYTES, timeout=30)
             if status < 300 and image:
                 images.append(image)
-        return Rendering(page_count=int(lines[0]), images=images)
+        return Rendering(page_count=int(lines[0]), images=images, first_page=first_page)
     except (ProviderError, ValueError) as exc:
         logger.warning("document_render_unavailable", extra={"error": str(exc)[:200]})
         return None

@@ -15,6 +15,9 @@ from app.services.pdf_navigation import PAGE_RESULT_BYTES, preview_pdf, text_sli
 
 PDF = 'application/pdf'
 DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+OFFICE_KINDS = {DOCX: 'docx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+                'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx'}
 FILLABLE = {PDF, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
 INLINE_DOCUMENT_BYTES = 32000
@@ -37,6 +40,16 @@ def extract_room_document(data, mime, max_bytes):
             if not text.strip():
                 raise ExtractionError('Original contains no extractable text')
             return text
+        kind = OFFICE_KINDS.get(mime)
+        if kind is not None:
+            # Reading order with tables in place, tracked changes, comments, notes and formulas.
+            from app.services.office_read import read_office
+            try:
+                text = read_office(data, kind)
+            except Exception:
+                text = ''
+            if text.strip():
+                return text
         # A file attached to a turn is read best-effort; the library keeps the strict review gate.
         parts = extract_document_bytes(data, mime, max_bytes=max_bytes, lenient=True)
     except ExtractionError as exc:
