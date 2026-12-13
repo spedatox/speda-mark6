@@ -25,6 +25,15 @@ class ClientCompatibility:
         self.coordinator = coordinator
         self.sessions = coordinator.sessions
 
+    @staticmethod
+    def _iso(value):
+        """A coalesced timestamp loses its column type on SQLite and comes back as
+        text; Postgres hands back a datetime. Stored stamps are UTC, some naive
+        (Message.created_at) — mark them UTC so clients don't read local time."""
+        if not isinstance(value, datetime):
+            value = datetime.fromisoformat(str(value))
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
+
     def presentation_id(self, agent):
         return "warroom" if agent.lower().strip() == "warroom" else self.coordinator.profiles.canonical(agent)
 
@@ -364,20 +373,34 @@ class ClientCompatibility:
     async def list_sessions(self, owner, agent, limit, before=None, project_native_id=None):
         aid = self.presentation_id(agent)
         ids = [aid] if aid == "warroom" else [aid, self.coordinator.profiles.require(aid).stable_id]
+        from sqlalchemy import func, or_, and_
+        # A chat sorts by its last message, not by when it was opened: the one
+        # you just wrote in comes first. A chat with no messages yet falls back
+        # to its start. Index ix_messages_archive_session(session_id, id) makes
+        # the per-session lookup one probe.
+        last_message_at = (select(Message.created_at).where(Message.session_id == Session.id)
+            .order_by(Message.id.desc()).limit(1).correlate(Session).scalar_subquery())
+        activity = func.coalesce(last_message_at, Session.started_at).label('activity')
         async with self.sessions() as db:
-            stmt = select(Session).outerjoin(ClientSession).where(Session.user_id == owner, Session.agent_id.in_(ids),
-                (ClientSession.hidden.is_(None)) | (ClientSession.hidden.is_(False))).order_by(Session.started_at.desc(), Session.id.desc()).limit(limit)
+            stmt = select(Session, activity).outerjoin(ClientSession).where(Session.user_id == owner, Session.agent_id.in_(ids),
+                (ClientSession.hidden.is_(None)) | (ClientSession.hidden.is_(False))).order_by(activity.desc(), Session.id.desc()).limit(limit)
             if project_native_id:
                 stmt = stmt.join(Room, Room.session_id == Session.id).where(Room.project_id == project_native_id,
                     Room.user_id == owner)
             if before is not None:
-                from sqlalchemy import or_, and_
                 anchor = await self.owned_session(db, owner, before)
                 if anchor.agent_id not in ids:
                     raise CoordinationError('agent_mismatch', 'History cursor belongs to another agent', 409)
-                stmt = stmt.where(or_(Session.started_at < anchor.started_at,
-                    and_(Session.started_at == anchor.started_at, Session.id < anchor.id)))
-            sessions = list(await db.scalars(stmt))
+                anchor_activity = await db.scalar(select(func.coalesce(
+                    select(Message.created_at).where(Message.session_id == anchor.id)
+                        .order_by(Message.id.desc()).limit(1).scalar_subquery(), Session.started_at))
+                    .where(Session.id == anchor.id))
+                cursor = func.coalesce(last_message_at, Session.started_at)
+                stmt = stmt.where(or_(cursor < anchor_activity,
+                    and_(cursor == anchor_activity, Session.id < anchor.id)))
+            pairs = (await db.execute(stmt)).all()
+            sessions = [s for s, _ in pairs]
+            last_activity = {s.id: at for s, at in pairs}
             from app.models.client_compat import ClientProject
             bindings = {sid: (native, pid, name, cwd, host) for sid, native, pid, name, cwd, host in (await db.execute(
                 select(Room.session_id, Room.project_id, ClientProject.id, ClientProject.name, Project.path, Project.host_id)
@@ -386,6 +409,7 @@ class ClientCompatibility:
                     & (ClientProject.user_id == owner) & (ClientProject.agent_id == aid))
                 .where(Room.user_id == owner, Room.session_id.in_([s.id for s in sessions])))).all()}
             return [{"id": s.id, "title": s.title, "started_at": s.started_at.isoformat(),
+                "last_activity_at": self._iso(last_activity.get(s.id) or s.started_at),
                 "project_id": bindings.get(s.id, (None,None,None))[1],
                 "project_name": bindings.get(s.id, (None,None,None))[2],
                 "workshop_project_id": bindings.get(s.id, (None,None,None))[0],

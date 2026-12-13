@@ -898,7 +898,7 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
           settled = true
           applyTurnUsage(event.data)
           dispatch({ type: 'FINISH_MESSAGE', payload: { id: assistantId, sessionId: event.session_id } })
-          fetchSessions(config).then(s => dispatch({ type: 'SET_SESSIONS', payload: s })).catch(() => {})
+          fetchSessions(config).then(s => dispatch({ type: 'REFRESH_SESSIONS', payload: { sessions: s, config } })).catch(() => {})
           // Poll for the title — generate_title is a background task that finishes
           // a few seconds after the SSE stream ends
           const sid = event.session_id

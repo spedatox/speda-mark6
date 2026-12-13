@@ -5,7 +5,7 @@ import { createContext, useContext, useState, useMemo, useEffect, useRef, useCal
 import { BRANDS } from '../profile/brands'
 import type { AppProfile } from '../profile/types'
 import type { Session, AppConfig } from '../lib/types'
-import { useChatContext } from '../store/chat'
+import { useChatContext, sessionActivity } from '../store/chat'
 import { useSettings } from '../store/settings'
 import { deleteSession, renameSession, exportSession, fetchActiveRuns, fetchProjects, fetchSessions } from '../lib/api'
 import type { Project } from '../lib/types'
@@ -32,7 +32,7 @@ function groupSessions(sessions: Session[]): { key: GroupKey; items: Session[] }
     today: [], yesterday: [], week: [], month: [], older: [],
   }
   for (const s of sessions) {
-    const d = new Date(s.started_at)
+    const d = new Date(sessionActivity(s))
     if (d >= tod)   groups.today.push(s)
     else if (d >= yest)  groups.yesterday.push(s)
     else if (d >= week)  groups.week.push(s)
@@ -883,6 +883,35 @@ export default function Sidebar({ profile, config, isOpen, mobile, onSelectSessi
       if (historyScopeRef.current === scope) setLoadingOlder(false)
     }
   }
+
+  // Keep the list live: a periodic re-fetch, plus one the moment the window
+  // regains focus or the network comes back. A launch while the backend was
+  // unreachable left the list empty; this is what fills it once it answers.
+  useEffect(() => {
+    let alive = true
+    let inFlight = false
+    const refresh = async () => {
+      if (inFlight) return
+      inFlight = true
+      try {
+        const sessions = await fetchSessions(config)
+        if (alive) dispatch({ type: 'REFRESH_SESSIONS', payload: { sessions, config } })
+      } catch { /* offline — keep what is shown, try again next tick */ }
+      finally { inFlight = false }
+    }
+    const id = setInterval(refresh, 10000)
+    const onWake = () => { if (document.visibilityState !== 'hidden') refresh() }
+    window.addEventListener('focus', onWake)
+    window.addEventListener('online', onWake)
+    document.addEventListener('visibilitychange', onWake)
+    return () => {
+      alive = false
+      clearInterval(id)
+      window.removeEventListener('focus', onWake)
+      window.removeEventListener('online', onWake)
+      document.removeEventListener('visibilitychange', onWake)
+    }
+  }, [config, dispatch])
 
   // Which sessions have a turn still running server-side (survives navigation).
   // Light poll — presence changes on turn start/finish, not per second.

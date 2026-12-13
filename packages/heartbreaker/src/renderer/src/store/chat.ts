@@ -42,6 +42,20 @@ export interface ChatState {
   tokenUsage: TokenUsage
 }
 
+/** The moment a chat last moved — what the sidebar orders and groups by. */
+export function sessionActivity(s: Session): number {
+  return Date.parse(s.last_activity_at ?? s.started_at) || 0
+}
+
+/** Newest activity first; id breaks ties the same way the backend does. */
+export function sortSessions(sessions: Session[]): Session[] {
+  return [...sessions].sort((a, b) => sessionActivity(b) - sessionActivity(a) || b.id - a.id)
+}
+
+function sameConfig(a: AppConfig | null, b: AppConfig): boolean {
+  return !!a && a.apiBase === b.apiBase && a.apiKey === b.apiKey && a.agentId === b.agentId
+}
+
 export const initialState: ChatState = {
   viewEpoch: 0,
   room: null,
@@ -65,6 +79,9 @@ export type ChatAction =
   | { type: 'SET_CONFIG'; payload: AppConfig }
   | { type: 'SET_SESSIONS'; payload: Session[] }
   | { type: 'APPEND_SESSIONS'; payload: { sessions: Session[]; config: AppConfig } }
+  /** Background re-fetch of the newest page. Unlike SET_SESSIONS it keeps
+   *  older pages the user already scrolled in, and ignores a stale agent. */
+  | { type: 'REFRESH_SESSIONS'; payload: { sessions: Session[]; config: AppConfig } }
   /** Fired right as a re-fetch starts (agent switch) so the sidebar drops the
    *  PREVIOUS agent's stale list and skeletons instead of showing it mislabeled. */
   | { type: 'SESSIONS_LOADING' }
@@ -137,7 +154,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
 
     case 'SET_SESSIONS':
-      return { ...state, sessions: action.payload, sessionsLoaded: true,
+      return { ...state, sessions: sortSessions(action.payload), sessionsLoaded: true,
         activeProjectId: action.payload.find(s => s.id === state.activeSessionId)?.project_id ?? state.activeProjectId }
 
     case 'APPEND_SESSIONS': {
@@ -145,6 +162,19 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       if (!state.config || state.config.apiBase !== config.apiBase || state.config.apiKey !== config.apiKey || state.config.agentId !== config.agentId) return state
       const known = new Set(state.sessions.map(session => session.id))
       return { ...state, sessions: [...state.sessions, ...action.payload.sessions.filter(session => !known.has(session.id))] }
+    }
+
+    case 'REFRESH_SESSIONS': {
+      if (!sameConfig(state.config, action.payload.config)) return state
+      const fresh = action.payload.sessions
+      const freshIds = new Set(fresh.map(s => s.id))
+      // Older pages loaded by scrolling sit below the fresh window; keep them.
+      // Anything that used to be inside the window but is gone was deleted.
+      const floor = fresh.length ? sessionActivity(fresh[fresh.length - 1]) : Infinity
+      const older = state.sessions.filter(s => !freshIds.has(s.id) && sessionActivity(s) < floor)
+      const sessions = sortSessions([...fresh, ...older])
+      return { ...state, sessions, sessionsLoaded: true,
+        activeProjectId: sessions.find(s => s.id === state.activeSessionId)?.project_id ?? state.activeProjectId }
     }
 
     case 'SESSIONS_LOADING':
@@ -223,8 +253,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         },
       }
 
-    case 'ADD_USER_MESSAGE':
-      return { ...state, messages: [...state.messages, action.payload] }
+    case 'ADD_USER_MESSAGE': {
+      // Sending moves the chat to the top at once; the next refresh confirms it.
+      const now = new Date().toISOString()
+      const sessions = state.activeSessionId == null ? state.sessions : sortSessions(state.sessions.map(s =>
+        s.id === state.activeSessionId ? { ...s, last_activity_at: now } : s))
+      return { ...state, sessions, messages: [...state.messages, action.payload] }
+    }
 
     case 'ADD_ASSISTANT_MESSAGE':
       return { ...state, isStreaming: true, messages: [...state.messages, action.payload] }

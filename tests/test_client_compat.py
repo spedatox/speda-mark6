@@ -336,6 +336,40 @@ async def test_chat_stream_preserves_the_safe_failure_reason(memory):
         await bits.coordinator.shutdown()
 
 
+async def test_history_sorts_by_last_message_not_start(memory):
+    from datetime import datetime
+    from app.models.message import Message
+    bits = await setup(memory, [])
+    async with memory.sessions() as db, db.begin():
+        old = Session(user_id=1, agent_id='speda', triggered_by='user', model_used='local',
+            title='Old but active', started_at=datetime(2026, 10, 1))
+        new = Session(user_id=1, agent_id='speda', triggered_by='user', model_used='local',
+            title='New but quiet', started_at=datetime(2026, 10, 20))
+        empty = Session(user_id=1, agent_id='speda', triggered_by='user', model_used='local',
+            title='Empty', started_at=datetime(2026, 10, 5))
+        db.add_all([old, new, empty])
+        await db.flush()
+        db.add_all([
+            Message(session_id=new.id, role='user', content='hi', created_at=datetime(2026, 10, 21)),
+            Message(session_id=old.id, role='user', content='first', created_at=datetime(2026, 10, 2)),
+            Message(session_id=old.id, role='user', content='latest', created_at=datetime(2026, 11, 1)),
+        ])
+    adapter = ClientCompatibility(bits.coordinator)
+    rows = await adapter.list_sessions(1, 'speda', 10)
+    assert [row['title'] for row in rows] == ['Old but active', 'New but quiet', 'Empty']
+    assert rows[0]['last_activity_at'].startswith('2026-11-01T00:00:00')
+    assert rows[0]['last_activity_at'].endswith('+00:00')
+    paged, cursor = [], None
+    while True:
+        page = await adapter.list_sessions(1, 'speda', 1, before=cursor)
+        if not page:
+            break
+        paged += page
+        cursor = page[-1]['id']
+    assert [row['title'] for row in paged] == ['Old but active', 'New but quiet', 'Empty']
+    await bits.coordinator.shutdown()
+
+
 async def test_imported_history_sorts_by_original_date_before_allocated_id(memory):
     from datetime import datetime
     bits = await setup(memory, [])

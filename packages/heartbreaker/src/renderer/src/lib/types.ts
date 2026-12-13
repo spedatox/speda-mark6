@@ -187,6 +187,9 @@ export interface Session {
   id: number
   title: string | null
   started_at: string
+  /** When the chat last had a message (falls back to started_at). The list is
+   *  ordered by this, newest first. Absent from backends older than the field. */
+  last_activity_at?: string
   /** Running token spend for this session, across every provider. Absent on
    *  responses from a backend older than the counter. */
   tokens_in?: number
