@@ -24,6 +24,7 @@ DOMAIN_SKILLS = {
     "save_file": ("SaveFileSkill",),
     "read_skill": ("ReadSkillSkill",),
     "read_chat_attachment": ("ReadChatAttachmentSkill",),
+    "fill_document": ("FillDocumentSkill",),
     "health_data": ("HealthDataSkill",),
     "browser": ("BrowsePageSkill", "BrowserActSkill"),
     "news": ("NewsHeadlinesSkill", "NewsWatchSkill", "NewsDeepDiveSkill", "ReadArticleSkill"),

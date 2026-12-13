@@ -552,6 +552,8 @@ class DocumentsSkill(Skill):
         "NEVER use for flowcharts, diagrams, charts, graphs, dashboards, visualisations, "
         "or any request to 'draw', 'show', 'visualise', or 'render' something — "
         "those are answered with an html or svg fenced code block, not this tool. "
+        "NEVER use it to fill in or rework a document the owner shared — fill_document fills "
+        "their own file in place; recreating it here destroys the original layout. "
         "Returns the absolute path to the generated file."
     )
     input_schema = {

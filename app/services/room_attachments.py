@@ -14,6 +14,7 @@ from app.services.pdf_navigation import PAGE_RESULT_BYTES, preview_pdf, text_sli
 
 
 PDF = 'application/pdf'
+DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 INLINE_DOCUMENT_BYTES = 32000
 # Leave space for the preceding conversation in the room's history packet.
 DOCUMENT_PREVIEW_BYTES = 12000
@@ -164,13 +165,22 @@ class Attachments:
             elif len(text) < row.characters:
                 record['coverage'] = ('Text preview. Use read_chat_attachment with this id to search '
                     'or read from an offset in the full extracted text.')
+            if row.mime == DOCX:
+                record['fillable'] = 'Use fill_document with this id to fill this Word file in place.'
             if row.mime.startswith('image/'):
                 record['image'] = {'type': 'image', 'source': {'type':'base64', 'media_type':row.mime,
                     'data':base64.b64encode(row.image).decode('ascii')}}
             records.append(record)
         return records
 
-    async def shared_document(self, context, attachment_id, offset=None):
+    async def shared_original(self, context, attachment_id):
+        """(name, mime, original bytes) of a document shared in this turn, or None."""
+        return await self.shared_document(context, attachment_id,
+                                          columns=lambda model: (model.name, model.mime, model.original))
+
+    async def shared_document(self, context, attachment_id, offset=None, columns=None):
+        if columns is None:
+            columns = lambda model: document_source(model, offset)  # noqa: E731
         async with self.sessions() as db:
             room = await self.coordinator.owned_room(db, context.user_id, context.room_id)
             if attachment_id.startswith('project:'):
@@ -178,7 +188,7 @@ class Attachments:
                 if not any(attachment_id in (doc.get('document_id'), doc.get('pdf_id'))
                            for doc in project.get('documents', ())):
                     return None
-                return (await db.execute(select(*document_source(ClientProjectFile, offset))
+                return (await db.execute(select(*columns(ClientProjectFile))
                     .join(ClientProject, ClientProjectFile.project_id == ClientProject.id)
                     .where(ClientProjectFile.id == int(attachment_id.removeprefix('project:')),
                         ClientProjectFile.removed.is_(False),
@@ -197,7 +207,7 @@ class Attachments:
                 for event in events)
             if not shared:
                 return None
-            return (await db.execute(select(*document_source(RoomAttachment, offset)).where(
+            return (await db.execute(select(*columns(RoomAttachment)).where(
                 RoomAttachment.id == attachment_id, RoomAttachment.room_id == room.id,
                 ~RoomAttachment.mime.startswith('image/')))).one_or_none()
 

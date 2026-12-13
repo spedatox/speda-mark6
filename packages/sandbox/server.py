@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 WORKSPACE = os.environ.get("SANDBOX_WORKSPACE", "/workspace")
 MAX_TIMEOUT = int(os.environ.get("SANDBOX_MAX_TIMEOUT", "120"))
 MAX_OUTPUT = 100_000  # cap returned bytes so a runaway command can't flood the API
+MAX_UPLOAD = 64 * 1024 * 1024  # a document handed in for rendering or editing
 
 
 def _run(command: str, timeout: int, workdir: str) -> dict:
@@ -94,12 +95,42 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": "not found"})
 
-    def _serve_file(self):
+    def _workspace_path(self):
         from urllib.parse import urlparse, parse_qs
         q = parse_qs(urlparse(self.path).query)
         rel = (q.get("path", [""])[0]).lstrip("/")
         target = os.path.normpath(os.path.join(WORKSPACE, rel))
-        if not target.startswith(WORKSPACE) or not os.path.isfile(target):
+        root = os.path.normpath(WORKSPACE)
+        return target if rel and target.startswith(root + os.sep) else None
+
+    def do_PUT(self):  # noqa: N802
+        """Write the request body to a workspace file (the API hands documents in this way)."""
+        target = self._workspace_path() if self.path.startswith("/file?") else None
+        if target is None:
+            self._send(404, {"error": "not found"})
+            return
+        length = int(self.headers.get("Content-Length", 0))
+        if length <= 0 or length > MAX_UPLOAD:
+            self._send(413, {"error": "file is empty or too large"})
+            return
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as f:
+            remaining = length
+            while remaining:
+                chunk = self.rfile.read(min(remaining, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                remaining -= len(chunk)
+        if remaining:
+            os.remove(target)
+            self._send(400, {"error": "upload ended early"})
+            return
+        self._send(200, {"written": length})
+
+    def _serve_file(self):
+        target = self._workspace_path()
+        if target is None or not os.path.isfile(target):
             self._send(404, {"error": "file not found in workspace"})
             return
         with open(target, "rb") as f:

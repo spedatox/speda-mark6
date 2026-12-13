@@ -46,6 +46,12 @@ RUN export DEBIAN_FRONTEND=noninteractive \
         # never fight Debian's PEP-668 externally-managed marker.
         python3-requests python3-pandas python3-numpy python3-matplotlib \
         python3-openpyxl python3-reportlab python3-docx python3-pptx \
+        # Office rendering for document review: LibreOffice without its GUI, and
+        # fonts metric-compatible with Calibri, Cambria, Arial and Times New Roman
+        # so an owner's DOCX lays out on the same lines it does in Word. DejaVu
+        # and Noto cover Turkish letters everywhere else.
+        libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+        fonts-dejavu fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core \
     && ln -sf "$(command -v fdfind)" /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
