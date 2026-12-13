@@ -46,7 +46,17 @@ interface MapMarker extends LatLng { label?: string; kind?: string; subtitle?: s
 
 /** One congestion band, addressing points of the DECODED polyline. */
 interface TrafficBand { start: number; end: number; speed: 'NORMAL' | 'SLOW' | 'TRAFFIC_JAM' }
-interface RouteStep { instruction: string; maneuver?: string; distanceM?: number; durationMin?: number }
+/** One ride of a transit trip: the line, where to board and leave, and when. */
+interface TransitLeg {
+  line?: string; lineName?: string; vehicle?: string; vehicleName?: string
+  color?: string; textColor?: string; agency?: string; headsign?: string
+  from?: string; to?: string; depart?: string; arrive?: string; stops?: number
+}
+interface RouteStep {
+  instruction: string; maneuver?: string; distanceM?: number; durationMin?: number
+  travelMode?: string; transit?: TransitLeg
+}
+interface ViaStop extends LatLng { label?: string }
 
 interface MapRoute {
   /** Inline geometry. Absent on current fences — see routeId. */
@@ -63,6 +73,15 @@ interface MapRoute {
   /** Filled in by the routeId fetch, never by the model. */
   traffic?: TrafficBand[]
   steps?: RouteStep[]
+  origin?: LatLng; destination?: LatLng
+  originLabel?: string; destLabel?: string
+  via?: ViaStop[]
+  /** Google's own notes on the route, e.g. "This route has tolls." */
+  warnings?: string[]
+  avoid?: string[]
+  /** Local HH:MM. leaveBy/arriveBy only when the owner gave a deadline. */
+  departAt?: string; arriveAt?: string; leaveBy?: string; arriveBy?: string
+  googleMapsUrl?: string
 }
 
 /** A find_places result, fetched whole from GET /navigation/places/{id}. */
@@ -72,6 +91,11 @@ interface MapPlace {
   rating?: number; reviews?: number; openNow?: boolean; hours?: string[]
   priceLevel?: string; phone?: string; website?: string; mapsUri?: string
   distanceKm?: number
+  /** Real travel time / road distance from the search centre (Google routing). */
+  travelMin?: number; travelKm?: number; travelMode?: string
+  /** Minutes this stop adds to a route, for along-route searches. */
+  detourMin?: number
+  wheelchair?: boolean; cashOnly?: boolean
 }
 
 interface MapNavigate extends LatLng { mode?: string; label?: string }
@@ -129,6 +153,87 @@ function repairFence(raw: string): string {
     (_m, head: string, value: string, tail: string) =>
       head + value.replace(/\\/g, '\\\\') + tail,
   )
+}
+
+/* ── Spec sanitising ─────────────────────────────────────────────────────────── */
+
+/** A usable point: an object with finite lat/lng (numbers or numeric strings). */
+function asPoint(v: unknown): LatLng | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const o = v as Record<string, unknown>
+  const lat = Number(o.lat), lng = Number(o.lng)
+  return Number.isFinite(lat) && Number.isFinite(lng) && o.lat !== null && o.lng !== null
+    ? { lat, lng } : undefined
+}
+
+/**
+ * Hold the model's fence to the contract before anything renders it.
+ *
+ * The fence is model-written JSON, so any field can arrive in the wrong shape:
+ * a real one set `"navigate": "Genç İHH Binası"` — a name, not a point — and
+ * the footer's `lat.toFixed` took the whole card down with MAP // RENDER FAILED.
+ * Every point is checked here once; a malformed one is dropped, never drawn,
+ * and the card falls back to what the stored route itself knows.
+ */
+function sanitizeSpec(raw: unknown): MapSpec | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const s = raw as Record<string, unknown>
+  const nav = asPoint(s.navigate)
+  const markers = Array.isArray(s.markers)
+    ? (s.markers as unknown[]).flatMap(m => {
+        const pt = asPoint(m)
+        if (!pt) return []
+        const o = m as Record<string, unknown>
+        return [{
+          ...pt,
+          label: typeof o.label === 'string' ? o.label : undefined,
+          kind: typeof o.kind === 'string' ? o.kind : undefined,
+          subtitle: typeof o.subtitle === 'string' ? o.subtitle : undefined,
+        }]
+      })
+    : []
+  const routes = Array.isArray(s.routes)
+    ? (s.routes as unknown[]).filter((r): r is MapRoute => !!r && typeof r === 'object' && !Array.isArray(r))
+    : []
+  const zoom = Number(s.zoom), height = Number(s.height)
+  const navObj = nav ? s.navigate as Record<string, unknown> : undefined
+  return {
+    title: typeof s.title === 'string' ? s.title : undefined,
+    center: asPoint(s.center),
+    zoom: Number.isFinite(zoom) ? zoom : undefined,
+    height: Number.isFinite(height) ? height : undefined,
+    markers,
+    routes,
+    places: typeof s.places === 'string' && s.places ? s.places : undefined,
+    navigate: nav && {
+      ...nav,
+      mode: typeof navObj?.mode === 'string' ? navObj.mode : undefined,
+      label: typeof navObj?.label === 'string' ? navObj.label : undefined,
+    },
+    autoNavigate: s.autoNavigate === true,
+  }
+}
+
+/**
+ * The trip's own endpoints and stops as markers, from the stored route.
+ *
+ * The fence used to have to carry them, and usually didn't — so route cards
+ * showed a line with no start or end. The route record already knows both.
+ * Fence markers of the same kind win; these only fill the gap.
+ */
+function endpointMarkers(spec: MapSpec): MapMarker[] {
+  const own = spec.markers ?? []
+  const route = spec.routes?.find(r => asPoint(r.origin) || asPoint(r.destination))
+  if (!route) return own
+  const out = [...own]
+  const o = asPoint(route.origin), d = asPoint(route.destination)
+  if (o && !own.some(m => m.kind === 'origin')) out.push({ ...o, kind: 'origin', label: route.originLabel ?? 'START' })
+  if (d && !own.some(m => m.kind === 'destination')) out.push({ ...d, kind: 'destination', label: route.destLabel ?? 'DESTINATION' })
+  ;(route.via ?? []).forEach((v, i) => {
+    const pt = asPoint(v)
+    if (pt) out.push({ ...pt, kind: 'stop', label: v.label ?? `STOP ${i + 1}` })
+  })
+  return out
 }
 
 /* ── Google encoded-polyline decoder (port of domain/Polyline.kt) ────────────── */
@@ -245,8 +350,10 @@ function webMode(mode?: string): string {
   }
 }
 
-function mapsDirUrl(nav: MapNavigate): string {
+function mapsDirUrl(nav: MapNavigate, via?: ViaStop[]): string {
+  const stops = (via ?? []).map(asPoint).filter(Boolean) as LatLng[]
   return `https://www.google.com/maps/dir/?api=1&destination=${nav.lat},${nav.lng}&travelmode=${webMode(nav.mode)}`
+    + (stops.length ? `&waypoints=${stops.map(p => `${p.lat},${p.lng}`).join('%7C')}` : '')
 }
 
 function openExternal(url: string): void {
@@ -343,6 +450,20 @@ function useResolvedRoutes(spec: MapSpec | null): MapSpec | null {
             distanceKm: r.distanceKm ?? (body.distanceKm as number | undefined),
             durationMin: r.durationMin ?? (body.durationMin as number | undefined),
             noTrafficMin: r.noTrafficMin ?? (body.noTrafficMin as number | undefined),
+            mode: r.mode ?? (body.mode as string | undefined),
+            // Trip facts only the store knows — never taken from the fence.
+            origin: asPoint(body.origin),
+            destination: asPoint(body.destination),
+            originLabel: body.originLabel as string | undefined,
+            destLabel: body.destLabel as string | undefined,
+            via: Array.isArray(body.via) ? (body.via as ViaStop[]) : undefined,
+            warnings: Array.isArray(body.warnings) ? (body.warnings as string[]) : undefined,
+            avoid: Array.isArray(body.avoid) ? (body.avoid as string[]) : undefined,
+            departAt: body.departAt as string | undefined,
+            arriveAt: body.arriveAt as string | undefined,
+            leaveBy: body.leaveBy as string | undefined,
+            arriveBy: body.arriveBy as string | undefined,
+            googleMapsUrl: body.googleMapsUrl as string | undefined,
           }
         }),
       )
@@ -362,24 +483,30 @@ function useResolvedRoutes(spec: MapSpec | null): MapSpec | null {
  * is exactly what it looked like before places existed — never a set of pins
  * with invented names.
  */
-function usePlaces(placesId?: string): MapPlace[] | null | undefined {
+function usePlaces(placesId?: string): { places: MapPlace[] | null | undefined; center?: LatLng } {
   const igor = useIgor()
   const [places, setPlaces] = useState<MapPlace[] | null | undefined>(placesId ? null : undefined)
+  const [center, setCenter] = useState<LatLng | undefined>(undefined)
 
   useEffect(() => {
-    if (!placesId) { setPlaces(undefined); return }
+    if (!placesId) { setPlaces(undefined); setCenter(undefined); return }
     let alive = true
     setPlaces(null)
     ;(async () => {
       const body = await igor(`/navigation/places/${placesId}`)
       if (!alive) return
       const list = body?.places
-      setPlaces(Array.isArray(list) ? (list as MapPlace[]) : null)
+      // A record without a real point cannot be a pin; drop it rather than let
+      // it reach the map code.
+      setPlaces(Array.isArray(list)
+        ? (list as MapPlace[]).filter(p => p && typeof p.name === 'string' && asPoint(p))
+        : null)
+      setCenter(asPoint(body?.center))
     })()
     return () => { alive = false }
   }, [placesId, igor])
 
-  return places
+  return { places, center }
 }
 
 /* ── Component ───────────────────────────────────────────────────────────────── */
@@ -387,7 +514,8 @@ function usePlaces(placesId?: string): MapPlace[] | null | undefined {
 export default function MapBlock({ children }: { children: string }): React.ReactElement {
   const parsed = useMemo<MapSpec | null>(() => {
     try {
-      const s = JSON.parse(repairFence(children)) as MapSpec
+      const s = sanitizeSpec(JSON.parse(repairFence(children)))
+      if (!s) return null
       const hasContent =
         (s.markers?.length ?? 0) > 0 || (s.routes?.length ?? 0) > 0 || !!s.center || !!s.places
       return hasContent ? s : null
@@ -396,8 +524,18 @@ export default function MapBlock({ children }: { children: string }): React.Reac
     }
   }, [children])
 
-  const spec = useResolvedRoutes(parsed)
-  const places = usePlaces(parsed?.places)
+  const resolved = useResolvedRoutes(parsed)
+  const { places, center: searchCenter } = usePlaces(parsed?.places)
+  // The stored trip's endpoints, and the search centre of a places card, as
+  // markers — unless the fence already placed its own.
+  const spec = useMemo<MapSpec | null>(() => {
+    if (!resolved) return null
+    const markers = endpointMarkers(resolved)
+    if (searchCenter && !markers.some(m => m.kind === 'origin')) {
+      markers.push({ ...searchCenter, kind: 'origin', label: 'SEARCH CENTRE' })
+    }
+    return { ...resolved, markers }
+  }, [resolved, searchCenter])
 
   // Which route the card is currently about. Starts on the model's pick and
   // then belongs to the owner — every readout, the drawn line, the turn list
@@ -425,9 +563,11 @@ export default function MapBlock({ children }: { children: string }): React.Reac
   // marker is never a fallback — a places card carries one for "you are here",
   // and offering to navigate the owner to where they already stand is worse
   // than offering nothing.
+  const activeDest = asPoint(active?.destination)
   const navTarget: MapNavigate | undefined = place
-    ? { lat: place.lat, lng: place.lng, mode: active?.mode, label: place.name }
+    ? { lat: place.lat, lng: place.lng, mode: place.travelMode ?? active?.mode, label: place.name }
     : spec.navigate
+      ?? (activeDest && { ...activeDest, mode: active?.mode, label: active?.destLabel })
       ?? (spec.markers?.find(m => m.kind === 'destination') as MapNavigate | undefined)
       ?? (spec.markers?.find(m => m.kind !== 'origin') as MapNavigate | undefined)
 
@@ -449,13 +589,17 @@ export default function MapBlock({ children }: { children: string }): React.Reac
 
       {active?.traffic?.length ? <TrafficBar route={active} /> : null}
 
+      {active ? <TripFacts route={active} /> : null}
+
       {place
         ? <PlaceDetail place={place} onClose={() => setOpenPlace(null)} />
-        : focus && <CoordinateFooter lat={focus.lat} lng={focus.lng} />}
+        : asPoint(focus) && <CoordinateFooter lat={asPoint(focus)!.lat} lng={asPoint(focus)!.lng} />}
 
       {places && places.length > 0 && (
         <PlaceList places={places} open={openPlace} onSelect={setOpenPlace} />
       )}
+
+      {active?.steps?.length ? <TransitStrip steps={active.steps} /> : null}
 
       {active?.steps?.length ? (
         <StepList
@@ -465,7 +609,7 @@ export default function MapBlock({ children }: { children: string }): React.Reac
         />
       ) : null}
 
-      <MapActions target={navTarget} place={place} />
+      <MapActions target={navTarget} place={place} via={place ? undefined : active?.via} />
     </MapPanel>
   )
 }
@@ -594,6 +738,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
   const mapRef = useRef<maplibregl.Map | null>(null)
   const placeMarkers = useRef<maplibregl.Marker[]>([])
   const [failed, setFailed] = useState<string | null>(null)
+  const [tilesDown, setTilesDown] = useState(false)
   const height = expanded ? 460 : (spec.height ?? 240)
 
   // Latest click handler without rebuilding the map: markers are created once,
@@ -619,15 +764,35 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
       return
     }
 
+    // Everything the camera must frame, known BEFORE the map exists. The camera
+    // used to be fitted inside the 'load' event — which waits for the basemap
+    // tiles. When the tile server was slow or unreachable, 'load' never came:
+    // the map sat at [0,0] in the ocean with no pins, a black box with zoom
+    // buttons. Framing at construction and placing markers straight away (they
+    // are DOM overlays and need no style) keeps the card useful with no tiles.
+    const geometry = (spec.routes ?? []).map(r => decodePolyline(r.polyline ?? ''))
+    const bounds = new maplibregl.LngLatBounds()
+    let hasBounds = false
+    const extend = (lng: number, lat: number) => {
+      if (Number.isFinite(lng) && Number.isFinite(lat)) { bounds.extend([lng, lat]); hasBounds = true }
+    }
+    geometry.forEach(coords => { if (coords.length >= 2) coords.forEach(c => extend(c[0], c[1])) })
+    ;(spec.markers ?? []).forEach(m => extend(m.lng, m.lat))
+    ;(places ?? []).forEach(p => extend(p.lng, p.lat))
+
     let map: maplibregl.Map
     try {
+      const camera = spec.center
+        ? { center: [spec.center.lng, spec.center.lat] as [number, number], zoom: spec.zoom ?? 12 }
+        : hasBounds
+          ? { bounds, fitBoundsOptions: { padding: 44, maxZoom: 15 } }
+          : { center: [0, 0] as [number, number], zoom: 1 }
       map = new maplibregl.Map({
         container: containerRef.current,
         style: STARK_STYLE,
         interactive: true, // zoom / pan / rotate
         attributionControl: { compact: true },
-        center: spec.center ? [spec.center.lng, spec.center.lat] : [0, 0],
-        zoom: spec.zoom ?? 12,
+        ...camera,
       })
     } catch (e) {
       setFailed(e instanceof Error ? e.message : String(e))
@@ -636,14 +801,79 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
     mapRef.current = map
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
 
-    // Everything below runs inside MapLibre's own async event dispatch, OUTSIDE
-    // React's call stack — a throw here is NOT caught by the ErrorBoundary and
-    // becomes an unhandled window error. Contain it here or not at all.
-    map.on('load', () => {
-      try {
-      const bounds = new maplibregl.LngLatBounds()
-      let hasBounds = false
+    // Say so when the basemap never arrives, instead of leaving a silent black
+    // box: the pins, the line and every readout below still work without it.
+    let loaded = false
+    const tileTimer = setTimeout(() => { if (!loaded) setTilesDown(true) }, 15000)
+    map.on('error', e => console.warn('[MapBlock] map error', e?.error ?? e))
 
+    try {
+      // Fence + trip markers — coloured HTML dots by kind.
+      ;(spec.markers ?? []).forEach(m => {
+        const color = m.kind === 'origin' ? accentBright
+          : m.kind === 'destination' ? accent
+          : m.kind === 'stop' ? TRAFFIC_COLORS.SLOW : dim
+        const size = m.kind === 'destination' ? 16 : m.kind === 'origin' ? 14 : m.kind === 'stop' ? 12 : 10
+        const el = document.createElement('div')
+        el.style.cssText =
+          `width:${size}px;height:${size}px;border-radius:50%;background:${color};` +
+          'border:1.6px solid rgba(255,255,255,0.85);box-shadow:0 0 8px ' + color
+        if (m.label) el.title = m.label
+        const marker = new maplibregl.Marker({ element: el }).setLngLat([m.lng, m.lat])
+        if (m.label || m.subtitle) {
+          const popup = document.createElement('div')
+          const title = document.createElement('strong')
+          title.textContent = m.label ?? ''
+          popup.appendChild(title)
+          if (m.subtitle) { popup.appendChild(document.createElement('br')); popup.appendChild(document.createTextNode(m.subtitle)) }
+          marker.setPopup(new maplibregl.Popup({ offset: 12, closeButton: false })
+            .setDOMContent(popup))
+        }
+        marker.addTo(map)
+      })
+
+      // Place markers — numbered to match the list below, and clickable, which
+      // is the whole difference between "dots on a map" and a card the owner
+      // can shop from.
+      //
+      // Two elements, not one: MapLibre owns the outer element's `transform`
+      // and rewrites it on every camera frame, so any highlight scale written
+      // there is erased the moment the map moves. The pin lives in a child the
+      // library never touches.
+      placeMarkers.current = (places ?? []).map((p, i) => {
+        const wrap = document.createElement('div')
+        const pin = document.createElement('div')
+        pin.style.cssText =
+          'width:22px;height:22px;border-radius:50%;cursor:pointer;' +
+          'display:flex;align-items:center;justify-content:center;' +
+          "font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;" +
+          `color:#04121a;background:${accent};` +
+          'border:1.6px solid rgba(255,255,255,0.85);transition:transform .12s ease'
+        pin.textContent = String(i + 1)
+        pin.title = p.name
+        pin.addEventListener('click', ev => {
+          ev.stopPropagation()          // the map's own click clears the selection
+          clickRef.current(i)
+        })
+        wrap.appendChild(pin)
+        return new maplibregl.Marker({ element: wrap }).setLngLat([p.lng, p.lat]).addTo(map)
+      })
+    } catch (e) {
+      console.error('[MapBlock] failed to place markers', e)
+    }
+
+    // Tapping empty map closes the open record — the gesture everyone expects
+    // from a bottom sheet.
+    map.on('click', () => clickRef.current(null))
+
+    // Route lines need the style's sources, so they wait for it. Everything
+    // below runs inside MapLibre's own async event dispatch, OUTSIDE React's
+    // call stack — a throw here is NOT caught by the ErrorBoundary and becomes
+    // an unhandled window error. Contain it here or not at all.
+    map.on('load', () => {
+      loaded = true
+      setTilesDown(false)
+      try {
       // Routes. Every route gets its full layer stack up front and selection
       // only flips opacity — a switcher that tore down and rebuilt sources on
       // every tap would flicker and re-fit the camera under the owner's hand.
@@ -654,11 +884,8 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
       // UNDERNEATH route 1's line wherever the two share a road. Every dim line
       // first, then every glow, then every bright line, then every congestion
       // overlay — so whichever route is selected is on top by construction.
-      const geometry = (spec.routes ?? []).map(r => decodePolyline(r.polyline ?? ''))
-
       geometry.forEach((coords, i) => {
         if (coords.length < 2) return
-        coords.forEach(c => { bounds.extend(c); hasBounds = true })
         map.addSource(`route-${i}`, {
           type: 'geojson',
           data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } },
@@ -706,68 +933,10 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
             'line-width': 5, 'line-opacity': 0,
           } })
       })
-
-      // Fence markers — coloured HTML dots by kind.
-      ;(spec.markers ?? []).forEach(m => {
-        const color = m.kind === 'origin' ? accentBright : m.kind === 'destination' ? accent : dim
-        const size = m.kind === 'destination' ? 16 : m.kind === 'origin' ? 14 : 10
-        const el = document.createElement('div')
-        el.style.cssText =
-          `width:${size}px;height:${size}px;border-radius:50%;background:${color};` +
-          'border:1.6px solid rgba(255,255,255,0.85);box-shadow:0 0 8px ' + color
-        const marker = new maplibregl.Marker({ element: el }).setLngLat([m.lng, m.lat])
-        if (m.label || m.subtitle) {
-          const popup = document.createElement('div')
-          const title = document.createElement('strong')
-          title.textContent = m.label ?? ''
-          popup.appendChild(title)
-          if (m.subtitle) { popup.appendChild(document.createElement('br')); popup.appendChild(document.createTextNode(m.subtitle)) }
-          marker.setPopup(new maplibregl.Popup({ offset: 12, closeButton: false })
-            .setDOMContent(popup))
-        }
-        marker.addTo(map)
-        bounds.extend([m.lng, m.lat]); hasBounds = true
-      })
-
-      // Place markers — numbered to match the list below, and clickable, which
-      // is the whole difference between "dots on a map" and a card the owner
-      // can shop from.
-      //
-      // Two elements, not one: MapLibre owns the outer element's `transform`
-      // and rewrites it on every camera frame, so any highlight scale written
-      // there is erased the moment the map moves. The pin lives in a child the
-      // library never touches.
-      placeMarkers.current = (places ?? []).map((p, i) => {
-        const wrap = document.createElement('div')
-        const pin = document.createElement('div')
-        pin.style.cssText =
-          'width:22px;height:22px;border-radius:50%;cursor:pointer;' +
-          'display:flex;align-items:center;justify-content:center;' +
-          "font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;" +
-          `color:#04121a;background:${accent};` +
-          'border:1.6px solid rgba(255,255,255,0.85);transition:transform .12s ease'
-        pin.textContent = String(i + 1)
-        pin.title = p.name
-        pin.addEventListener('click', ev => {
-          ev.stopPropagation()          // the map's own click clears the selection
-          clickRef.current(i)
-        })
-        wrap.appendChild(pin)
-        const marker = new maplibregl.Marker({ element: wrap }).setLngLat([p.lng, p.lat]).addTo(map)
-        bounds.extend([p.lng, p.lat]); hasBounds = true
-        return marker
-      })
-
-      // Tapping empty map closes the open record — the gesture everyone expects
-      // from a bottom sheet.
-      map.on('click', () => clickRef.current(null))
-
-      // Camera: explicit centre wins; else fit everything.
-      if (!spec.center && hasBounds) {
-        try { map.fitBounds(bounds, { padding: 44, maxZoom: 15, duration: 0 }) } catch { /* pre-layout */ }
-      }
+      // Paint the current selection now that the layers exist.
+      map.fire('hb:layers')
       } catch (e) {
-        console.error('[MapBlock] failed to draw route/marker layers', e)
+        console.error('[MapBlock] failed to draw route layers', e)
         setFailed(e instanceof Error ? e.message : String(e))
       }
     })
@@ -775,6 +944,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
     // Release the WebGL context on unmount. Browsers cap concurrent contexts, so
     // leaking one per map would eventually make every later map fail to build.
     return () => {
+      clearTimeout(tileTimer)
       placeMarkers.current = []
       mapRef.current = null
       try { map.remove() } catch { /* already gone */ }
@@ -797,8 +967,10 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
         }
       })
     }
-    if (map.isStyleLoaded() && map.getLayer('route-line-0')) apply()
-    else map.once('idle', apply)
+    apply()
+    // Layers arrive with the style; paint again the moment they do.
+    map.on('hb:layers', apply)
+    return () => { map.off('hb:layers', apply) }
   }, [spec, selectedRoute])
 
   /* Opened place → fly to it and lift its marker. */
@@ -850,6 +1022,13 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
             color: 'var(--hb-text)', fontSize: '0.845rem',
           }}
         >{expanded ? 'Shrink' : 'Expand'}</button>
+      )}
+      {!failed && tilesDown && (
+        <div style={{
+          position: 'absolute', left: 0, right: 0, bottom: 10, zIndex: 2, textAlign: 'center',
+          pointerEvents: 'none', fontFamily: "'Rajdhani', sans-serif", fontSize: '0.8125rem',
+          letterSpacing: '0.1em', color: 'var(--hb-text-faint)',
+        }}>BASEMAP OFFLINE — PINS AND ROUTE STILL LIVE</div>
       )}
       {failed && (
         // The wireframe behind still reads as design, so this stays a quiet
@@ -913,6 +1092,46 @@ function TrafficBar({ route }: { route: MapRoute }): React.ReactElement | null {
   )
 }
 
+/**
+ * What the owner needs about the trip that isn't distance or time: when to
+ * leave for a deadline, when they'll get there, what Google warns about
+ * (tolls), and what was avoided on request. Absent facts draw nothing.
+ */
+function TripFacts({ route }: { route: MapRoute }): React.ReactElement | null {
+  const chips: React.ReactNode[] = []
+  if (route.leaveBy) {
+    chips.push(<span key="lb" style={{ color: 'var(--hb-cyan-bright)', fontWeight: 700 }}>
+      LEAVE BY {route.leaveBy}{route.arriveBy ? ` · DUE ${route.arriveBy}` : ''}
+    </span>)
+  } else if (route.departAt && route.arriveAt) {
+    chips.push(<span key="t" style={{ color: 'var(--hb-cyan-bright)' }}>
+      {route.departAt} → {route.arriveAt}
+    </span>)
+  }
+  if (route.leaveBy && route.arriveAt) {
+    chips.push(<span key="eta">ARRIVE {route.arriveAt}</span>)
+  }
+  ;(route.avoid ?? []).forEach(a => chips.push(<span key={`a-${a}`}>NO {a.toUpperCase()}</span>))
+  ;(route.via ?? []).forEach((v, i) => chips.push(
+    <span key={`v-${i}`} style={{ color: TRAFFIC_COLORS.SLOW }}>VIA {(v.label ?? `STOP ${i + 1}`).toUpperCase()}</span>,
+  ))
+  const warnings = route.warnings ?? []
+  if (!chips.length && !warnings.length) return null
+  return (
+    <div style={{ padding: '0.5rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif" }}>
+      {chips.length > 0 && (
+        <div style={{
+          display: 'flex', gap: 10, flexWrap: 'wrap',
+          fontSize: '0.8125rem', letterSpacing: '0.1em', color: 'var(--hb-text-dim)',
+        }}>{chips}</div>
+      )}
+      {warnings.map((w, i) => (
+        <div key={i} style={{ marginTop: 3, fontSize: '0.845rem', color: 'var(--hb-amber)' }}>⚠ {w}</div>
+      ))}
+    </div>
+  )
+}
+
 function CoordinateFooter({ lat, lng }: { lat: number; lng: number }): React.ReactElement {
   const [address, setAddress] = useState<string | null>(null)
   useEffect(() => {
@@ -944,9 +1163,10 @@ function CoordinateFooter({ lat, lng }: { lat: number; lng: number }): React.Rea
  * otherwise identical results. */
 function placeMeta(p: MapPlace): React.ReactElement {
   const bits: React.ReactNode[] = []
-  if (p.rating != null) {
+  const rating = Number(p.rating)
+  if (p.rating != null && Number.isFinite(rating)) {
     bits.push(<span key="r" style={{ color: 'var(--hb-cyan-bright)' }}>
-      {p.rating.toFixed(1)}★{p.reviews ? ` (${p.reviews})` : ''}
+      {rating.toFixed(1)}★{p.reviews ? ` (${p.reviews})` : ''}
     </span>)
   }
   if (p.openNow != null) {
@@ -954,7 +1174,20 @@ function placeMeta(p: MapPlace): React.ReactElement {
       {p.openNow ? 'OPEN' : 'CLOSED'}
     </span>)
   }
-  if (p.distanceKm != null) bits.push(<span key="d">{p.distanceKm} km</span>)
+  // Road truth first: the detour a stop adds, else the real trip time, else
+  // the straight-line distance older result sets carry.
+  if (p.detourMin != null) {
+    bits.push(<span key="d" style={{ color: 'var(--hb-text-dim)' }}>+{p.detourMin} MIN DETOUR</span>)
+  } else if (p.travelMin != null) {
+    const word = { walk: 'WALK', drive: 'DRIVE', bicycle: 'CYCLE', two_wheeler: 'RIDE' }[p.travelMode ?? ''] ?? ''
+    bits.push(<span key="d" style={{ color: 'var(--hb-text-dim)' }}>
+      {p.travelMin} MIN {word}{p.travelKm != null ? ` · ${p.travelKm} km` : ''}
+    </span>)
+  } else if (p.distanceKm != null) {
+    bits.push(<span key="d">{p.distanceKm} km</span>)
+  }
+  if (p.cashOnly) bits.push(<span key="c" style={{ color: 'var(--hb-amber)' }}>CASH ONLY</span>)
+  if (p.wheelchair) bits.push(<span key="w" title="Wheelchair-accessible entrance">♿</span>)
   if (p.priceLevel) bits.push(<span key="p">{p.priceLevel}</span>)
   if (p.status) bits.push(<span key="s" style={{ color: 'var(--hb-amber)' }}>{p.status.replace(/_/g, ' ').toLowerCase()}</span>)
   return (
@@ -1101,7 +1334,7 @@ function StepList({ steps, open, onToggle }: {
                 {i + 1}
               </span>
               <span style={{ flex: 1, fontSize: '0.72rem', color: 'var(--hb-text-dim)', lineHeight: 1.35 }}>
-                {s.instruction}
+                {s.transit ? <TransitRide leg={s.transit} fallback={s.instruction} /> : s.instruction}
               </span>
               <span style={{ flex: '0 0 auto', fontSize: '0.8125rem', color: 'var(--hb-text-faint)' }}>
                 {fmtDistance(s.distanceM)}
@@ -1114,10 +1347,44 @@ function StepList({ steps, open, onToggle }: {
   )
 }
 
+/** A ride, as a line badge in the line's own colour plus board/alight/times. */
+function TransitRide({ leg, fallback }: { leg: TransitLeg; fallback: string }): React.ReactElement {
+  const bg = leg.color || 'rgba(var(--hb-accent-rgb),0.35)'
+  const fg = leg.textColor || '#fff'
+  return (
+    <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <span style={{
+          padding: '0 6px', borderRadius: 4, background: bg, color: fg,
+          fontWeight: 700, fontSize: '0.8125rem', letterSpacing: '0.04em',
+        }}>{[leg.vehicleName, leg.line].filter(Boolean).join(' ') || 'TRANSIT'}</span>
+        <span style={{ color: '#fff' }}>{leg.headsign ? `→ ${leg.headsign}` : fallback}</span>
+      </span>
+      <span>
+        {leg.from && <>Board at <b>{leg.from}</b>{leg.depart ? ` ${leg.depart}` : ''}</>}
+        {leg.to && <> · off at <b>{leg.to}</b>{leg.arrive ? ` ${leg.arrive}` : ''}</>}
+        {leg.stops ? ` · ${leg.stops} stops` : ''}
+      </span>
+    </span>
+  )
+}
+
+/** The rides of a transit trip in one compact strip above the turn list. */
+function TransitStrip({ steps }: { steps: RouteStep[] }): React.ReactElement | null {
+  const rides = steps.filter(s => s.transit)
+  if (!rides.length) return null
+  return (
+    <div style={{ margin: '0.55rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif", fontSize: '0.8125rem',
+      color: 'var(--hb-text-dim)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {rides.map((s, i) => <TransitRide key={i} leg={s.transit!} fallback={s.instruction} />)}
+    </div>
+  )
+}
+
 /* ── Actions ─────────────────────────────────────────────────────────────────── */
 
-function MapActions({ target, place }: {
-  target?: MapNavigate; place?: MapPlace
+function MapActions({ target, place, via }: {
+  target?: MapNavigate; place?: MapPlace; via?: ViaStop[]
 }): React.ReactElement | null {
   if (!target) return null
   // Naming the destination matters once a place is open: the same button now
@@ -1125,8 +1392,8 @@ function MapActions({ target, place }: {
   const label = place ? `▸ NAVIGATE · ${place.name.toUpperCase()}` : '▸ NAVIGATE'
   return (
     <div style={{ display: 'flex', gap: 8, padding: '0.6rem 0.75rem 0' }}>
-      <ActionChip filled grow onClick={() => openExternal(mapsDirUrl(target))}>{label}</ActionChip>
-      <ActionChip grow onClick={() => openExternal(mapsDirUrl(target))}>⧉ OPEN IN MAPS</ActionChip>
+      <ActionChip filled grow onClick={() => openExternal(mapsDirUrl(target, via))}>{label}</ActionChip>
+      <ActionChip grow onClick={() => openExternal(mapsDirUrl(target, via))}>⧉ OPEN IN MAPS</ActionChip>
     </div>
   )
 }

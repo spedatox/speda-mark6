@@ -63,6 +63,23 @@ const ROUTES: Record<string, any> = {
     ],
     steps: [{ instruction: 'Head west on the coast road', distanceM: 5200 }],
   },
+  // The shape of the 2026-12-13 failure: the fence carried no markers and a
+  // NAME as navigate. Endpoints, stops, warnings and times come from here.
+  r_cccc3333: {
+    routeId: 'r_cccc3333', polyline: ROUTE_A, mode: 'transit',
+    origin: { lat: 40.2100, lng: 28.9600 }, destination: { lat: 40.2450, lng: 29.0600 },
+    originLabel: 'Yurt (dorm)', destLabel: 'Genç İHH Binası',
+    warnings: ['This route has tolls.'],
+    departAt: '08:41', arriveAt: '09:12', leaveBy: '08:41', arriveBy: '09:30',
+    traffic: [],
+    steps: [
+      { instruction: 'Walk to Tandoğan İlköğretim Okulu', distanceM: 400, travelMode: 'WALK' },
+      { instruction: 'Bus 454 → Sıhhiye', travelMode: 'TRANSIT',
+        transit: { line: '454', vehicleName: 'Bus', headsign: 'Sıhhiye', from: 'Tandoğan İlköğretim Okulu',
+          to: 'Sıhhiye', depart: '08:46', arrive: '08:55', stops: 10, color: '#d8382c', textColor: '#ffffff' } },
+      { instruction: 'Walk to destination', distanceM: 300, travelMode: 'WALK' },
+    ],
+  },
 }
 
 const PLACES = {
@@ -72,12 +89,14 @@ const PLACES = {
   places: [
     { placeId: 'p1', name: 'Kuaför Emre', lat: 40.2118, lng: 28.9633, address: 'Nilüfer, Bursa',
       category: 'Barber shop', rating: 4.7, reviews: 231, openNow: true, priceLevel: 'moderate',
+      travelMin: 6, travelKm: 0.5, travelMode: 'walk', wheelchair: true,
       phone: '+90 224 000 00 01', website: 'https://example.com',
       mapsUri: 'https://maps.google.com/?cid=1', distanceKm: 0.4,
       hours: ['Monday: 09:00–20:00', 'Tuesday: 09:00–20:00', 'Wednesday: 09:00–20:00'],
       summary: 'Traditional barbershop with hot-towel shaves.' },
     { placeId: 'p2', name: 'Barber House Bursa', lat: 40.2075, lng: 28.9571, address: 'Görükle',
-      category: 'Barber shop', rating: 4.2, reviews: 88, openNow: false, distanceKm: 0.6 },
+      category: 'Barber shop', rating: 4.2, reviews: 88, openNow: false, distanceKm: 0.6,
+      travelMin: 9, travelKm: 0.8, travelMode: 'walk', cashOnly: true },
     { placeId: 'p3', name: 'Erkek Kuaförü Mert', lat: 40.2143, lng: 28.9548,
       category: 'Hair salon', rating: 4.9, reviews: 12, openNow: true, distanceKm: 0.9,
       phone: '+90 224 000 00 03' },
@@ -118,6 +137,12 @@ const PLACES_FENCE = JSON.stringify({
   markers: [{ lat: 40.2100, lng: 28.9600, label: 'YOU', kind: 'origin' }],
 }, null, 2)
 
+// Verbatim from the failing chat: navigate is a string.
+const BROKEN_FENCE = JSON.stringify({
+  routes: [{ routeId: 'r_cccc3333', primary: true, durationMin: 31, noTrafficMin: 31, distanceKm: 4.0, label: 'Bus 454' }],
+  navigate: 'Genç İHH Binası',
+})
+
 const ctx = {
   state: { config: { apiBase: 'http://localhost:9999', apiKey: 'test' } } as any,
   dispatch: (() => {}) as any,
@@ -126,6 +151,7 @@ const ctx = {
 createRoot(document.getElementById('root')!).render(
   <ChatContext.Provider value={ctx}>
     <div style={{ maxWidth: 720, margin: '0 auto', padding: 24, background: '#05090e', minHeight: '100vh' }}>
+      <MapBlock>{BROKEN_FENCE}</MapBlock>
       <MapBlock>{ROUTE_FENCE}</MapBlock>
       <MapBlock>{PLACES_FENCE}</MapBlock>
     </div>
