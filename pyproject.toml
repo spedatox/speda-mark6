@@ -32,6 +32,9 @@ dependencies = [
     "numpy>=1.26.0",
     "fastembed>=0.6.0",
     "lingua-language-detector>=2.1.0",
+    "pdfplumber>=0.11",
+    "reportlab>=4.2",
+    "markdown-it-py>=3.0",
 ]
 
 [project.optional-dependencies]

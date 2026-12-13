@@ -25,6 +25,7 @@ DOMAIN_SKILLS = {
     "read_skill": ("ReadSkillSkill",),
     "read_chat_attachment": ("ReadChatAttachmentSkill",),
     "fill_document": ("FillDocumentSkill",),
+    "edit_document": ("EditDocumentSkill",),
     "health_data": ("HealthDataSkill",),
     "browser": ("BrowsePageSkill", "BrowserActSkill"),
     "news": ("NewsHeadlinesSkill", "NewsWatchSkill", "NewsDeepDiveSkill", "ReadArticleSkill"),
