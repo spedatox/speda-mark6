@@ -98,3 +98,54 @@ def test_pdf_page_renders_and_scans_are_flagged():
     total, image = render_pdf_page(blob, 1)
     assert total == 1 and image.startswith(b"\xff\xd8")
     assert render_pdf_page(blob, 2) == (1, None)
+
+
+def test_pdf_layout_recovers_tables_locally_when_the_sandbox_is_unavailable(monkeypatch):
+    import asyncio
+
+    from reportlab.lib.colors import black
+    from reportlab.pdfgen import canvas
+
+    from app.services import pdf_layout
+
+    out = io.BytesIO()
+    c = canvas.Canvas(out, pagesize=(595, 842))
+    c.drawString(50, 780, "Fiyat listesi")
+    c.setStrokeColor(black)
+    for y in (700, 680, 660):
+        c.line(50, y, 350, y)
+    for x in (50, 200, 350):
+        c.line(x, 660, x, 700)
+    c.drawString(55, 686, "Ürün")
+    c.drawString(205, 686, "Fiyat")
+    c.drawString(55, 666, "Kalem")
+    c.drawString(205, 666, "12 TL")
+    c.showPage()
+    c.save()
+
+    async def no_sandbox(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(pdf_layout, "sandbox_job", no_sandbox)
+    result = asyncio.run(pdf_layout.read_layout(out.getvalue(), 1, 9))
+    assert result["engine"] == "tables_only" and result["last_page"] == 5
+    assert "Fiyat listesi" in result["markdown"]
+    assert "| Ürün | Fiyat |" in result["markdown"] and "| Kalem | 12 TL |" in result["markdown"]
+
+
+def test_pdf_layout_uses_docling_output_from_the_sandbox(monkeypatch):
+    import asyncio
+    import json as _json
+
+    from app.services import pdf_layout
+
+    seen = {}
+
+    async def fake_job(files, command, **kwargs):
+        seen["command"] = command
+        return {"exit_code": 0, "stdout": _json.dumps({"engine": "docling", "markdown": "# Başlık\n\n| a | b |"})}, {}
+
+    monkeypatch.setattr(pdf_layout, "sandbox_job", fake_job)
+    result = asyncio.run(pdf_layout.read_layout(b"%PDF-", 3, 4, ocr=True))
+    assert result == {"engine": "docling", "first_page": 3, "last_page": 4, "markdown": "# Başlık\n\n| a | b |"}
+    assert "pdf_layout.py document.pdf 3 4 ocr" in seen["command"]

@@ -62,6 +62,25 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_ROOT_USER_ACTION=ignore \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# The document studio. Scripts the backend calls live in /opt/studio, and the
+# JavaScript libraries that write native Office files are installed there:
+# pptxgenjs (decks with real charts, tables and layouts) and docx (Word files
+# with styles, numbering, headers and tables). NODE_PATH lets any job's script
+# require them without a per-job npm install.
+COPY studio /opt/studio
+RUN npm install --prefix /opt/studio --omit=dev --no-audit --no-fund pptxgenjs docx \
+    && npm cache clean --force
+ENV NODE_PATH=/opt/studio/node_modules
+
+# Docling reads PDF layout (columns, headings, tables) for pages the agent asks
+# about. It needs PyTorch, so it gets its own CPU-only virtualenv, and its
+# models are fetched at build time. It is optional: if this layer cannot be
+# built, layout reading falls back to the backend's own table extraction.
+RUN (python3 -m venv /opt/docling \
+     && /opt/docling/bin/pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu docling \
+     && /opt/docling/bin/docling-tools models download) \
+    || (rm -rf /opt/docling && echo "Docling unavailable; PDF layout falls back to table extraction")
+
 WORKDIR /workspace
 ENV SANDBOX_WORKSPACE=/workspace SANDBOX_PORT=9000
 

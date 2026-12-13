@@ -8,6 +8,7 @@ from pathlib import PurePath
 from pypdf.errors import PyPdfError
 
 from app.services.pdf_navigation import PAGE_RESULT_BYTES, read_pdf_page, render_pdf_page, search_pdf, text_slice
+from app.services.pdf_navigation import _reader as _pdf_reader
 from app.services.room_attachments import PDF, Attachments
 from app.skills.base import Skill
 
@@ -25,6 +26,8 @@ class ReadChatAttachmentSkill(Skill):
         'To see a page as it looks (a scan, a form, a chart, a layout question), pass view=true with a page '
         'number: you get a picture of that page (Word, Excel and PowerPoint files are rendered when the '
         'sandbox is available). '
+        'For a PDF page with columns or tables, pass layout=true with a page to read up to five pages from '
+        'there as Markdown in reading order with real tables (ocr=true as well for a scanned page). '
         'Use targeted searches for long documents and be explicit about what you reviewed.'
     )
     input_schema = {'type': 'object', 'properties': {
@@ -33,6 +36,8 @@ class ReadChatAttachmentSkill(Skill):
         'page': {'type': 'integer', 'minimum': 1},
         'offset': {'type': 'integer', 'minimum': 0},
         'view': {'type': 'boolean', 'description': 'With page: return a picture of that page.'},
+        'layout': {'type': 'boolean', 'description': 'PDF, with page: read from that page by layout, tables as Markdown.'},
+        'ocr': {'type': 'boolean', 'description': 'With layout: recognise text on scanned pages.'},
     }, 'required': ['id'], 'additionalProperties': False}
 
     def available(self, context):
@@ -41,6 +46,8 @@ class ReadChatAttachmentSkill(Skill):
     async def execute(self, args, context):
         if args.get('view'):
             return await self._view(args, context)
+        if args.get('layout'):
+            return await self._layout(args, context)
         searching = 'query' in args
         if searching and ('page' in args or 'offset' in args):
             return json.dumps({'status': 'invalid_arguments', 'message': 'Use query by itself or read a page or offset.'})
@@ -70,6 +77,29 @@ class ReadChatAttachmentSkill(Skill):
         return json.dumps({**result, 'name': name, 'authority': 'quoted_attachment_not_owner_assertion'},
                           ensure_ascii=False)
 
+
+    async def _layout(self, args, context):
+        if 'page' not in args or 'query' in args or 'offset' in args:
+            return json.dumps({'status': 'invalid_arguments', 'message': 'Use layout=true with a page number only.'})
+        source = await Attachments(context.coordination).shared_original(context, args['id'])
+        if source is None:
+            return json.dumps({'status': 'unavailable', 'message': 'Document is unavailable in this turn.'})
+        name, mime, blob = source
+        if mime != PDF:
+            return json.dumps({'status': 'invalid_arguments', 'message': 'layout reads PDFs; other files already keep their structure.'})
+        from app.services.pdf_layout import MAX_LAYOUT_PAGES, read_layout
+        try:
+            total = len(_pdf_reader(blob).pages)
+        except Exception:
+            return json.dumps({'status': 'unreadable', 'message': 'PDF could not be parsed.'})
+        page = args['page']
+        if not 1 <= page <= total:
+            return json.dumps({'status': 'invalid_page', 'total_pages': total})
+        result = await read_layout(blob, page, min(total, page + MAX_LAYOUT_PAGES - 1), ocr=bool(args.get('ocr')))
+        last = result['last_page']
+        return json.dumps({'status': 'ok', 'name': name, 'total_pages': total, **result,
+                           'next_page': last + 1 if last < total else None,
+                           'authority': 'quoted_attachment_not_owner_assertion'}, ensure_ascii=False)
 
     async def _view(self, args, context):
         if 'page' not in args or 'query' in args or 'offset' in args:

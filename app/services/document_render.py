@@ -57,40 +57,38 @@ def _command(name: str, max_pages: int, dpi: int, job: str, first_page: int = 1)
     return f"set -e; {convert}; pdfinfo {pdf} | sed -n 's/^Pages: *//p'; {pages}rm -rf {profile}"
 
 
-async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int = 80,
-                       first_page: int = 1) -> Rendering | None:
-    if not settings.sandbox_url or suffix not in _SUFFIXES:
+async def sandbox_job(files: dict[str, bytes], command: str, *, timeout: int, collect=None,
+                      job: str | None = None, output_bytes: int = 200_000):
+    """Run one command over uploaded files in a fresh sandbox folder, then delete it.
+
+    ``collect(stdout)`` names files the command wrote that should be fetched back.
+    Returns (result, fetched) or None when the sandbox is unconfigured or fails.
+    """
+    if not settings.sandbox_url:
         return None
     base = settings.sandbox_url.rstrip("/")
-    job = uuid.uuid4().hex
+    job = job or uuid.uuid4().hex
     folder = f".render/{job}"
-    name = f"document{suffix}"
     try:
-        status, _ = await request_bytes("PUT", f"{base}/file", params={"path": f"{folder}/{name}"},
-                                        content=blob, timeout=60)
-        if status >= 300:
-            return None
-        status, body = await request_bytes("POST", f"{base}/exec", timeout=RENDER_TIMEOUT + 10, maximum=200_000,
-                                           json={"command": _command(name, max_pages, dpi, job, first_page),
-                                                 "timeout": RENDER_TIMEOUT, "workdir": folder})
+        for name, blob in files.items():
+            status, _ = await request_bytes("PUT", f"{base}/file", params={"path": f"{folder}/{name}"},
+                                            content=blob, timeout=60)
+            if status >= 300:
+                return None
+        status, body = await request_bytes("POST", f"{base}/exec", timeout=timeout + 10, maximum=output_bytes,
+                                           json={"command": command, "timeout": timeout, "workdir": folder})
         if status >= 300:
             return None
         result = json.loads(body)
-        lines = [line.strip() for line in str(result.get("stdout", "")).splitlines() if line.strip()]
-        if result.get("exit_code") != 0 or not lines or not lines[0].isdigit():
-            logger.warning("document_render_failed", extra={"stderr": str(result.get("stderr", ""))[:400]})
-            return None
-        images = []
-        for page in lines[1:max_pages + 1]:
-            if not re.fullmatch(r"page-\d+\.jpg", page):
-                continue
-            status, image = await request_bytes("GET", f"{base}/file", params={"path": f"{folder}/{page}"},
-                                                maximum=MAX_PAGE_BYTES, timeout=30)
-            if status < 300 and image:
-                images.append(image)
-        return Rendering(page_count=int(lines[0]), images=images, first_page=first_page)
+        fetched: dict[str, bytes] = {}
+        for path in (collect(str(result.get("stdout", ""))) if collect and result.get("exit_code") == 0 else []):
+            status, data = await request_bytes("GET", f"{base}/file", params={"path": f"{folder}/{path}"},
+                                               maximum=MAX_PAGE_BYTES, timeout=30)
+            if status < 300 and data:
+                fetched[path] = data
+        return result, fetched
     except (ProviderError, ValueError) as exc:
-        logger.warning("document_render_unavailable", extra={"error": str(exc)[:200]})
+        logger.warning("sandbox_job_unavailable", extra={"error": str(exc)[:200]})
         return None
     finally:
         try:
@@ -98,3 +96,27 @@ async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int
                                 json={"command": f"rm -rf {folder} /tmp/speda-lo-{job}", "timeout": 10})
         except ProviderError:
             pass
+
+
+async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int = 80,
+                       first_page: int = 1) -> Rendering | None:
+    if suffix not in _SUFFIXES:
+        return None
+    job = uuid.uuid4().hex
+    name = f"document{suffix}"
+
+    def pages(stdout: str) -> list[str]:
+        lines = [line.strip() for line in stdout.splitlines() if line.strip()]
+        return [p for p in lines[1:max_pages + 1] if re.fullmatch(r"page-\d+\.jpg", p)]
+
+    done = await sandbox_job({name: blob}, _command(name, max_pages, dpi, job, first_page),
+                             timeout=RENDER_TIMEOUT, collect=pages, job=job)
+    if done is None:
+        return None
+    result, fetched = done
+    lines = [line.strip() for line in str(result.get("stdout", "")).splitlines() if line.strip()]
+    if result.get("exit_code") != 0 or not lines or not lines[0].isdigit():
+        logger.warning("document_render_failed", extra={"stderr": str(result.get("stderr", ""))[:400]})
+        return None
+    return Rendering(page_count=int(lines[0]), images=[fetched[p] for p in pages(result["stdout"]) if p in fetched],
+                     first_page=first_page)
