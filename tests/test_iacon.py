@@ -584,6 +584,37 @@ async def test_cleanup_positions_every_piece_of_knowledge_and_deletes_nothing(me
     assert "bookkeeping" in (await catalogue.get(1, junk))["payload"]["summary"]
 
 
+async def test_cleanup_files_summer_imports_under_the_items_own_account(memory):
+    from app.models.iacon import IaconRecord
+    catalogue = Catalogue(memory.store)
+    client = FakeClient()
+    worker = Orion(catalogue, await funded(memory, client), None, lambda stage: stage)
+    ctx = replace(memory.context(), agent_id="speda", llm=judge(*["{}"] * 2))
+    legacy = (await worker.declare_state(ctx, {"title": "superior-spider-man-mentality",
+        "summary": "Owner adopts the Superior Spider-Man mentality: do it better, alone if needed.",
+        "ends_when": "x"}))["record_id"]
+    other = (await worker.declare_state(ctx, {"title": "Earbuds case missing", "summary": "Lost.",
+                                              "ends_when": "found"}))["record_id"]
+    # A summer import cites its raw markdown, which is kept out of context.
+    async with memory.store.sessions() as db:
+        row = await db.get(IaconRecord, legacy)
+        source = await db.get(MemoryChange, row.evidence[0]["source_id"])
+        source.provenance = {**source.provenance, "eligible_for_context": False}
+        await db.commit()
+    client.outputs = [json.dumps({"items": [{"record_id": legacy, "verdict": "refile", "reason": "A stance.",
+        "records": [{"category": "preference", "title": "Superior Spider-Man mentality",
+                     "text": "He wants things done better, alone if needed."}]}]})]
+    done = await worker.reclassify_open_items(1, "Europe/Istanbul", apply=True, only=[legacy])
+    assert done["examined"] == 1 and done["failed"] == 0
+    filed = done["items"][0]["outcome"]["filed"][0]
+    assert filed["status"] == "filed"
+    record = await catalogue.get(1, filed["record_id"])
+    async with memory.store.sessions() as db:
+        cited = await db.get(MemoryChange, record["evidence"][0]["source_id"])
+    assert cited.source_key.startswith("cleanup-item:") and "Superior Spider-Man" in cited.content
+    assert [s["record_id"] for s in await worker.open_states(1)] == [other]
+
+
 def test_remember_is_offered_to_answering_agents_not_workers():
     from app.skills.iacon import RememberSkill
     skill = RememberSkill(object())

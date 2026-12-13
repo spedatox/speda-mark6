@@ -119,12 +119,15 @@ async def reconcile(request: Request, days: int = 1):
 
 
 @router.post("/open-items/cleanup")
-async def open_items_cleanup(request: Request, apply: bool = False, limit: int = Query(400, ge=1, le=2000)):
+async def open_items_cleanup(request: Request, apply: bool = False, limit: int = Query(400, ge=1, le=2000),
+                             only: list[str] = Query(default=[])):
     """One cleanup pass over open items: keep, refile into memory, or close as bookkeeping.
 
-    A dry run unless apply=true. Owner-run on demand; nothing schedules it.
+    A dry run unless apply=true; `only` (repeatable) limits it to the named open items.
+    Owner-run on demand; nothing schedules it.
     """
-    return await request.app.state.orion.reclassify_open_items(1, context().timezone, apply=apply, limit=limit)
+    return await request.app.state.orion.reclassify_open_items(1, context().timezone, apply=apply, limit=limit,
+                                                             only=only or None)
 
 
 @router.post("/work/replay")

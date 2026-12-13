@@ -343,13 +343,15 @@ class Orion:
                 "record_id": record["id"], "version": record["version"], "title": title,
                 "state": status, "phase": phase, "review_on": state_payload["review_on"]}
 
-    async def reclassify_open_items(self, user_id, timezone_name, *, apply=False, limit=400, batch=15):
+    async def reclassify_open_items(self, user_id, timezone_name, *, apply=False, limit=400, batch=15,
+                                    only=None):
         """Put the open-items list in order: every piece of knowledge goes to its right place.
 
         Real open items stay open. Lasting knowledge an item carries is filed as its
         own record under the item's evidence; an item that was only knowledge or the
         assistant's own bookkeeping is then closed as superseded, with its history
         kept. Nothing is deleted. A dry run (the default) only reports the plan.
+        `only` limits the pass to the named open items.
         """
         from zoneinfo import ZoneInfo
         from app.models.iacon import IaconRecord
@@ -359,6 +361,7 @@ class Orion:
             rows = (await db.execute(select(IaconRecord).where(
                 IaconRecord.user_id == user_id, IaconRecord.kind == "state",
                 IaconRecord.status == "accepted", IaconRecord.payload["closed_on"].as_string().is_(None),
+                *([IaconRecord.id.in_(only)] if only else []),
             ).order_by(IaconRecord.updated_at.desc()).limit(limit))).scalars().all()
         report = {"apply": apply, "examined": len(rows), "keep": 0, "refile": 0, "bookkeeping": 0,
                   "records": 0, "unjudged": [], "failed": 0, "items": []}
@@ -405,7 +408,7 @@ class Orion:
             "records": report["records"], "unjudged": len(report["unjudged"]), "failed": report["failed"]})
         return report
 
-    async def _file_cleanup_record(self, user_id, row, index, record, mode):
+    async def _file_cleanup_record(self, user_id, row, index, record, mode, evidence):
         """File one piece of an item's knowledge under the item's own evidence, once."""
         from app.models.iacon import IaconRecord
         category, title, text = record["category"], record["title"], record["text"]
@@ -435,20 +438,39 @@ class Orion:
             payload = {"text": text[:8000], "mode": mode, "scope": "standing"}
         filed = await self.catalogue.apply(user_id, Command(
             command_id=f"cleanup:{row.id}:{row.version}:{index}", kind=kind, title=title, payload=payload,
-            evidence=row.evidence, links=links), actor="orion")
+            evidence=evidence, links=links), actor="orion")
         return {"status": "filed", "record_id": filed["id"], "kind": filed["kind"]}
 
     async def _reposition_open_item(self, user_id, row, entry, today):
         """File the item's knowledge first; close it only if it was never an open item."""
         from app.schemas.iacon import State
         from app.services.memory_store import capture_source
+        source_ids = {e["source_id"] for e in row.evidence}
         async with self.sessions() as db:
-            roles = {s.source_role for s in (await db.execute(select(MemoryChange).where(
-                MemoryChange.user_id == user_id,
-                MemoryChange.id.in_([e["source_id"] for e in row.evidence])))).scalars()}
+            sources = (await db.execute(select(MemoryChange).where(
+                MemoryChange.user_id == user_id, MemoryChange.id.in_(source_ids),
+                MemoryChange.revoked.is_(False)))).scalars().all()
+            retired = (await db.execute(select(IaconSourceRetirement.source_id).where(
+                IaconSourceRetirement.user_id == user_id,
+                IaconSourceRetirement.source_id.in_(source_ids)).limit(1))).scalar_one_or_none()
         # An agent's account of what the owner said is relayed speech, not his own words.
-        mode = "owner_report" if roles == {"owner"} else "reported_speech"
-        filed = [await self._file_cleanup_record(user_id, row, i, record, mode)
+        mode = "owner_report" if {s.source_role for s in sources} == {"owner"} else "reported_speech"
+        evidence = row.evidence
+        if (len(sources) < len(source_ids) or retired is not None
+                or any(not s.provenance.get("eligible_for_context", True) for s in sources)):
+            # States imported from the summer memory files cite the raw file, which is kept out of
+            # context so it never competes with the typed state. Only the state may stand on it;
+            # what is filed from the state cites the state's own current account instead.
+            account = (f"Open item '{row.title}' (version {row.version}) reads: "
+                       f"{row.payload.get('summary', '')}").strip()
+            async with write_session(self.sessions) as db:
+                own = await capture_source(db, user_id=user_id, source_key=f"cleanup-item:{row.id}:{row.version}",
+                    content=account, source_role="action",
+                    provenance={"agent_id": "orion", "basis": "cleanup", "open_item": row.id})
+                own.outcome = "iacon_interpreted"
+            evidence = [{"source_id": own.id, "start": 0, "end": len(account), "quote": account}]
+            mode = "reported_speech"
+        filed = [await self._file_cleanup_record(user_id, row, i, record, mode, evidence)
                  for i, record in enumerate(entry["records"])]
         if entry["verdict"] == "keep":
             return {"status": "kept", "filed": filed}
