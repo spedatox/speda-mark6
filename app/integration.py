@@ -17,6 +17,7 @@ DOMAIN_SKILLS = {
     "known_places": ("KnownPlacesSkill", "SavePlaceSkill"),
     "aircraft": ("TrackAircraftSkill",),
     "weather": ("WeatherSkill",),
+    "air_quality": ("AirQualitySkill",),
     "pharmacies": ("OnDutyPharmacySkill",),
     "osint": ("IPGeolocateSkill", "IPReputationSkill", "URLhausLookupSkill", "ThreatFoxLookupSkill",
         "MalwareBazaarLookupSkill", "PwnedPasswordSkill", "DarkWebSearchSkill", "OTXLookupSkill",

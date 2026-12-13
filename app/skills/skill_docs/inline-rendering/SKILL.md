@@ -266,28 +266,33 @@ that opens Google Maps).
 ```map
 {
   "title": "ROUTE_HOME",
-  "markers": [
-    { "lat": 41.043, "lng": 29.009, "label": "YOU",  "kind": "origin" },
-    { "lat": 41.111, "lng": 29.021, "label": "HOME", "kind": "destination" }
-  ],
   "routes": [
     { "routeId": "r_1a2b3c4d", "label": "VIA D-100", "durationMin": 34,
       "noTrafficMin": 22, "distanceKm": 18.4, "mode": "drive", "primary": true },
     { "routeId": "r_5e6f7a8b", "label": "VIA COAST", "durationMin": 41,
       "noTrafficMin": 35, "distanceKm": 21.0, "mode": "drive" }
-  ],
-  "navigate": { "lat": 41.111, "lng": 29.021, "mode": "drive", "label": "HOME" },
-  "autoNavigate": false
+  ]
 }
 ```
 
-**Places** — the whole `find_places` result set by its `placesId`:
+**Places** — the whole `find_places` result set by its `placesId` (the search centre is drawn
+for you; each place shows its real walking/driving time, or the detour it adds for an
+`along_route` search):
 
 ```map
 {
   "title": "BARBERS_NEARBY",
-  "places": "pl_1a2b3c4d",
-  "markers": [ { "lat": 40.212, "lng": 28.995, "label": "YOU", "kind": "origin" } ]
+  "places": "pl_1a2b3c4d"
+}
+```
+
+**On the way** — a route and the stops along it share one card:
+
+```map
+{
+  "title": "COFFEE_ON_THE_WAY",
+  "routes": [{ "routeId": "r_1a2b3c4d", "primary": true, "durationMin": 28, "distanceKm": 19.0 }],
+  "places": "pl_5e6f7a8b"
 }
 ```
 
@@ -312,7 +317,12 @@ that opens Google Maps).
   `markers` for the owner's own position, an origin/destination, or a single named point —
   a plain "where is X" needs one marker and no tool at all. Put a hand-written POI's rating
   / open state in `subtitle`.
-- `navigate` present ⇒ the NAVIGATE button shows and opens Google Maps to that point/mode.
+- **A route card needs no `markers` and no `navigate`.** The routeId carries the start, the
+  destination, any `via` stops, Google's warnings (tolls), the leave-by/arrival times and the
+  transit rides; the card draws them and NAVIGATE follows the selected route's destination.
+- `navigate`, when you do write it (a hand-made card, or to set `autoNavigate`), is ALWAYS an
+  object `{ "lat": …, "lng": …, "mode": "drive", "label": "…" }` — never a place name. A name
+  there is ignored.
 - `autoNavigate: true` **only** when the owner explicitly commanded navigation this turn
   ("take me there", "navigate", "yol tarifi başlat") — it makes the client open Google
   Maps automatically after a short visible countdown. Otherwise `false`.

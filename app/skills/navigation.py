@@ -23,7 +23,9 @@ the owner is.
 
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -281,23 +283,23 @@ async def _resolve_point(
 class GetRouteSkill(Skill):
     name = "get_route"
     deferred = True
-    search_keywords = "directions drive driving navigate navigation route traffic eta commute travel time map"
+    search_keywords = ("directions drive driving navigate navigation route traffic eta commute travel time map "
+                       "transit bus metro leave arrive tolls stop waypoint")
     description = (
-        "Computes turn-by-turn driving/walking/transit directions between two "
-        "points WITH LIVE TRAFFIC, using Google's Routes API. Use it whenever the "
-        "owner asks how to get somewhere, how long a trip will take right now, "
-        "which way is fastest, or to compare routes ('en hızlı yol', 'how do I "
-        "get home', 'trafik nasıl') — then render the result as a ```map fence, "
-        "never as spoken coordinates. Do NOT use it to merely show where a single "
-        "place IS (that needs no routing) or to search for places (use "
-        "find_places). Origin may be omitted to route from the owner's current "
-        "location automatically, and either end may be one of the owner's saved "
-        "places by its exact name (home, dorm, university — see known_places). "
-        "Returns, per route: distance, live-traffic "
-        "duration AND the no-traffic duration (their gap is the congestion story), "
-        "the road summary, a routeId the client resolves into the drawn line, and a ready Google "
-        "Maps deep link — plus the resolved origin/destination coordinates so you "
-        "can build the fence without asking again."
+        "Computes directions between two points WITH LIVE OR PREDICTED TRAFFIC, using Google's "
+        "Routes API: driving, walking, cycling, motorbike, or public transit with the actual bus/"
+        "metro lines, stops and departure times. Use it whenever the owner asks how to get "
+        "somewhere, how long a trip takes now or at a given time, when to leave to arrive by a "
+        "deadline ('9'da orada olmam lazım, ne zaman çıkayım'), which way is fastest, which bus to "
+        "take, or for a route that avoids tolls/highways or stops somewhere on the way — then render "
+        "the result as a ```map fence, never as spoken coordinates. Do NOT use it to merely show "
+        "where a single place IS, or to search for places (use find_places — which can also search "
+        "along a route this tool returned). Origin may be omitted to route from the owner's current "
+        "location, and any endpoint may be one of the owner's saved places by its exact name (see "
+        "known_places). Returns, per route: distance, traffic duration and no-traffic duration, the "
+        "road summary, Google's warnings (e.g. tolls on the route), the transit itinerary when "
+        "mode=transit, the leave-by time when arrive_by was given, and a routeId the client resolves "
+        "into the drawn line, endpoints, stops and turn list."
     )
     read_only = True
     requires_network = True
@@ -306,7 +308,7 @@ class GetRouteSkill(Skill):
         "properties": {
             "destination": {
                 "type": "string",
-                "description": "Where to go: the exact name of one of the owner's saved places, a free-text address/place name (geocoded), OR a JSON string like '{\"lat\":41.1,\"lng\":29.0}'. Required.",
+                "description": "Where to go: the exact name of one of the owner's saved places, a free-text address/place name, OR a JSON string like '{\"lat\":41.1,\"lng\":29.0}'. Required.",
             },
             "origin": {
                 "type": "string",
@@ -315,12 +317,35 @@ class GetRouteSkill(Skill):
             "mode": {
                 "type": "string",
                 "enum": ["drive", "walk", "transit", "two_wheeler", "bicycle"],
-                "description": "Travel mode. Default 'drive'.",
+                "description": "Travel mode. Default 'drive'. Use 'transit' for bus/metro/tram questions.",
                 "default": "drive",
+            },
+            "via": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Stops to pass through on the way, in order (same forms as destination), e.g. ['Migros Bahçelievler']. Up to 5. Not available with mode=transit.",
+            },
+            "depart_at": {
+                "type": "string",
+                "description": "Leave at this LOCAL time, ISO format like '2026-12-14T08:30'. Gives predicted traffic for that hour (or the timetable for transit). Omit for 'now'.",
+            },
+            "arrive_by": {
+                "type": "string",
+                "description": "Must arrive by this LOCAL time, ISO format like '2026-12-14T09:00'. The result then says when to leave. Use instead of depart_at for 'when should I leave'.",
+            },
+            "avoid": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["tolls", "highways", "ferries"]},
+                "description": "Road features to avoid (drive / two_wheeler only), e.g. ['tolls'] for 'otoyol ücreti ödemeyeyim'.",
+            },
+            "transit_preference": {
+                "type": "string",
+                "enum": ["less_walking", "fewer_transfers"],
+                "description": "Transit only: favour less walking or fewer transfers.",
             },
             "alternatives": {
                 "type": "boolean",
-                "description": "Ask for up to 2 alternative routes as well as the primary. Default true.",
+                "description": "Ask for up to 2 alternative routes as well as the primary. Default true (ignored when via stops are given).",
                 "default": True,
             },
         },
@@ -336,7 +361,35 @@ class GetRouteSkill(Skill):
             )
         mode = (args.get("mode") or "drive").strip().lower()
         travel_mode = _TRAVEL_MODE.get(mode, "DRIVE")
-        want_alts = bool(args.get("alternatives", True))
+        motorised = travel_mode in ("DRIVE", "TWO_WHEELER")
+        tz = _zone(context)
+
+        depart_at = arrive_by = None
+        for key in ("depart_at", "arrive_by"):
+            raw = args.get(key)
+            if not raw:
+                continue
+            when = _parse_local(raw, tz)
+            if when is None:
+                return (f"get_route: couldn't read {key}='{raw}'. Pass a local time in ISO form, "
+                        f"e.g. '2026-12-14T08:30'.")
+            if key == "depart_at":
+                depart_at = when
+            else:
+                arrive_by = when
+        if depart_at and arrive_by:
+            return "get_route: give depart_at OR arrive_by, not both."
+        now = datetime.now(timezone.utc)
+        if depart_at is not None and depart_at < now - timedelta(minutes=1):
+            return (f"get_route: depart_at {depart_at.astimezone(tz):%Y-%m-%d %H:%M} is in the past. "
+                    f"Omit it for 'now', or give a future time.")
+        if arrive_by is not None and arrive_by <= now:
+            return (f"get_route: arrive_by {arrive_by.astimezone(tz):%Y-%m-%d %H:%M} is already past.")
+
+        via_raw = [v for v in (args.get("via") or []) if isinstance(v, str) and v.strip()][:5]
+        if via_raw and travel_mode == "TRANSIT":
+            return "get_route: stops along the way (via) aren't supported for transit. Route each leg separately."
+        avoid = [a for a in (args.get("avoid") or []) if a in ("tolls", "highways", "ferries")]
 
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
@@ -344,11 +397,18 @@ class GetRouteSkill(Skill):
                     client, args.get("origin"), context, allow_defaults=True)
                 dest, dest_why = await _resolve_point(
                     client, args.get("destination"), context, allow_defaults=False)
+                via: list[dict] = []
+                via_whys: list[tuple[str, str]] = []
+                for text in via_raw:
+                    pt, why = await _resolve_point(client, text, context, allow_defaults=False)
+                    via_whys.append((f"stop '{text}'", why))
+                    if pt is not None:
+                        via.append(pt)
                 # Report the failure the owner can actually act on, in priority
                 # order. An upstream refusal outranks everything (nothing the owner
                 # types will fix it); an origin they NAMED that we couldn't find is
                 # a lookup failure, not a missing home. Never answer one with another.
-                for field, why in (("origin", origin_why), ("destination", dest_why)):
+                for field, why in (("origin", origin_why), ("destination", dest_why), *via_whys):
                     if why.startswith("api:"):
                         return (f"get_route: Google refused the {field} lookup — "
                                 f"{why[4:]}. This is a configuration/billing fault on "
@@ -367,54 +427,96 @@ class GetRouteSkill(Skill):
                 if dest is None:
                     return (f"get_route: couldn't resolve the destination "
                             f"'{args.get('destination')}' — no matching place was found.")
+                for field, why in via_whys:
+                    if why != "ok":
+                        return f"get_route: couldn't resolve the {field} — no matching place was found."
 
-                body = {
-                    "origin": {"location": {"latLng": {"latitude": origin["lat"], "longitude": origin["lng"]}}},
-                    "destination": {"location": {"latLng": {"latitude": dest["lat"], "longitude": dest["lng"]}}},
+                body: dict = {
+                    "origin": _waypoint(origin),
+                    "destination": _waypoint(dest),
                     "travelMode": travel_mode,
-                    "computeAlternativeRoutes": want_alts,
+                    # Turn-by-turn, transit line names and warnings in the owner's
+                    # language; Google's default is English regardless of place.
+                    "languageCode": _language(),
+                    "computeAlternativeRoutes": bool(args.get("alternatives", True)) and not via,
                 }
+                if via:
+                    body["intermediates"] = [_waypoint(p) for p in via]
                 field_mask = (
                     "routes.duration,routes.staticDuration,routes.distanceMeters,"
                     "routes.polyline.encodedPolyline,routes.description,routes.routeLabels,"
+                    "routes.warnings,"
                     # Turn-by-turn. Stored, never printed — see the polyline note below.
-                    "routes.legs.steps.navigationInstruction,"
+                    "routes.legs.steps.navigationInstruction,routes.legs.steps.travelMode,"
                     "routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration"
                 )
+                if travel_mode == "TRANSIT":
+                    field_mask += ",routes.legs.steps.transitDetails"
+                    pref = {"less_walking": "LESS_WALKING",
+                            "fewer_transfers": "FEWER_TRANSFERS"}.get(args.get("transit_preference") or "")
+                    if pref:
+                        body["transitPreferences"] = {"routingPreference": pref}
                 # Traffic-aware timing — and the per-segment congestion bands that
                 # colour the drawn line green/amber/red — only apply to motorised
                 # modes, and TRAFFIC_ON_POLYLINE is rejected outright without a
                 # traffic-aware routing preference. Both flags move together.
-                if travel_mode in ("DRIVE", "TWO_WHEELER"):
+                if motorised:
                     body["routingPreference"] = "TRAFFIC_AWARE_OPTIMAL"
                     body["extraComputations"] = ["TRAFFIC_ON_POLYLINE"]
                     field_mask += ",routes.travelAdvisory.speedReadingIntervals"
-                resp = await client.post(
-                    _ROUTES_URL,
-                    json=body,
-                    headers={
-                        "X-Goog-Api-Key": settings.google_maps_api_key,
-                        "X-Goog-FieldMask": field_mask,
-                        "Content-Type": "application/json",
-                    },
-                )
+                    if avoid:
+                        body["routeModifiers"] = {
+                            "avoidTolls": "tolls" in avoid,
+                            "avoidHighways": "highways" in avoid,
+                            "avoidFerries": "ferries" in avoid,
+                        }
+
+                if arrive_by is not None and travel_mode == "TRANSIT":
+                    # Transit is timetable-driven: Google plans backwards from the
+                    # arrival itself.
+                    body["arrivalTime"] = _rfc3339(arrive_by)
+                elif arrive_by is not None:
+                    # Every other mode only plans forwards. Ask once for "now" to
+                    # learn roughly how long the trip is, then plan the real
+                    # departure at arrive_by minus that — for driving, that second
+                    # call gets the traffic predicted for the hour the owner will
+                    # actually be on the road, not the traffic right now.
+                    first = await _post_route(client, body, field_mask)
+                    if isinstance(first, str):
+                        return first
+                    guess = _dur_seconds((first[0] if first else {}).get("duration"))
+                    if guess and motorised:
+                        leave = arrive_by - timedelta(seconds=guess)
+                        if leave > now + timedelta(minutes=1):
+                            body["departureTime"] = _rfc3339(leave)
+                elif depart_at is not None:
+                    body["departureTime"] = _rfc3339(depart_at)
+
+                routes = await _post_route(client, body, field_mask)
+                if isinstance(routes, str):
+                    return routes
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             return f"get_route: couldn't reach Google Routes ({type(e).__name__})."
         except Exception as e:  # noqa: BLE001
             raise ProviderError("request_failed", f"get_route: request failed ({type(e).__name__}: {e}).")
 
-        if resp.status_code != 200:
-            detail = resp.text[:200]
-            return f"get_route: Routes API returned HTTP {resp.status_code}. {detail}"
-
-        routes = resp.json().get("routes") or []
         if not routes:
             return (f"get_route: no route found from {_label(origin)} to {_label(dest)} "
-                    f"by {mode}. It may be unreachable in this mode.")
+                    f"by {mode}. It may be unreachable in this mode"
+                    + (" at that time (no service running)." if travel_mode == "TRANSIT" else "."))
 
-        deep_link = _maps_dir_link(origin, dest, mode)
+        deep_link = _maps_dir_link(origin, dest, mode, via)
+        when_line = ""
+        if depart_at is not None:
+            when_line = f"departing {depart_at.astimezone(tz):%a %d %b %H:%M} (predicted traffic)"
+        elif arrive_by is not None:
+            when_line = f"arriving by {arrive_by.astimezone(tz):%a %d %b %H:%M}"
         lines = [
-            f"ROUTE {_label(origin)} → {_label(dest)} · mode={mode} · {len(routes)} option(s)",
+            f"ROUTE {_label(origin)} → "
+            + "".join(f"{_label(p)} → " for p in via)
+            + f"{_label(dest)} · mode={mode} · {len(routes)} option(s)"
+            + (f" · {when_line}" if when_line else "")
+            + (f" · avoiding {', '.join(avoid)}" if avoid and motorised else ""),
             f"origin=[{origin['lat']:.6f},{origin['lng']:.6f}] "
             f"destination=[{dest['lat']:.6f},{dest['lng']:.6f}]",
             f"google_maps_link={deep_link}",
@@ -427,7 +529,26 @@ class GetRouteSkill(Skill):
         # just goes somewhere else entirely. What is not in the context cannot
         # be corrupted. See models/route.py.
         parsed = []
-        for i, r in enumerate(routes):
+        for r in routes:
+            seconds = _dur_seconds(r.get("duration"))
+            steps = _steps(r, tz)
+            extra: dict[str, Any] = {
+                "originLabel": origin.get("place"),
+                "destLabel": dest.get("place"),
+                "via": [{"lat": p["lat"], "lng": p["lng"], "label": p.get("place")} for p in via],
+                "warnings": [w for w in (r.get("warnings") or []) if isinstance(w, str)],
+                "avoid": avoid if motorised else [],
+                "googleMapsUrl": deep_link,
+            }
+            start, end = _trip_window(steps, depart_at, arrive_by, seconds, body, now)
+            if start is not None:
+                extra["departAt"] = start.astimezone(tz).strftime("%H:%M")
+                extra["departIso"] = start.isoformat()
+            if end is not None:
+                extra["arriveAt"] = end.astimezone(tz).strftime("%H:%M")
+            if arrive_by is not None and start is not None:
+                extra["leaveBy"] = start.astimezone(tz).strftime("%H:%M")
+                extra["arriveBy"] = arrive_by.astimezone(tz).strftime("%H:%M")
             parsed.append({
                 "polyline": (r.get("polyline") or {}).get("encodedPolyline", ""),
                 "label": r.get("description") or "",
@@ -439,7 +560,8 @@ class GetRouteSkill(Skill):
                 # for the same reason it does: they are indexed against the
                 # decoded polyline and are worthless retyped.
                 "traffic": _traffic_bands(r),
-                "steps": _steps(r),
+                "steps": steps,
+                "extra": {k: v for k, v in extra.items() if v not in (None, "", [])},
                 "origin_lat": origin["lat"], "origin_lng": origin["lng"],
                 "dest_lat": dest["lat"], "dest_lng": dest["lng"],
             })
@@ -454,14 +576,26 @@ class GetRouteSkill(Skill):
                 f"[{i}] {labels}: {p['distance_km']} km, ~{dur if dur is not None else '?'} min"
                 f"{delay} via {p['label'] or '—'}"
             )
+            ex = p["extra"]
+            if ex.get("leaveBy"):
+                lines.append(f"    LEAVE BY {ex['leaveBy']} to arrive ~{ex.get('arriveAt', '?')} "
+                             f"(deadline {ex['arriveBy']})")
+            elif ex.get("departAt") and ex.get("arriveAt") and (depart_at or travel_mode == "TRANSIT"):
+                lines.append(f"    depart {ex['departAt']} → arrive {ex['arriveAt']}")
             # The shape of the congestion, in words — the numbers alone say a trip
             # is slow, not WHERE or how badly, and "mostly clear with one jam"
             # versus "slow the whole way" are different answers to "trafik nasıl".
             congestion = _congestion_summary(p["traffic"])
             if congestion:
                 lines.append(f"    traffic: {congestion}")
+            for w in ex.get("warnings", []):
+                lines.append(f"    warning: {w}")
+            # Transit: the itinerary IS the answer ("which bus, from where, when"),
+            # and it is short — so unlike the turn list it is printed.
+            for leg in _transit_summary(p["steps"]):
+                lines.append(f"    {leg}")
             if p["steps"]:
-                lines.append(f"    {len(p['steps'])} turn-by-turn steps (held client-side)")
+                lines.append(f"    {len(p['steps'])} steps (held client-side)")
             if i < len(route_ids):
                 lines.append(f"    routeId={route_ids[i]}")
 
@@ -476,14 +610,14 @@ class GetRouteSkill(Skill):
                 '  "routes": [{"routeId": "' + route_ids[0] + '", "primary": true, '
                 '"durationMin": …, "noTrafficMin": …, "distanceKm": …, "label": "…"}'
                 + alts + "]\n"
-                "The client fetches the real geometry, the live-traffic colouring and the "
-                "turn-by-turn from those ids; there is no polyline for you to write and you "
-                "must NOT invent one. List the alternatives too even when one is clearly "
-                "best — the card turns them into a route switcher the owner can compare and "
-                "pick from, which is the whole point of asking for alternatives. Mark route 0 "
-                "primary, include durationMin AND noTrafficMin on each so the traffic delta "
-                "shows, and set navigate to the destination so the owner can tap through to "
-                "Google Maps."
+                "The client fetches the real geometry, the endpoints and stops, the live-traffic "
+                "colouring, warnings, transit legs and the turn-by-turn from those ids; there is "
+                "no polyline or marker for you to write and you must NOT invent one. List the "
+                "alternatives too even when one is clearly best — the card turns them into a "
+                "route switcher. Mark route 0 primary and include durationMin AND noTrafficMin on "
+                "each. The card's NAVIGATE already targets the selected route's destination — "
+                "leave `navigate` out unless you need autoNavigate, and if you write it, it must "
+                'be an object: {"lat": …, "lng": …, "mode": "' + mode + '"}, never a name.'
             )
         else:
             # The store failed. Say so rather than drawing a line from memory.
@@ -498,7 +632,8 @@ class GetRouteSkill(Skill):
 class FindPlacesSkill(Skill):
     name = "find_places"
     deferred = True
-    search_keywords = "map maps place restaurant cafe shop nearby location address where geocode search place"
+    search_keywords = ("map maps place restaurant cafe shop nearby location address where geocode search place "
+                       "on the way along route gas station walking distance")
     description = (
         "Searches for places (cafés, barbers, pharmacies, gas stations, restaurants, "
         "ATMs, …) near a point using Google's Places API, to answer 'where can I go "
@@ -508,8 +643,12 @@ class FindPlacesSkill(Skill):
         "directions to a known place (use get_route). Search centres on the owner's "
         "current location by default; pass a saved place's name (e.g. their dorm or "
         "home, as listed in known_places) as `near` to search around it instead. It "
-        "can rank by distance instead of relevance. "
-        "Returns a one-line summary of each hit (name, distance, rating, open state) "
+        "can rank by distance instead of relevance. For 'on the way' questions ('yolda "
+        "benzinlik', 'coffee on my way to campus') call get_route first and pass its "
+        "routeId as `along_route`: results then sit along that road and each says how "
+        "many minutes the detour adds. "
+        "Returns a one-line summary of each hit (name, real travel time and road "
+        "distance from the search centre, rating, open state) "
         "plus a placesId — the client resolves that id into tappable markers carrying "
         "the full record: address, phone, website, opening hours and a per-place "
         "navigate action, none of which you need to transcribe."
@@ -552,6 +691,15 @@ class FindPlacesSkill(Skill):
                 "type": "number",
                 "description": "Drop places rated below this (1.0–5.0). Use for 'best' / 'iyi bir', not for 'nearest'.",
             },
+            "travel_mode": {
+                "type": "string",
+                "enum": ["walk", "drive", "two_wheeler", "bicycle"],
+                "description": "How the owner would get there, for the travel time on each result. Default: walk within 2 km, drive beyond. Ignored with along_route (the route's own mode is used).",
+            },
+            "along_route": {
+                "type": "string",
+                "description": "A routeId from get_route (e.g. 'r_1a2b3c4d'). Searches along that route instead of around a point, and reports the detour each stop adds. `near` and `radius_m` are ignored.",
+            },
         },
         "required": ["query"],
     }
@@ -568,9 +716,23 @@ class FindPlacesSkill(Skill):
         radius = float(min(max(int(args.get("radius_m", 5000) or 5000), 100), 50000))
         rank_by = (args.get("rank_by") or "relevance").strip().lower()
 
+        # Along a route: the stored route is the search area, its origin the
+        # point every travel time is measured from.
+        along = None
+        along_id = (args.get("along_route") or "").strip()
+        if along_id:
+            along = await route_store.fetch(context.db, along_id) if context.db is not None else None
+            if not along or not along.get("polyline") or not along.get("origin"):
+                return (f"find_places: no stored route '{along_id}'. Call get_route first and pass "
+                        f"the routeId it printed, exactly.")
+        travel_mode = _place_travel_mode(args.get("travel_mode"), radius, along)
+
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-                centre, centre_why = await _resolve_point(client, args.get("near"), context, allow_defaults=True)
+                if along is not None:
+                    centre, centre_why = {**along["origin"], "place": along.get("originLabel")}, "ok"
+                else:
+                    centre, centre_why = await _resolve_point(client, args.get("near"), context, allow_defaults=True)
                 # A `near` the owner named but we could not place must not quietly
                 # become an unanchored, country-wide search: the results would look
                 # like answers and be from the wrong city.
@@ -581,16 +743,29 @@ class FindPlacesSkill(Skill):
                     return (f"find_places: couldn't place near='{args.get('near')}'. Use one of the owner's "
                             f"saved place names exactly, add the city, or omit `near` to search around the "
                             f"owner's current location.")
-                body: dict = {"textQuery": query, "maxResultCount": max_results, "openNow": open_now}
-                if centre is not None:
+                body: dict = {"textQuery": query, "maxResultCount": max_results, "openNow": open_now,
+                              "languageCode": _language()}
+                if along is not None:
+                    body["searchAlongRouteParameters"] = {
+                        "polyline": {"encodedPolyline": along["polyline"]}}
+                elif centre is not None:
                     body["locationBias"] = {
                         "circle": {
                             "center": {"latitude": centre["lat"], "longitude": centre["lng"]},
                             "radius": radius,
                         }
                     }
-                if rank_by == "distance":
+                if rank_by == "distance" and along is None:
                     body["rankPreference"] = "DISTANCE"
+                if centre is not None:
+                    # Real travel time and road distance to every result, in the
+                    # same request: Google returns one routing summary per place.
+                    # Straight-line km lied about anything across a river, a
+                    # motorway or a campus fence.
+                    body["routingParameters"] = {
+                        "origin": {"latitude": centre["lat"], "longitude": centre["lng"]},
+                        "travelMode": _TRAVEL_MODE.get(travel_mode, "WALK"),
+                    }
                 try:
                     min_rating = float(args["min_rating"])
                 except (KeyError, TypeError, ValueError):
@@ -611,7 +786,10 @@ class FindPlacesSkill(Skill):
                     "places.currentOpeningHours.weekdayDescriptions,"
                     "places.priceLevel,places.googleMapsUri,places.businessStatus,"
                     "places.nationalPhoneNumber,places.websiteUri,"
-                    "places.primaryTypeDisplayName,places.editorialSummary"
+                    "places.primaryTypeDisplayName,places.editorialSummary,"
+                    "places.accessibilityOptions.wheelchairAccessibleEntrance,"
+                    "places.paymentOptions.acceptsCreditCards,places.paymentOptions.acceptsCashOnly"
+                    + (",routingSummaries" if centre is not None else "")
                 )
                 resp = await client.post(
                     _PLACES_URL,
@@ -634,20 +812,36 @@ class FindPlacesSkill(Skill):
         if resp.status_code != 200:
             return f"find_places: Places API returned HTTP {resp.status_code}. {resp.text[:200]}"
 
-        places = resp.json().get("places") or []
+        payload = resp.json()
+        places = payload.get("places") or []
+        summaries = payload.get("routingSummaries") or []
         if not places:
             return f"find_places: no results for '{query}'" + (
                 f" near [{centre['lat']:.4f},{centre['lng']:.4f}]." if centre else ".")
 
-        records = [_place_record(p, centre) for p in places]
+        # routingSummaries runs parallel to places, so pair them BEFORE dropping
+        # coordinate-less results or every travel time after the gap shifts by one.
+        route_secs = (int(along["durationMin"]) * 60
+                      if along and along.get("durationMin") is not None else None)
+        records = [
+            _place_record(p, centre, summaries[i] if i < len(summaries) else None,
+                          travel_mode, route_secs)
+            for i, p in enumerate(places)
+        ]
         records = [r for r in records if r is not None]
+        if along is not None:
+            records.sort(key=lambda r: r.get("detourMin", 1e9))
         if not records:
             return f"find_places: results for '{query}' had no usable coordinates."
 
         set_id = await place_store.store(context.db, query, centre, records)
 
-        where = (f" near {centre['place']}" if centre and centre.get("place")
-                 else f" near [{centre['lat']:.5f},{centre['lng']:.5f}]" if centre else "")
+        if along is not None:
+            where = (f" along the route {along.get('originLabel') or 'start'} → "
+                     f"{along.get('destLabel') or 'destination'}")
+        else:
+            where = (f" near {centre['place']}" if centre and centre.get("place")
+                     else f" near [{centre['lat']:.5f},{centre['lng']:.5f}]" if centre else "")
         lines = [f"PLACES — {len(records)} result(s) for '{query}'{where}:"]
         for r in records:
             # A one-line digest per place: enough to compare and recommend, and
@@ -656,7 +850,12 @@ class FindPlacesSkill(Skill):
             # stored record, one tap away on the card, and printing them would
             # spend context on text the owner reads off the map instead.
             bits = []
-            if r.get("distanceKm") is not None:
+            if r.get("detourMin") is not None:
+                bits.append(f"+{r['detourMin']} min detour")
+            elif r.get("travelMin") is not None:
+                bits.append(f"{r['travelMin']} min {_MODE_WORD.get(r.get('travelMode'), '')}".rstrip()
+                            + (f" ({r['travelKm']} km)" if r.get("travelKm") is not None else ""))
+            elif r.get("distanceKm") is not None:
                 bits.append(f"{r['distanceKm']} km")
             if r.get("rating") is not None:
                 bits.append(f"{r['rating']}★" + (f" ({r['reviews']})" if r.get("reviews") else ""))
@@ -698,7 +897,128 @@ class FindPlacesSkill(Skill):
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-def _place_record(p: dict, centre: dict | None) -> dict | None:
+def _zone(context: AgentContext) -> ZoneInfo:
+    """The owner's timezone for reading and printing trip times."""
+    for name in (getattr(context, "timezone", None), settings.owner_timezone):
+        if name:
+            try:
+                return ZoneInfo(name)
+            except (ZoneInfoNotFoundError, ValueError):
+                continue
+    return ZoneInfo("UTC")
+
+
+def _parse_local(raw: str, tz: ZoneInfo) -> datetime | None:
+    """'2026-12-14T08:30' (owner's local time) → aware UTC datetime. An explicit
+    offset in the string is honoured; a bare time-of-day is not accepted, because
+    'which day' is exactly what the model must decide, not this parser."""
+    try:
+        when = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=tz)
+    return when.astimezone(timezone.utc)
+
+
+def _rfc3339(when: datetime) -> str:
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _iso(raw: Any) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _language() -> str:
+    """Language for Google's text (turn instructions, warnings, line names): the
+    configured reply language, else English — the language the owner chats in
+    unless told otherwise. Place names stay local either way."""
+    return settings.agent_language or "en"
+
+
+def _waypoint(point: dict) -> dict:
+    return {"location": {"latLng": {"latitude": point["lat"], "longitude": point["lng"]}}}
+
+
+async def _post_route(client: httpx.AsyncClient, body: dict, field_mask: str) -> list | str:
+    """One computeRoutes call → its routes, or the error text to hand the model."""
+    resp = await client.post(
+        _ROUTES_URL,
+        json=body,
+        headers={
+            "X-Goog-Api-Key": settings.google_maps_api_key,
+            "X-Goog-FieldMask": field_mask,
+            "Content-Type": "application/json",
+        },
+    )
+    if resp.status_code != 200:
+        return f"get_route: Routes API returned HTTP {resp.status_code}. {resp.text[:200]}"
+    return resp.json().get("routes") or []
+
+
+def _dur_seconds(dur: Any) -> int | None:
+    """Routes API durations are strings like '1234s'. → whole seconds."""
+    if not dur or not isinstance(dur, str) or not dur.endswith("s"):
+        return None
+    try:
+        return int(float(dur[:-1]))
+    except ValueError:
+        return None
+
+
+def _trip_window(steps: list[dict], depart_at: datetime | None, arrive_by: datetime | None,
+                 seconds: int | None, body: dict, now: datetime) -> tuple[datetime | None, datetime | None]:
+    """When the owner leaves the door and when they arrive, in UTC.
+
+    Transit times come from the timetable itself: the first vehicle's departure
+    less the walk to its stop, the last vehicle's arrival plus the walk after.
+    Everything else is a departure plus the trip's duration — the departure
+    being the one actually sent to Google, else the one asked for, else now.
+    """
+    transit = [i for i, s in enumerate(steps) if s.get("transit")]
+    if transit:
+        first, last = steps[transit[0]]["transit"], steps[transit[-1]]["transit"]
+        t0, t1 = _iso(first.get("departIso")), _iso(last.get("arriveIso"))
+        if t0 is not None and t1 is not None:
+            before = sum(s.get("durationSec") or 0 for s in steps[:transit[0]])
+            after = sum(s.get("durationSec") or 0 for s in steps[transit[-1] + 1:])
+            return t0 - timedelta(seconds=before), t1 + timedelta(seconds=after)
+    if seconds is None:
+        return None, None
+    if body.get("departureTime"):
+        start = _iso(body["departureTime"]) or now
+    elif arrive_by is not None:
+        # Nothing to predict for (walking, or already too late to leave on
+        # time): leave-by is plain subtraction, never earlier than now.
+        start = max(now, arrive_by - timedelta(seconds=seconds))
+    else:
+        start = depart_at or now
+    return start, start + timedelta(seconds=seconds)
+
+
+def _transit_summary(steps: list[dict]) -> list[str]:
+    """The ride legs in one line each: which line, where to board, when, where to
+    get off. Short enough to print, and the whole answer to 'which bus'."""
+    out = []
+    for s in steps:
+        t = s.get("transit")
+        if not t:
+            continue
+        line = " ".join(x for x in (t.get("vehicleName"), t.get("line")) if x)
+        head = f" toward {t['headsign']}" if t.get("headsign") else ""
+        stops = f", {t['stops']} stops" if t.get("stops") else ""
+        out.append(f"ride: {line}{head} — board at {t.get('from', '?')} {t.get('depart', '')}".rstrip()
+                   + f" → get off at {t.get('to', '?')} {t.get('arrive', '')}".rstrip() + stops)
+    return out
+
+
+def _place_record(p: dict, centre: dict | None, routing: dict | None = None,
+                  travel_mode: str | None = None, route_secs: int | None = None) -> dict | None:
     """One Places API result → the stored client record (services/places.py).
 
     None when there are no coordinates — a place we cannot put on the map is not
@@ -739,6 +1059,8 @@ def _place_record(p: dict, centre: dict | None) -> dict | None:
         # Anything not OPERATIONAL is worth showing — a permanently closed shop
         # still comes back in results and must not read as a live suggestion.
         "status": (p.get("businessStatus") if p.get("businessStatus") != "OPERATIONAL" else None),
+        "wheelchair": (p.get("accessibilityOptions") or {}).get("wheelchairAccessibleEntrance"),
+        "cashOnly": True if (p.get("paymentOptions") or {}).get("acceptsCashOnly") else None,
     }
     for key, value in optional.items():
         if value is not None and value != "" and value != []:
@@ -747,7 +1069,32 @@ def _place_record(p: dict, centre: dict | None) -> dict | None:
         rec["distanceKm"] = round(
             place_store.haversine_km(centre["lat"], centre["lng"], lat, lng), 1
         )
+    legs = (routing or {}).get("legs") or []
+    secs = [_dur_seconds(leg.get("duration")) for leg in legs]
+    if legs and secs[0] is not None:
+        rec["travelMin"] = max(1, round(secs[0] / 60))
+        rec["travelMode"] = travel_mode
+        if legs[0].get("distanceMeters") is not None:
+            rec["travelKm"] = round(legs[0]["distanceMeters"] / 1000.0, 1)
+    # Along a route Google returns two legs — start → place → end — so the
+    # detour is their sum less the trip without the stop.
+    if route_secs is not None and len(legs) >= 2 and all(x is not None for x in secs[:2]):
+        rec["detourMin"] = max(0, round((secs[0] + secs[1] - route_secs) / 60))
     return rec
+
+
+_MODE_WORD = {"walk": "walk", "drive": "drive", "two_wheeler": "ride", "bicycle": "cycle"}
+
+
+def _place_travel_mode(asked: Any, radius_m: float, along: dict | None) -> str:
+    """Which way the travel time on each result is measured. Transit is not a
+    mode Places can summarise, so a transit route is measured as a walk."""
+    if along is not None:
+        mode = along.get("mode") or "drive"
+        return mode if mode in _MODE_WORD else "walk"
+    if isinstance(asked, str) and asked in _MODE_WORD:
+        return asked
+    return "walk" if radius_m <= 2000 else "drive"
 
 
 def _label(pt: dict) -> str:
@@ -823,36 +1170,88 @@ def _congestion_summary(bands: list[dict]) -> str:
 _MAX_STEPS = 60
 
 
-def _steps(route: dict) -> list[dict]:
+def _steps(route: dict, tz: ZoneInfo | None = None) -> list[dict]:
     """legs[].steps[] → a flat turn list the card can show.
 
     Flattened across legs deliberately: the owner reads one sequence of turns,
-    and our routes have no waypoints, so the leg boundary carries no meaning here.
+    and a stop on the way is a marker on the map, not a break in the list.
+
+    A transit ride is one step with no navigationInstruction at all — Google
+    puts the line, stops and times in transitDetails instead. Dropping
+    instruction-less steps used to drop every bus and metro from the list,
+    leaving only the walks; a ride now gets its own line built from its details.
     """
     steps: list[dict] = []
     for leg in route.get("legs") or []:
         for s in leg.get("steps") or []:
             instruction = (s.get("navigationInstruction") or {})
             text = instruction.get("instructions")
+            transit = _transit_step(s.get("transitDetails"), tz)
+            if transit and not text:
+                text = " ".join(x for x in (transit.get("vehicleName"), transit.get("line")) if x)
+                if transit.get("headsign"):
+                    text += f" → {transit['headsign']}"
             if not text:
                 continue
-            steps.append({
+            step = {
                 "instruction": text,
                 "maneuver": instruction.get("maneuver"),
                 "distanceM": s.get("distanceMeters"),
                 "durationMin": _dur_min(s.get("staticDuration")),
-            })
+                "durationSec": _dur_seconds(s.get("staticDuration")),
+            }
+            if s.get("travelMode"):
+                step["travelMode"] = s["travelMode"]
+            if transit:
+                step["transit"] = transit
+            steps.append({k: v for k, v in step.items() if v is not None})
             if len(steps) >= _MAX_STEPS:
                 return steps
     return steps
 
 
-def _maps_dir_link(origin: dict, dest: dict, mode: str) -> str:
+def _transit_step(td: dict | None, tz: ZoneInfo | None) -> dict | None:
+    """Routes API transitDetails → the card's ride record (line, stops, times)."""
+    if not td:
+        return None
+    line = td.get("transitLine") or {}
+    stops = td.get("stopDetails") or {}
+    vehicle = line.get("vehicle") or {}
+    depart_iso, arrive_iso = stops.get("departureTime"), stops.get("arrivalTime")
+
+    def local(raw: Any) -> str | None:
+        when = _iso(raw)
+        return when.astimezone(tz).strftime("%H:%M") if when and tz else None
+
+    rec = {
+        "line": line.get("nameShort") or line.get("name"),
+        "lineName": line.get("name") if line.get("nameShort") else None,
+        "vehicle": vehicle.get("type"),
+        "vehicleName": (vehicle.get("name") or {}).get("text"),
+        "color": line.get("color"),
+        "textColor": line.get("textColor"),
+        "agency": ((line.get("agencies") or [{}])[0]).get("name"),
+        "headsign": td.get("headsign"),
+        "from": (stops.get("departureStop") or {}).get("name"),
+        "to": (stops.get("arrivalStop") or {}).get("name"),
+        "departIso": depart_iso,
+        "arriveIso": arrive_iso,
+        "depart": local(depart_iso),
+        "arrive": local(arrive_iso),
+        "stops": td.get("stopCount"),
+    }
+    return {k: v for k, v in rec.items() if v not in (None, "")}
+
+
+def _maps_dir_link(origin: dict, dest: dict, mode: str, via: list[dict] | None = None) -> str:
     travel = {"drive": "driving", "walk": "walking", "transit": "transit",
               "two_wheeler": "driving", "bicycle": "bicycling"}.get(mode, "driving")
-    return (
+    link = (
         "https://www.google.com/maps/dir/?api=1"
         f"&origin={origin['lat']},{origin['lng']}"
         f"&destination={dest['lat']},{dest['lng']}"
         f"&travelmode={travel}"
     )
+    if via:
+        link += "&waypoints=" + "%7C".join(f"{p['lat']},{p['lng']}" for p in via)
+    return link

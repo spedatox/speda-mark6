@@ -64,6 +64,8 @@ async def store(db: AsyncSession, routes: list[dict]) -> list[str]:
                               if r.get("traffic") else None),
                 steps_json=(json.dumps(r["steps"], ensure_ascii=False)
                             if r.get("steps") else None),
+                extra_json=(json.dumps(r["extra"], ensure_ascii=False)
+                            if r.get("extra") else None),
             )
             db.add(row)
             ids.append(row.id)
@@ -97,6 +99,17 @@ def _json_list(raw: str | None) -> list:
     return value if isinstance(value, list) else []
 
 
+def _json_dict(raw: str | None) -> dict:
+    """Stored JSON object → dict, never an exception (same reasoning as _json_list)."""
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 async def fetch(db: AsyncSession, route_id: str) -> dict | None:
     """One stored route, shaped for the client's map card."""
     row = (await db.execute(
@@ -121,4 +134,7 @@ async def fetch(db: AsyncSession, route_id: str) -> dict | None:
                    if row.origin_lat is not None else None),
         "destination": ({"lat": row.dest_lat, "lng": row.dest_lng}
                         if row.dest_lat is not None else None),
+        # Endpoint names, stops, warnings, avoided features and trip times.
+        # Spread flat so the card reads `route.warnings`, `route.leaveBy`, …
+        **_json_dict(row.extra_json),
     }

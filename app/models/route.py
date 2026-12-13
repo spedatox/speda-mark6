@@ -66,4 +66,12 @@ class RouteGeometry(Base):
     dest_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     dest_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
 
+    # Everything else the card shows about this trip, as one JSON object:
+    # endpoint names, stops along the way, Google's warnings ("this route has
+    # tolls"), what was avoided, and the departure/arrival/leave-by times. One
+    # column rather than one each because the card reads it whole and nothing
+    # queries into it. Added after the table existed — see database.py
+    # `_LATE_COLUMNS`.
+    extra_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

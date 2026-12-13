@@ -231,7 +231,7 @@ async def test_get_route_defaults_origin_to_client_location(monkeypatch, db):
     assert "34 min" in out.lower()          # 2040s → 34 min
     assert "+12 min vs no-traffic" in out   # 34 − 22
     assert "80% clear · 20% jammed" in out  # the shape of it, not just the delay
-    assert "1 turn-by-turn steps" in out
+    assert "1 steps (held client-side)" in out
     # The polyline must NOT reach the model — that is the whole fix. It is
     # stored server-side and referenced by id, because a hand-copied polyline
     # that loses one character still parses and still looks like a road.
@@ -440,3 +440,165 @@ async def test_find_places_without_store_prints_coordinates(monkeypatch):
     )
     assert "placesId" in out and "could NOT be stored" in out
     assert "41.050000" in out
+
+
+# ── trips with times, stops, avoidances and transit ───────────────────────────
+
+_TRANSIT_ROUTE = {"routes": [{
+    "duration": "1500s", "distanceMeters": 6000, "description": "",
+    "polyline": {"encodedPolyline": "_p~iF~ps|U_ulLnnqC"},
+    "legs": [{"steps": [
+        {"navigationInstruction": {"instructions": "Walk to Tandoğan"}, "travelMode": "WALK",
+         "staticDuration": "300s", "distanceMeters": 400},
+        {"travelMode": "TRANSIT", "staticDuration": "900s", "distanceMeters": 5000,
+         "transitDetails": {
+             "headsign": "Sıhhiye", "stopCount": 10,
+             "stopDetails": {"departureStop": {"name": "Tandoğan"}, "arrivalStop": {"name": "Sıhhiye"},
+                             "departureTime": "2030-01-07T06:00:00Z", "arrivalTime": "2030-01-07T06:15:00Z"},
+             "transitLine": {"nameShort": "454", "name": "Örnek - Lizbon",
+                             "vehicle": {"type": "BUS", "name": {"text": "Bus"}}}}},
+        {"navigationInstruction": {"instructions": "Walk to destination"}, "travelMode": "WALK",
+         "staticDuration": "120s", "distanceMeters": 100},
+    ]}],
+}]}
+
+
+@pytest.mark.asyncio
+async def test_transit_keeps_the_ride_and_prints_itinerary(monkeypatch, db):
+    fake = _FakeClient([_FakeResponse(200, _TRANSIT_ROUTE)])
+    _patch_client(monkeypatch, fake)
+    ctx = _ctx(client_location={"lat": 39.95, "lng": 32.88}, db=db)
+    ctx.timezone = "Europe/Istanbul"
+    out = await GetRouteSkill().execute({
+        "destination": json.dumps({"lat": 39.93, "lng": 32.85}), "mode": "transit",
+        "arrive_by": "2030-01-07T09:30", "transit_preference": "less_walking",
+    }, ctx)
+    body, headers = fake.calls[0][2], fake.calls[0][3]
+    assert body["travelMode"] == "TRANSIT"
+    assert body["arrivalTime"] == "2030-01-07T06:30:00Z"      # 09:30 Istanbul
+    assert body["transitPreferences"] == {"routingPreference": "LESS_WALKING"}
+    assert "transitDetails" in headers["X-Goog-FieldMask"]
+    # The bus ride has no navigationInstruction and used to vanish from the list.
+    assert "Bus 454 toward Sıhhiye — board at Tandoğan 09:00 → get off at Sıhhiye 09:15, 10 stops" in out
+    assert "3 steps" in out
+    # Leave-by = first departure less the walk to the stop.
+    assert "LEAVE BY 08:55" in out
+
+    rid = out.split("routeId=")[1].split()[0]
+    from app.services import routes as route_store
+    stored = await route_store.fetch(db, rid)
+    assert stored["leaveBy"] == "08:55" and stored["arriveBy"] == "09:30"
+    ride = stored["steps"][1]
+    assert ride["transit"]["line"] == "454" and ride["transit"]["from"] == "Tandoğan"
+
+
+@pytest.mark.asyncio
+async def test_drive_arrive_by_plans_departure_from_a_first_estimate(monkeypatch, db):
+    route = {"routes": [{"duration": "1800s", "staticDuration": "1500s", "distanceMeters": 20000,
+                         "polyline": {"encodedPolyline": "_p~iF~ps|U_ulLnnqC"},
+                         "warnings": ["This route has tolls."]}]}
+    fake = _FakeClient([_FakeResponse(200, route), _FakeResponse(200, route)])
+    _patch_client(monkeypatch, fake)
+    ctx = _ctx(client_location={"lat": 39.95, "lng": 32.88}, db=db)
+    ctx.timezone = "Europe/Istanbul"
+    out = await GetRouteSkill().execute({
+        "destination": json.dumps({"lat": 41.0, "lng": 29.0}),
+        "arrive_by": "2030-01-07T09:00", "avoid": ["tolls", "bogus"],
+    }, ctx)
+    assert len(fake.calls) == 2              # an estimate, then the planned departure
+    second = fake.calls[1][2]
+    assert second["departureTime"] == "2030-01-07T05:30:00Z"   # 09:00 local − 30 min
+    assert second["routeModifiers"] == {"avoidTolls": True, "avoidHighways": False, "avoidFerries": False}
+    assert second["languageCode"]
+    assert "LEAVE BY 08:30" in out
+    assert "warning: This route has tolls." in out
+    assert "avoiding tolls" in out
+
+
+@pytest.mark.asyncio
+async def test_depart_at_in_the_past_is_refused(monkeypatch):
+    out = await GetRouteSkill().execute({
+        "destination": json.dumps({"lat": 41.0, "lng": 29.0}), "depart_at": "2001-01-01T08:00",
+    }, _ctx(client_location={"lat": 39.95, "lng": 32.88}))
+    assert "in the past" in out
+
+
+@pytest.mark.asyncio
+async def test_via_stops_become_intermediates_and_link_waypoints(monkeypatch, db):
+    route = {"routes": [{"duration": "600s", "distanceMeters": 5000,
+                         "polyline": {"encodedPolyline": "_p~iF~ps|U_ulLnnqC"}}]}
+    fake = _FakeClient([_FakeResponse(200, route)])
+    _patch_client(monkeypatch, fake)
+    out = await GetRouteSkill().execute({
+        "destination": json.dumps({"lat": 41.0, "lng": 29.0}),
+        "via": [json.dumps({"lat": 40.5, "lng": 29.5})],
+    }, _ctx(client_location={"lat": 39.95, "lng": 32.88}, db=db))
+    body = fake.calls[0][2]
+    assert body["intermediates"][0]["location"]["latLng"] == {"latitude": 40.5, "longitude": 29.5}
+    assert body["computeAlternativeRoutes"] is False
+    assert "waypoints=40.5,29.5" in out
+
+
+def test_place_record_reads_travel_time_and_detour():
+    p = {"displayName": {"text": "Cafe"}, "location": {"latitude": 39.9, "longitude": 32.8}}
+    rec = _place_record(p, {"lat": 39.95, "lng": 32.88},
+                        {"legs": [{"duration": "600s", "distanceMeters": 2300},
+                                  {"duration": "900s", "distanceMeters": 9000}]}, "drive", 1200)
+    assert rec["travelMin"] == 10 and rec["travelKm"] == 2.3 and rec["travelMode"] == "drive"
+    assert rec["detourMin"] == 5            # 600 + 900 − 1200 s
+
+
+@pytest.mark.asyncio
+async def test_find_places_measures_real_travel_time(monkeypatch, db):
+    payload = {
+        "places": [
+            {"displayName": {"text": "No coords"}},
+            {"id": "a", "displayName": {"text": "Nursu Eczanesi"}, "location": {"latitude": 39.94, "longitude": 32.87}},
+        ],
+        "routingSummaries": [{"legs": [{"duration": "60s"}]}, {"legs": [{"duration": "1938s", "distanceMeters": 2345}]}],
+    }
+    fake = _FakeClient([_FakeResponse(200, payload)])
+    _patch_client(monkeypatch, fake)
+    out = await FindPlacesSkill().execute({"query": "eczane", "radius_m": 1500},
+                                          _ctx(client_location={"lat": 39.95, "lng": 32.88}, db=db))
+    body, headers = fake.calls[0][2], fake.calls[0][3]
+    assert body["routingParameters"]["travelMode"] == "WALK"     # small radius → on foot
+    assert "routingSummaries" in headers["X-Goog-FieldMask"]
+    # Paired before the coordinate-less result was dropped.
+    assert "32 min walk (2.3 km)" in out
+
+
+@pytest.mark.asyncio
+async def test_find_places_along_a_stored_route(monkeypatch, db):
+    from app.services import routes as route_store
+    [rid] = await route_store.store(db, [{
+        "polyline": "_p~iF~ps|U_ulLnnqC", "mode": "drive", "duration_min": 20,
+        "origin_lat": 39.95, "origin_lng": 32.88, "dest_lat": 39.86, "dest_lng": 32.73,
+        "extra": {"originLabel": "Yurt", "destLabel": "Campus"},
+    }])
+    payload = {
+        "places": [
+            {"displayName": {"text": "Far"}, "location": {"latitude": 39.9, "longitude": 32.8}},
+            {"displayName": {"text": "Near"}, "location": {"latitude": 39.9, "longitude": 32.8}},
+        ],
+        "routingSummaries": [
+            {"legs": [{"duration": "900s"}, {"duration": "900s"}]},
+            {"legs": [{"duration": "600s"}, {"duration": "660s"}]},
+        ],
+    }
+    fake = _FakeClient([_FakeResponse(200, payload)])
+    _patch_client(monkeypatch, fake)
+    out = await FindPlacesSkill().execute({"query": "kahve", "along_route": rid}, _ctx(db=db))
+    body = fake.calls[0][2]
+    assert body["searchAlongRouteParameters"]["polyline"]["encodedPolyline"] == "_p~iF~ps|U_ulLnnqC"
+    assert "locationBias" not in body
+    assert body["routingParameters"]["travelMode"] == "DRIVE"
+    assert "along the route Yurt → Campus" in out
+    assert out.index("Near") < out.index("Far")           # sorted by detour
+    assert "+1 min detour" in out and "+10 min detour" in out
+
+
+@pytest.mark.asyncio
+async def test_find_places_unknown_route_id(monkeypatch, db):
+    out = await FindPlacesSkill().execute({"query": "kahve", "along_route": "r_nope"}, _ctx(db=db))
+    assert "no stored route" in out
