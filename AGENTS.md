@@ -2,14 +2,14 @@
 
 This checkout starts from `first` commit b473404. Keep original reference
 checkouts unchanged; the `final` branch retains the original final baseline.
-Read `CLAUDE.md` for the inherited engine conventions. The current
+The inherited `CLAUDE.md` was retired as obsolete; code comments that cite its
+rule numbers refer to its last version in git history. The current
 renovation designs are `docs/architecture/memory/IMPLEMENTATION_DESIGN.md`
 (serving shape revised by `docs/architecture/memory/ALIVE_RECALL_DESIGN.md`) and
 `docs/architecture/iacon/ARCHITECTURE.md`. Iacon operations are in `docs/IACON.md`.
 The current orchestration authority is `docs/architecture/orchestration/ARCHITECTURE.md`
 with its implementation plan; `docs/ORCHESTRATION.md` records the implemented scope
-and remaining release gates. It supersedes the inherited parked House Party and
-obsolete microservice roster guidance in CLAUDE.md for this authorized renovation.
+and remaining release gates.
 
 No generated test/cache folders in this checkout. Set PYTHONDONTWRITEBYTECODE=1;
 pytest's cache provider stays disabled and test scratch belongs in OS temp.
