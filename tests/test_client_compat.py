@@ -659,13 +659,13 @@ async def test_chat_fills_a_shared_word_form_in_place(memory, tmp_path, monkeypa
     from app.main import create_app
     from app.services.ooxml.package import read_parts
     from app.services.document_render import Rendering
-    from app.skills import fill_document
     from app.skills.fill_document import FillDocumentSkill
 
     async def fake_render(blob, suffix, *, max_pages=6, dpi=80):
         return Rendering(page_count=1, images=[b"\xff\xd8page"][:max_pages]) if renders else None
 
-    monkeypatch.setattr(fill_document, "render_pages", fake_render)
+    from app.skills import document_review
+    monkeypatch.setattr(document_review, "render_pages", fake_render)
 
     monkeypatch.setattr(settings, "temp_outputs_dir", str(tmp_path / "outputs"))
     form = Document()
@@ -696,7 +696,7 @@ async def test_chat_fills_a_shared_word_form_in_place(memory, tmp_path, monkeypa
         quoted = next(text.split(marker, 1)[1] for text in texts if marker in text)
         decoded = json.JSONDecoder().raw_decode(quoted)[0]
         document = decoded[0]
-        assert "fill_document" in document["fillable"]
+        assert "fill_document" in document["fillable"] and "edit_document" in document["fillable"]
         async with memory.sessions() as db:
             run = await db.scalar(select(CoordinationRun).where(CoordinationRun.input_id == request_id))
         ctx = memory.context(room_id=run.room_id, run_id=run.id, coordination=bits.coordinator)
@@ -721,7 +721,7 @@ async def test_chat_fills_a_shared_word_form_in_place(memory, tmp_path, monkeypa
         if renders:
             review = json.loads(first[0]["text"])
             assert review["status"] == "review" and first[2]["type"] == "image"
-            assert review["pages"] == {"original": 1, "filled": 1} and not ctx.extra.get("produced_files")
+            assert review["pages"] == {"original": 1, "changed": 1} and not ctx.extra.get("produced_files")
             other = [{"slot": name_slot, "value": "Başka Biri"}]
             mismatch = json.loads(await skill.execute(
                 {"id": document["id"], "plan": other, "reviewed": review["review_token"]}, ctx))

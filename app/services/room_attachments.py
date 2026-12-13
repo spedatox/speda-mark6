@@ -15,6 +15,8 @@ from app.services.pdf_navigation import PAGE_RESULT_BYTES, preview_pdf, text_sli
 
 PDF = 'application/pdf'
 DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+FILLABLE = {PDF, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
 INLINE_DOCUMENT_BYTES = 32000
 # Leave space for the preceding conversation in the room's history packet.
 DOCUMENT_PREVIEW_BYTES = 12000
@@ -166,7 +168,10 @@ class Attachments:
                 record['coverage'] = ('Text preview. Use read_chat_attachment with this id to search '
                     'or read from an offset in the full extracted text.')
             if row.mime == DOCX:
-                record['fillable'] = 'Use fill_document with this id to fill this Word file in place.'
+                record['fillable'] = ('Use fill_document with this id to fill its blanks, or edit_document to '
+                                      'change its wording, in place.')
+            elif row.mime in FILLABLE:
+                record['fillable'] = 'Use fill_document with this id to fill its blanks in place.'
             if row.mime.startswith('image/'):
                 record['image'] = {'type': 'image', 'source': {'type':'base64', 'media_type':row.mime,
                     'data':base64.b64encode(row.image).decode('ascii')}}
