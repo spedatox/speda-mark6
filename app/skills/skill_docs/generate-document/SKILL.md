@@ -1,19 +1,30 @@
 ---
 name: generate-document
-description: Creates a downloadable office file (PDF, DOCX, or PPTX) from Markdown content. Use only when the user explicitly asks to save, download, print, or share a file — e.g. "create a PDF report", "make a PowerPoint", "export as Word". Do not use for charts, diagrams, dashboards, or any visual output.
+description: Quick, low-effort office file (PDF, DOCX, or PPTX) converted from Markdown — plain memos, notes, short briefs, exports of chat text. Not the default for documents; real decks, reports and workbooks are built with document-studio. Do not use for charts, diagrams, dashboards, or any visual output.
 ---
 
 # generate_document
 
-Generates a formatted downloadable file from structured Markdown.
+Generates a plain downloadable file from structured Markdown. It is the
+**low-effort path**, not the default.
+
+**Default:** any document the owner will present, send or judge by its look —
+a deck, report, proposal, one-pager, CV, letter on letterhead, workbook — is
+built from code with the `document-studio` skill. Load it with `read_skill`.
+
+**Use this tool only when:**
+- the owner wants it quick or plain ("just put this in a PDF", "export these
+  notes", "a quick Word copy of that");
+- the content is already written in the chat and only needs to be a file;
+- the sandbox is unavailable.
 
 ## When to use
 
-The user must explicitly ask for a **file** — not a visual. Trigger phrases:
-- "create a PDF report / summary / memo"
-- "make a PowerPoint / presentation / slide deck"
-- "export as Word / .docx"
-- "I need a document I can download / print / send"
+The user must explicitly ask for a **file** — not a visual — and it must be one
+of the low-effort cases above:
+- "put this summary in a PDF"
+- "export these notes as Word"
+- "a quick deck of these five points, nothing fancy"
 
 If the user wants to **see** something in chat → use `inline-rendering` instead.
 
@@ -91,8 +102,7 @@ a slide is overloaded or a table is unreadable, change the Markdown and call
 again without `reviewed`. When the pages are right, call again with the same
 arguments plus `"reviewed": "<review_token>"` to deliver.
 
-For a designed deck, a report with charts or a financial model, load the
-`document-studio` skill and build it from code instead.
+Anything beyond a quick, plain file belongs to `document-studio`.
 
 ## Signature
 

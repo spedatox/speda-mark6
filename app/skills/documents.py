@@ -572,9 +572,12 @@ class DocumentsSkill(Skill):
     deferred = True
     search_keywords = "powerpoint pptx slides deck word docx pdf report document presentation export write file"
     description = (
-        "Generates a downloadable PPTX, DOCX, or PDF file. "
-        "Use ONLY when the user explicitly says they want a file to save, download, print, or send — "
-        "e.g. 'create a PDF report', 'make a PowerPoint', 'export as Word'. "
+        "Quick, low-effort PPTX, DOCX, or PDF from Markdown: a plain memo, notes, a short brief, or an export "
+        "of text already written in the chat, when the owner wants it fast or plain. "
+        "It is NOT the default for documents: any deck, report, proposal, one-pager, CV or workbook the owner "
+        "will present, send or judge by its look is built in the sandbox instead — load the document-studio "
+        "skill with read_skill and follow it. Use this tool for those only when the sandbox is unavailable. "
+        "Use it only when the owner asked for a file to save, download, print, or send. "
         "NEVER use for flowcharts, diagrams, charts, graphs, dashboards, visualisations, "
         "or any request to 'draw', 'show', 'visualise', or 'render' something — "
         "those are answered with an html or svg fenced code block, not this tool. "

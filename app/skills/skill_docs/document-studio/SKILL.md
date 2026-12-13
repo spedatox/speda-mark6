@@ -1,15 +1,20 @@
 ---
 name: document-studio
-description: Build a designed deck, report or workbook from code in the sandbox (pptxgenjs, docx, openpyxl), look at every page, fix, then deliver. Load when a file must look professionally designed — charts, brand layout, dashboards, financial models — beyond what Markdown in generate_document gives.
+description: The default way to make any document file — deck, report, proposal, one-pager, CV, workbook — built from code in the sandbox (pptxgenjs, docx, openpyxl), every page looked at, fixed, then delivered. Load it whenever the owner asks for a PPTX, DOCX, PDF or XLSX; generate_document is only for quick, plain, low-effort files.
 ---
 
 # Document studio
 
-`generate_document` turns Markdown into a clean, branded file. That is right
-for memos, briefs and plain reports. When the owner wants something *designed*
-— a pitch deck, a board pack, a one-pager with charts, a financial model, a
-report in a specific layout — build it from code in the sandbox, look at it,
-and iterate until it is right. That is how the best document tools work.
+This is the **default** for every document file the owner asks for: a deck,
+a report, a proposal, a one-pager, a CV, a letter, a financial model. Build it
+from code in the sandbox, look at it, and iterate until it is right. That is
+how the best document tools work.
+
+`generate_document` (Markdown converted to a file) is the low-effort path:
+use it only when the owner wants something quick or plain, when the text is
+already written in the chat and only needs to become a file, or when the
+sandbox is unavailable. Filling or editing the owner's own file is neither:
+that is `fill_document` / `edit_document`.
 
 ## The loop
 
