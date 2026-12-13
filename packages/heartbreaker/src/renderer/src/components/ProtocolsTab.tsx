@@ -383,6 +383,78 @@ export default function ProtocolsTab({ config, onEngageLockdown }: {
             </span>
           </SettingsRow>
 
+          {/* Whether the domain still reaches THIS server and how long it is
+              registered for. Built from the structured fields, not the server's
+              English reasons, so it reads in the interface language. */}
+          {door?.reachable && door.enabled && door.current_domain && (
+            <Readout title={t.protocolsTab.domainHealth} alarm={door.level === 'critical'}>
+              <Line left={t.protocolsTab.doormatLevelLabel}
+                right={t.protocolsTab.doormatLevel(door.level)} tone={levelTone(door.level)} />
+              <Line left={door.current_domain}
+                right={door.current_probe?.serving ? t.protocolsTab.reachesThisServer
+                  : t.protocolsTab.doesNotReach(door.current_probe?.addresses.join(', ') || '')}
+                tone={door.current_probe?.serving ? 'faint' : 'alarm'} />
+              {door.registration?.known ? (
+                <>
+                  <Line left={t.protocolsTab.registeredUntil(door.registration.domain)}
+                    right={door.registration.days_left === null ? '—'
+                      : t.protocolsTab.expiresIn(door.registration.expires_at.slice(0, 10), door.registration.days_left)}
+                    tone={door.registration.days_left !== null && door.registration.days_left < 0 ? 'alarm'
+                      : door.registration.days_left !== null && door.registration.days_left < 30 ? 'warn' : 'faint'} />
+                  {door.registration.status.length > 0 && (
+                    <Line left={t.protocolsTab.registryStatus} right={door.registration.status.join(', ')} tone="faint" />
+                  )}
+                </>
+              ) : (
+                <Line left={t.protocolsTab.registeredUntil(door.current_domain)}
+                  right={t.protocolsTab.registrationUnknown} tone="faint" />
+              )}
+            </Readout>
+          )}
+
+          {/* The Spare Key: the free sslip.io name that keeps the server and
+              Telegram reachable while the real domain is lost. The address is
+              selectable because the owner pastes it into every client. */}
+          {door?.spare_key && (
+            <Readout title={t.protocolsTab.spareKeyTitle} alarm={!door.spare_key.serving}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--hb-text-dim)', lineHeight: 1.6 }}>
+                {t.protocolsTab.spareKeyHint}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--hb-cyan-bright)', wordBreak: 'break-all', userSelect: 'text' }}>
+                https://{door.spare_key.host}
+              </div>
+              <Line left={t.protocolsTab.spareKeyServing}
+                right={door.spare_key.serving ? t.protocolsTab.reachesThisServer : t.protocolsTab.notYet}
+                tone={door.spare_key.serving ? 'faint' : 'alarm'} />
+              <Line left={t.protocolsTab.spareKeyTelegram}
+                right={door.spare_key.active ? t.protocolsTab.onSpareKey : t.protocolsTab.notMoved} tone="faint" />
+            </Readout>
+          )}
+
+          {/* Peers that move with the domain (Hisar, n8n, …), while a move is staged. */}
+          {door?.phase && door.peers.length > 0 && (
+            <Readout title={t.protocolsTab.peerSites}>
+              {door.peers.map(peer => (
+                <Line key={peer.host} left={peer.host}
+                  right={peer.serving ? t.protocolsTab.answers : t.protocolsTab.notYet}
+                  tone={peer.serving ? 'faint' : 'warn'} />
+              ))}
+            </Readout>
+          )}
+
+          {/* Where each Telegram bot delivers, while anything is moving. */}
+          {door?.telegram && door.telegram.length > 0 && (
+            <Readout title={t.protocolsTab.telegramWebhooks}
+              alarm={door.telegram.some(hook => !hook.ok || !!hook.last_error)}>
+              {door.telegram.map(hook => (
+                <Line key={hook.agent} left={hook.agent}
+                  right={!hook.ok ? t.protocolsTab.telegramUnreachable
+                    : hook.last_error ? `${hook.host} · ${hook.last_error}` : hook.host || '—'}
+                  tone={!hook.ok || hook.last_error ? 'alarm' : 'faint'} />
+              ))}
+            </Readout>
+          )}
+
           {/* The restart Orion was supposed to run after cutover. Loud, because
               until it happens every redirect URI still names the old domain. */}
           {door?.restart_pending && (

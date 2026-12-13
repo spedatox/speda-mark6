@@ -103,45 +103,95 @@ Settings → Protocols → Lifeboat shows the same reading.
 
 ---
 
-## Doormat — moving the server to a new domain
+## Doormat — keeping the server reachable through a domain move or loss
 
 **What it is.** A phased domain move in which **the old address keeps
-working until the new one is proven**. Caddy serves both hostnames at once
-until retire.
+working until the new one is proven**, and a **Spare Key** that keeps the
+server and Telegram reachable when the domain is lost, parked or expired.
+Caddy serves the old and new names (and the spare name) side by side.
 
 **Why it exists.** A domain change touches DNS, the TLS certificate, the
-OAuth redirects (Google, Notion, Microsoft if connected), eight Telegram bot webhooks and every
-client's server address. Done in one step it breaks sign-in and Telegram at
-once, with errors that name nothing useful (`AADSTS50011`, silent webhooks).
+OAuth redirects (Google, Notion, Microsoft if connected), eight Telegram bot
+webhooks, the peer sites (Hisar, n8n, Yanki, Onyx) and every client's server
+address. Done in one step it breaks sign-in and Telegram at once, with errors
+that name nothing useful (`AADSTS50011`, silent webhooks). A lapsed domain
+does the same thing with no warning: on 2026-12-13 the registrar parked
+spedatox.systems and every client and bot went dark while the server was healthy.
 
-**Tool.** Orion: `doormat_protocol`. Every phase except `status` needs the
-owner in the conversation. Settings → Protocols → Doormat shows progress.
+**What "serving" means.** A hostname serves only when its `/health/live`
+returns **this process's instance id**. A parking page answering 200 does not
+count; `status` gives the reason (`does not resolve`, `another server answers`).
 
-**The phases — one per owner go-ahead, never combined:**
-1. **stage** `domain=<exactly as he typed it>`. Refuses unless the new name
-   already resolves to this server; the refusal names the A record to create.
-   `force` is only for a proxy like Cloudflare — never for slow DNS. On success
-   run the returned `host_steps` with `system_ops` verbatim, wait for the
-   certificate, and confirm `status` shows `target_serving: true`.
+**Tool.** Orion: `doormat_protocol`. Every action except `status` needs the
+owner in the conversation. Settings → Protocols → Doormat shows the domain's
+health, its registration expiry, the Spare Key, peers and Telegram webhooks.
+
+**Reading `status`.** `level` is `healthy`, `watch` or `critical`, with
+`reasons`. Critical: the current domain no longer reaches this server, the
+registry marks it redemption/pending delete/hold, or it has expired. Watch:
+expiry within 30 days, the Spare Key open, a restart outstanding after cutover,
+or a move stalled for over a week. `registration` is the registry's own record
+(RDAP): `expires_at`, `days_left`, `status`.
+
+**When the domain is lost — the Spare Key, one go-ahead each:**
+1. **spare_key_open** `address=<the server's public IP>` (read it with
+   `system_ops`, e.g. `curl -4 -s ifconfig.me`, or from the Caddy access log).
+   It returns host steps that serve the app and every peer on
+   `<label>.<ip-with-dashes>.sslip.io` — free wildcard DNS, no account. Run them;
+   Caddy validates first and removes the new file if it is rejected. Wait a
+   minute for the certificates; `status.spare_key.serving` must be true.
+2. Tell the owner the address **in full** (`https://speda.<ip>.sslip.io`) to put
+   in every client's server address.
+3. **spare_key_use** moves every Telegram webhook to the spare name and reads
+   each one back. New OAuth connections still need the real domain; existing
+   connections keep working.
+4. **spare_key_return** once the domain reaches this server again: webhooks on
+   the spare name come home (bots moved elsewhere meanwhile are left alone), then
+   run the host step that removes the spare site. It refuses while the domain is
+   still dead, so Telegram is never pointed at a dead address. Tell the owner to
+   switch the clients back.
+
+**A move — one phase per owner go-ahead, never combined:**
+1. **stage** `domain=<exactly as he typed it>`, with `peers` (e.g.
+   `["hisar","n8n","yanki","onyx"]`) and `peer_base` if the peers' new base is
+   not the new hostname minus its first label. Refuses unless the new name
+   resolves to an address proven to reach this server; if no hostname reaches
+   it (the domain is lost), open the Spare Key first — it proves the address.
+   `force` is only for a proxy like Cloudflare — never for slow DNS. Run the
+   returned `host_steps` with `system_ops` verbatim, wait for the certificates,
+   and confirm `status.target_probe.serving` is true and each peer answers.
 2. **The owner's checklist.** Give it as a list, one line per step, with the
    values **in full** (a retyped redirect URI gains a trailing slash and fails).
-   The rule is **ADD, do not replace**. Then wait for him to confirm.
-3. **cutover.** Repoints OAuth redirects and Telegram webhooks. The redirects load
-   at startup, so finish with `system_ops(action="restart_service", service="app")`
-   and write the report in the same message. Then he switches the clients.
+   It includes DNS for the peers (a wildcard covers them) and Hisar's own Google
+   redirect when Hisar moves. The rule is **ADD, do not replace**. Then wait for
+   him to confirm.
+3. **cutover.** Records where every bot's webhook points, then repoints OAuth
+   redirects and every webhook (from the old domain or the Spare Key) and reads
+   them back. The redirects load at startup, so finish with
+   `system_ops(action="restart_service", service="app")` and write the report in
+   the same message. Then he switches the clients.
 4. **retire.** Only after he confirms the new address works everywhere he
-   uses it (desktop, phone, Telegram). Take an Octavius backup first. Run the
-   host steps in order; validation failure means stop and report. Caddy blinks
+   uses it (desktop, phone, Telegram). Take an Octavius backup first. Run
+   `host_steps` in order: the first validates the finished config in a throwaway
+   container (failure means stop and report — nothing has changed yet); the
+   next copies the current sites and env files to `/root/doormat-retired`; then
+   the peer sites and the peers' own configuration (`N8N_DOMAIN`, Hisar's
+   `HISAR_PUBLIC_DOMAIN` and redirect) move to the new base, and Caddy is
+   recreated. Then run `peer_steps`, which recreate n8n and Hisar so they
+   publish their new names. An open Spare Key closes with the move. Caddy blinks
    for a few seconds. Afterwards remind him to remove the old redirect URIs and
-   DNS record — a stale redirect on a domain he no longer owns becomes someone
+   DNS records — a stale redirect on a domain he no longer owns becomes someone
    else's login button.
 
-`abort` undoes stage or cutover. `status` answers "where were we?" at any time.
-A move spans days; always say which phase it is in and which remain. Never call
-it complete before retire.
+`abort` undoes stage or cutover; after cutover it restores the OAuth redirects
+and puts each bot back **exactly** where it pointed before (the Spare Key
+included). `status` answers "where were we?" at any time. A move spans days;
+always say which phase it is in and which remain. Never call it complete before
+retire.
 
 **Any agent should propose it** when the owner mentions a new domain, a domain
-expiring, or changing the address. Recommend an Octavius backup at the start.
+expiring, a domain that stopped working, or changing the address. Recommend an
+Octavius backup at the start of a move.
 
 ---
 

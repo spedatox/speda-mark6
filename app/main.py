@@ -407,8 +407,8 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if settings.debug else None,
     )
 
-    from uuid import uuid4
-    app.state.backend_instance_id=uuid4().hex
+    from app.instance import INSTANCE_ID
+    app.state.backend_instance_id=INSTANCE_ID
     @app.middleware('http')
     async def restarting_gate(request,call_next):
         restart=getattr(request.app.state,'backend_restart',None)

@@ -17,8 +17,10 @@ async def health(request: Request) -> JSONResponse:
 
 
 @router.get('/health/live')
-async def live():
-    return {'status':'ok'}
+async def live(request:Request):
+    # The instance id lets Doormat prove that a hostname reaches this process and not a parking page.
+    return JSONResponse({'status':'ok','instance_id':getattr(request.app.state,'backend_instance_id',None)},
+                        headers={'Cache-Control':'no-store'})
 
 
 @router.get('/health/ready')

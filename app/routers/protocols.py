@@ -51,6 +51,14 @@ async def doormat_status():
     return await DoormatProtocol().status()
 
 
+@router.get("/host/doormat/scan")
+async def doormat_scan():
+    # The n8n watch polls this daily and wakes Orion only when the level changes
+    # (the domain stops reaching this server, nears expiry, or a move stalls).
+    from app.services.doormat import DoormatProtocol
+    return await DoormatProtocol().scan()
+
+
 @router.get("/host/lifeboat")
 async def lifeboat_status():
     return await asyncio.to_thread(scan)

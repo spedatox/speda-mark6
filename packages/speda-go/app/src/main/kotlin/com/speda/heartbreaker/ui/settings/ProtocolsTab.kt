@@ -385,6 +385,80 @@ fun ProtocolsTab(
         ) {
             HbText(p.throughOrion, style = HbType.read.copy(fontSize = 13.5.sp), color = palette.textFaint)
         }
+        // Whether the domain still reaches THIS server and how long it is registered
+        // for — built from the structured fields so it reads in the interface language.
+        if (door != null && door.reachable && door.enabled && door.currentDomain.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            val probe = door.currentProbe
+            Readout(p.domainHealth, alarm = door.level == "critical") {
+                ReadoutLine(p.doormatLevelLabel, p.doormatLevel(door.level), levelColor(door.level, palette.textFaint))
+                ReadoutLine(
+                    door.currentDomain,
+                    if (probe?.serving == true) p.reachesThisServer
+                    else p.doesNotReach(probe?.addresses?.joinToString(", ").orEmpty()),
+                    if (probe?.serving == true) palette.textFaint else levelColor("critical", palette.textFaint),
+                )
+                val reg = door.registration
+                if (reg != null && reg.known) {
+                    val days = reg.daysLeft
+                    ReadoutLine(
+                        p.registeredUntil(reg.domain),
+                        if (days == null) "—" else p.expiresIn(reg.expiresAt.take(10), days),
+                        levelColor(when {
+                            days != null && days < 0 -> "critical"
+                            days != null && days < 30 -> "watch"
+                            else -> ""
+                        }, palette.textFaint),
+                    )
+                    if (reg.status.isNotEmpty()) {
+                        ReadoutLine(p.registryStatus, reg.status.joinToString(", "), palette.textFaint)
+                    }
+                } else {
+                    ReadoutLine(p.registeredUntil(door.currentDomain), p.registrationUnknown, palette.textFaint)
+                }
+            }
+        }
+        // The Spare Key: the free sslip.io name that keeps the server and Telegram
+        // reachable while the real domain is lost. The owner types it into Settings.
+        door?.spareKey?.let { spare ->
+            Spacer(Modifier.height(10.dp))
+            Readout(p.spareKeyTitle, alarm = !spare.serving) {
+                HbText(p.spareKeyHint, style = HbType.read.copy(fontSize = 12.5.sp), color = palette.textDim)
+                HbText("https://${spare.host}", style = HbType.code.copy(fontSize = 11.5.sp),
+                    color = palette.accentBright)
+                ReadoutLine(p.spareKeyServing, if (spare.serving) p.reachesThisServer else p.notYet,
+                    if (spare.serving) palette.textFaint else levelColor("critical", palette.textFaint))
+                ReadoutLine(p.spareKeyTelegram, if (spare.active) p.onSpareKey else p.notMoved, palette.textFaint)
+            }
+        }
+        // Peers that move with the domain (Hisar, n8n, …), while a move is staged.
+        if (door != null && door.phase.isNotEmpty() && door.peers.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Readout(p.peerSites) {
+                door.peers.forEach { peer ->
+                    ReadoutLine(peer.host, if (peer.serving) p.answers else p.notYet,
+                        levelColor(if (peer.serving) "" else "watch", palette.textFaint))
+                }
+            }
+        }
+        // Where each Telegram bot delivers, while anything is moving.
+        if (door != null && door.telegram.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Readout(p.telegramWebhooks, alarm = door.telegram.any { !it.ok || it.lastError.isNotBlank() }) {
+                door.telegram.forEach { hook ->
+                    val bad = !hook.ok || hook.lastError.isNotBlank()
+                    ReadoutLine(
+                        hook.agent,
+                        when {
+                            !hook.ok -> p.telegramUnreachable
+                            hook.lastError.isNotBlank() -> "${hook.host} · ${hook.lastError}"
+                            else -> hook.host.ifBlank { "—" }
+                        },
+                        if (bad) levelColor("critical", palette.textFaint) else palette.textFaint,
+                    )
+                }
+            }
+        }
         if (door != null && door.restartPending) {
             Spacer(Modifier.height(10.dp))
             Readout(p.restartOutstanding, alarm = true) {

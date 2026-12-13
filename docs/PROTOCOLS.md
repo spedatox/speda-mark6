@@ -17,7 +17,7 @@ Live state was checked read-only on production on 2026-12-09.
 | **Lifeboat** | Disk/inode/memory watch on an n8n clock, plus tiered reclamation (Tier 1 garbage, Tier 2 the 25 GB Kali image). | Disk 55% (66 GB free), inodes 5%, memory 62% used. The Kali arsenal image is gone, so Tier 2 has nothing to remove. Nothing watches disk today: Orion Spark watches availability only. | **Re-implemented: the read-only watch.** Reclamation is left to Orion's `system_ops` with owner approval. The unattended critical-only Tier 1 is deferred. |
 | **Lockdown** | Owner kill switch that drops inbound SSH and port 8000 through a `SPEDA_LOCKDOWN` iptables chain. Stands down from inside the app. | The flag in `runtime_state.json` is `false` and has never been used since the rewrite. The security watchdog and `security_response` already apply narrow automatic UFW containment. The original design depended on an SSH host bridge, which the Unix-socket broker replaced. | **Deferred.** It needs a new broker action and a server-side dead-man stand-down. Lockout risk makes it a separate, owner-reviewed change. |
 | **Skyfall** | Owner-defined HTTP "projects" fired after a full-screen countdown with an abort. | No Skyfall project was ever stored: the pre-rewrite `runtime_state.json` has no Skyfall key. | **Not re-implemented.** It has never been used. Rebuild it when a project exists to fire. |
-| **Doormat** | Four-phase domain move (stage, cutover, retire, abort) through Caddy, with OAuth/Telegram repointing. | A domain move is planned for mid-December 2026. Current domain `speda.spedatox.systems` comes from Caddy's `$DOMAIN`. The Google and Notion redirects live in managed configuration, and there are 8 Telegram bot webhooks. | **Re-implemented.** |
+| **Doormat** | Four-phase domain move (stage, cutover, retire, abort) through Caddy, with OAuth/Telegram repointing. | A domain move is planned for mid-December 2026. Current domain `speda.spedatox.systems` comes from Caddy's `$DOMAIN`. The Google and Notion redirects live in managed configuration, and there are 8 Telegram bot webhooks. On 2026-12-13 the registrar parked `spedatox.systems` after it lapsed; the server stayed healthy but every client and bot lost it, and nothing had warned. | **Re-implemented and extended** (2026-12-13): identity-proven serving, the Spare Key, peer sites, exact webhook restore and a registration watch. |
 
 ## Octavius (as implemented)
 
@@ -52,28 +52,50 @@ docker exec -i speda-postgres pg_restore --clean --if-exists --no-owner -U speda
 ## Doormat (as implemented)
 
 - `app/services/doormat.py` stores its state in `$SPEDA_DATA_DIR/doormat.json`. The tool is
-  `doormat_protocol`; it is Orion-only and needs the owner present. `GET /host/doormat` serves the
-  Settings panel.
-- **stage**: refuses unless the new hostname resolves to the same address as the current
-  domain (`force` only for a proxy). Returns host steps for Orion: write
-  `/opt/speda/caddy-sites/doormat.caddy` (same routes as the main site) and
-  `caddy reload`. Also returns the owner's checklist: DNS, and the redirect URI of every OAuth provider on the current domain
-  (ADD, do not replace), with the clients' server address after cutover.
-- **cutover**: requires the new hostname to serve `https://<new>/health/live`. Saves
-  every `<provider>_oauth_redirect` (Google, Notion, Microsoft) whose host is the old domain to managed configuration, which needs an
-  app restart. Repoints every bot's webhook through `setWebhook`, keeping `allowed_updates`
-  and the secret.
-- **retire**: requires cutover loaded by a restart and the new domain serving. Host steps:
-  validate the Caddyfile with `DOMAIN=<new>` in a throwaway container, update `DOMAIN` in
-  `/opt/speda/packages/igor/.env`, move `doormat.caddy` aside and recreate Caddy with
-  `--no-deps`. It includes rollback commands.
-- **abort**: removes the staged site. After cutover it also restores the old redirects and
-  webhooks.
-- Verified against production on 2026-12-11: both Caddy configs validate, the retire recreate dry-runs
-  clean, and the DNS and serving probes work from inside the app container. n8n calls the app on
-  `http://app:8000`, so it is unaffected.
-- Not covered: peer subdomains (`hisar.`, `n8n.`, `onyx.`, `yanki.` on the old base domain)
-  and the security watchdog's access log on the new hostname, which takes effect at retire.
+  `doormat_protocol`; it is Orion-only and every action except `status` needs the owner
+  present. `GET /host/doormat` serves the Settings panel on both clients (Heartbreaker and
+  SPEDA Go). `GET /host/doormat/scan` serves the n8n watch.
+- **Serving is proven, not assumed.** `/health/live` returns the process's instance id
+  (`app/instance.py`). A hostname serves only when it returns that id over HTTPS, so a
+  registrar's parking page or a proxy pointing elsewhere is reported as
+  `another server answers`.
+- **stage** (`domain`, optional `peers`, `peer_base`, `force`): refuses unless the new name
+  resolves to an address of a hostname proven to reach this process (the current domain or
+  the Spare Key). With no such hostname it asks for the Spare Key first. Host steps write
+  `caddy-sites/doormat.caddy` (same routes as the main site) and `doormat-peers.caddy`
+  (every peer site on the old base, renamed onto the new base by an awk filter that leaves
+  unrelated sites alone), validate the whole Caddy config, remove both files if it is
+  rejected, and reload. The owner's checklist covers DNS (wildcard for peers), every OAuth
+  redirect on the current domain, Hisar's own Google redirect, and the clients.
+- **cutover**: requires the target to serve this process. Records each bot's current
+  webhook, saves every `<provider>_oauth_redirect` on the old domain to managed
+  configuration (needs an app restart), repoints every webhook with its `allowed_updates`
+  and secret, and reads each one back.
+- **retire**: requires cutover loaded by a restart and the target serving. Host steps: validate
+  the finished set (`DOMAIN=<new>`, peer sites renamed, Doormat files removed) in a throwaway
+  container; copy `caddy-sites`, `packages/igor/.env` and Hisar's `.env` to
+  `/root/doormat-retired`; set `DOMAIN`; rename peer sites in place; move `N8N_DOMAIN` and
+  Hisar's `HISAR_PUBLIC_DOMAIN`/redirect to the new base; remove Doormat's files (and an open
+  Spare Key); recreate Caddy with `--no-deps`. `peer_steps` recreate n8n and Hisar so they
+  publish their new names. It includes rollback commands.
+- **abort**: removes the staged sites. After cutover it restores the old redirects and puts
+  each webhook back exactly where it was recorded (the Spare Key included).
+- **Spare Key** (`spare_key_open` with the server's public IP, `spare_key_use`,
+  `spare_key_return`): serves the app and every peer on `<label>.<ip>.sslip.io` from
+  `caddy-sites/doormat-spare.caddy`, moves the webhooks there once it serves, and brings
+  them home only when the real domain serves again (bots moved elsewhere are left alone).
+  OAuth redirects stay on the real domain: existing connections keep refreshing, new
+  sign-ins wait.
+- **Watch**: `status` and `scan` report a level. Critical: the current domain does not reach
+  this process, the registry (RDAP via rdap.org, cached six hours) marks the domain
+  redemption, pending delete or hold, or it has expired. Watch: expiry within 30 days, the
+  Spare Key open, a restart outstanding, a move stalled over seven days. `scan` records the
+  last level and returns `changed`, so an n8n workflow can poll it daily and wake Orion only
+  on a change. The workflow itself lives in n8n and is not in this repository.
+- Verified by `tests/test_doormat.py`, including the awk and sed filters run against a real
+  peer file. Not yet exercised against production: the retire peer steps and the Spare Key
+  host steps. The 2026-12-13 stand-in (`caddy-sites/temp-sslip.caddy`, Telegram on
+  `speda.169-58-9-86.sslip.io`) was set up by hand before this existed.
 
 ## Lifeboat (as implemented)
 

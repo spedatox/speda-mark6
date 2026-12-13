@@ -80,6 +80,49 @@ data class DoormatChecklistItem(
     val note: String = "",
 )
 
+/** Whether a hostname reaches THIS server (its instance id), not merely whether something answers. */
+@Serializable
+data class DoormatProbe(
+    val host: String = "",
+    val addresses: List<String> = emptyList(),
+    val serving: Boolean = false,
+    val reason: String = "",
+)
+
+/** The Spare Key: <label>.<ip>.sslip.io, standing in while the domain is lost. */
+@Serializable
+data class DoormatSpareKey(
+    val host: String = "",
+    val address: String = "",
+    @SerialName("opened_at") val openedAt: String = "",
+    /** Telegram webhooks point at the spare name. */
+    val active: Boolean = false,
+    val serving: Boolean = false,
+    val reason: String = "",
+)
+
+@Serializable
+data class DoormatRegistration(
+    val known: Boolean = false,
+    val domain: String = "",
+    @SerialName("expires_at") val expiresAt: String = "",
+    @SerialName("days_left") val daysLeft: Int? = null,
+    val status: List<String> = emptyList(),
+    val error: String = "",
+)
+
+@Serializable
+data class DoormatPeer(val host: String = "", val serving: Boolean = false, val reason: String = "")
+
+@Serializable
+data class DoormatWebhook(
+    val agent: String = "",
+    val host: String = "",
+    val pending: Int = 0,
+    @SerialName("last_error") val lastError: String = "",
+    val ok: Boolean = false,
+)
+
 /** GET /host/doormat — where the domain move stands, and what is left by hand. */
 @Serializable
 data class DoormatState(
@@ -91,10 +134,19 @@ data class DoormatState(
     @SerialName("staged_at") val stagedAt: String = "",
     @SerialName("cutover_at") val cutoverAt: String = "",
     @SerialName("current_domain") val currentDomain: String = "",
-    /** null while idle; otherwise whether the new domain actually answers. */
+    @SerialName("current_probe") val currentProbe: DoormatProbe? = null,
+    @SerialName("target_probe") val targetProbe: DoormatProbe? = null,
+    /** null while idle; otherwise whether the new domain actually reaches this server. */
     @SerialName("target_serving") val targetServing: Boolean? = null,
     /** Cutover written but Igor not restarted, so it still runs on the old door. */
     @SerialName("restart_pending") val restartPending: Boolean = false,
+    val peers: List<DoormatPeer> = emptyList(),
+    @SerialName("spare_key") val spareKey: DoormatSpareKey? = null,
+    val registration: DoormatRegistration? = null,
+    /** Only while a move or the Spare Key is in progress. */
+    val telegram: List<DoormatWebhook> = emptyList(),
+    /** "healthy" | "watch" | "critical" */
+    val level: String = "",
     val checklist: List<DoormatChecklistItem> = emptyList(),
     val detail: String = "",
     @Transient val reachable: Boolean = false,

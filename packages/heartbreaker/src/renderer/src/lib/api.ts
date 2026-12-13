@@ -1694,6 +1694,43 @@ export interface DoormatChecklistItem {
   note: string
 }
 
+/** Whether a hostname reaches THIS server (its instance id), not merely whether something answers. */
+export interface DoormatProbe {
+  host: string
+  addresses: string[]
+  serving: boolean
+  /** Why not, when not: 'does not resolve', 'another server answers (parked…)', … */
+  reason: string
+}
+
+export interface DoormatSpareKey {
+  /** <label>.<ip>.sslip.io — a free name that always resolves to the server's IP. */
+  host: string
+  address: string
+  opened_at: string
+  /** Telegram webhooks point at the spare name. */
+  active: boolean
+  serving: boolean
+  reason: string
+}
+
+export interface DoormatRegistration {
+  known: boolean
+  domain: string
+  expires_at: string
+  days_left: number | null
+  status: string[]
+  error: string
+}
+
+export interface DoormatWebhook {
+  agent: string
+  host: string
+  pending: number
+  last_error: string
+  ok: boolean
+}
+
 export interface DoormatState {
   /** Client-side only — see LifeboatState.reachable. */
   reachable: boolean
@@ -1705,25 +1742,38 @@ export interface DoormatState {
   staged_at: string
   cutover_at: string
   current_domain: string
-  /** null while idle; otherwise whether the new domain actually answers. */
+  current_probe: DoormatProbe | null
+  target_probe: DoormatProbe | null
+  /** null while idle; otherwise whether the new domain actually reaches this server. */
   target_serving: boolean | null
   /** Cutover written but Igor not restarted, so it still runs on the old domain. */
   restart_pending: boolean
+  peers: { host: string; serving: boolean; reason: string }[]
+  spare_key: DoormatSpareKey | null
+  registration: DoormatRegistration | null
+  /** Only while a move or the Spare Key is in progress. */
+  telegram: DoormatWebhook[]
+  /** 'healthy' | 'watch' | 'critical' */
+  level: string
+  reasons: string[]
   checklist: DoormatChecklistItem[]
+  history: { from: string; to: string; retired_at: string }[]
   detail: string
 }
 
 const doormatUnknown = (): DoormatState => ({
   reachable: false, enabled: false, phase: '', target: '', previous: '', staged_at: '', cutover_at: '',
-  current_domain: '', target_serving: null, restart_pending: false,
-  checklist: [], detail: '',
+  current_domain: '', current_probe: null, target_probe: null, target_serving: null, restart_pending: false,
+  peers: [], spare_key: null, registration: null, telegram: [], level: '', reasons: [],
+  checklist: [], history: [], detail: '',
 })
 
 export async function getDoormat(config: AppConfig): Promise<DoormatState> {
   try {
     const res = await fetch(`${config.apiBase}/host/doormat`, { headers: authHeaders(config) })
     if (!res.ok) return doormatUnknown()
-    return { ...(await res.json()), reachable: true }
+    // Spread over the defaults so an older server without the newer fields still renders.
+    return { ...doormatUnknown(), ...(await res.json()), reachable: true }
   } catch {
     return doormatUnknown()
   }
