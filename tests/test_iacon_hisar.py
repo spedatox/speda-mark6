@@ -284,9 +284,10 @@ def test_chat_upload_reads_word_worksheet_with_notes_media_and_controls():
         name="Introduction to Algorithm Analysis.docx", data=base64.b64encode(data).decode(), media_type=DOCX))
     text = prepared["extracted"]
     assert text.startswith("[Extraction note:") and "Images" in text
-    for expected in ("running time of reorder", "Name: Ahmet", "Inserted answer", "[1] See lecture 3."):
+    for expected in ("running time of reorder", "Name: Ahmet", "[^1]: See lecture 3."):
         assert expected in text
-    assert "Removed answer" not in text
+    # Tracked changes are shown as changes, so the reader knows what was inserted and what was removed.
+    assert "{+Inserted answer+}{-Removed answer-}" in text
 
 
 def test_chat_upload_still_refuses_xml_entities():

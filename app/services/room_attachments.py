@@ -46,6 +46,8 @@ def extract_room_document(data, mime, max_bytes):
             from app.services.office_read import read_office
             try:
                 text = read_office(data, kind)
+            except ValueError as exc:
+                raise CoordinationError('attachment_extraction', str(exc), 422) from exc
             except Exception:
                 text = ''
             if text.strip():

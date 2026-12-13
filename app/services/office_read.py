@@ -45,7 +45,21 @@ def _archive(blob: bytes) -> zipfile.ZipFile:
     infos = archive.infolist()
     if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNCOMPRESSED:
         raise ValueError("Office archive exceeds safe limits")
+    # No part may declare a DTD or entities, read or not: such a file is refused whole.
+    for info in infos:
+        if info.filename.endswith((".xml", ".rels")):
+            head = archive.read(info).upper()
+            if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
+                raise ValueError("Office XML entity declarations are unsupported")
     return archive
+
+
+def _visual_note(archive: zipfile.ZipFile, prefix: str) -> str | None:
+    folders = tuple(f"{prefix}/{name}/" for name in ("media", "embeddings", "charts", "diagrams"))
+    if any(n.startswith(folders) for n in archive.namelist()):
+        return ("[Extraction note: Images and embedded objects were not inspected as text; look at a page with "
+                "read_chat_attachment view=true to see them.]")
+    return None
 
 
 def _xml(archive: zipfile.ZipFile, name: str):
@@ -260,6 +274,9 @@ def read_docx(blob: bytes) -> str:
     sections: list[str] = []
     revisions = any(True for _ in body.iter(f"{W}ins", f"{W}del"))
     parts = word.blocks(body)
+    note = _visual_note(archive, "word")
+    if note:
+        sections.append(note)
     if revisions:
         sections.append("[This document has tracked changes: insertions are marked {+…+} and deletions {-…-}.]")
     sections.append("\n\n".join(parts))
