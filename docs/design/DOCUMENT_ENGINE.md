@@ -1,8 +1,28 @@
 # Document Engine: Fill, Read, Generate
 
-Status: 2026-12-13. Build steps 1–3 (DOCX fill in place) are built: `app/services/ooxml/`,
-`app/skills/fill_document.py`, tests in `tests/test_docx_fill.py` and `tests/test_client_compat.py`.
-Everything else is still design.
+Status: 2026-12-13. Built:
+
+- **Fill in place (steps 1–7):** DOCX (`app/services/ooxml/docx_fill.py`), PDF forms and flat PDFs as an
+  incremental update (`app/services/pdf_fill.py`), XLSX (`ooxml/xlsx_fill.py`) and PPTX
+  (`ooxml/pptx_fill.py`) behind one `fill_document` skill. Tracked-change editing of Word files is
+  `edit_document` (`ooxml/docx_edit.py`). Both render the result in the sandbox and deliver only after the
+  agent has looked at the pages (`app/skills/document_review.py`, `app/services/document_render.py`).
+- **Reading (step 8, partly):** reading-order extraction for DOCX, PPTX and XLSX (`app/services/office_read.py`)
+  on chat and room uploads, a page picture on request (`read_chat_attachment view=true`), and a note when a
+  PDF has no text layer. Not built: sending PDFs to the model as native `document` blocks, and OCR at
+  upload time (a scan is read from its page pictures, or with `layout=true ocr=true`).
+- **Layout (step 9):** Docling in the sandbox for `read_chat_attachment layout=true`
+  (`app/services/pdf_layout.py`, `packages/sandbox/studio/pdf_layout.py`), with pdfplumber tables as the
+  local fallback. There is no hosted fallback.
+- **Generation (step 10, partly):** `generate_document` parses with markdown-it-py
+  (`app/services/doc_markdown.py`), renders native tables and nested lists in every format, splits
+  overloaded slides, and reviews pages before delivery. Code-based building is the `document-studio` skill
+  doc plus `review_sandbox_file`, with pptxgenjs and docx in the sandbox image. Not built: a separate
+  theme module and the blind A/B against the old output, which is the owner's call.
+
+Not verified before shipping: the sandbox image build (LibreOffice, Docling and npm layers) and live
+rendering, since no Docker was available while building, and PDF generation, since WeasyPrint does not run
+on the development machine.
 
 ## Why
 

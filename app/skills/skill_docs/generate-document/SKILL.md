@@ -68,6 +68,11 @@ brief, finance ledger, intelligence dossier, clinical sheet, or operations
 report); its brand colour and small page-footer signature are applied by the
 generator, so do not add a signature to the Markdown.
 
+Everything CommonMark offers renders natively in every format: nested lists,
+tables (with column alignment), code blocks, block quotes, links, **bold**,
+*italic* and ~~strikethrough~~. In a deck, a table becomes a native table on its
+own slide and a slide with too much text continues on the next.
+
 ## Tool call
 
 ```json
@@ -77,6 +82,17 @@ generator, so do not add a signature to the Markdown.
   "content": "Full Markdown body as described above"
 }
 ```
+
+## Review before delivery
+
+When the pages can be rendered, the first call delivers nothing: it returns the
+pages as pictures and a `review_token`. Look at every page. If text overflows,
+a slide is overloaded or a table is unreadable, change the Markdown and call
+again without `reviewed`. When the pages are right, call again with the same
+arguments plus `"reviewed": "<review_token>"` to deliver.
+
+For a designed deck, a report with charts or a financial model, load the
+`document-studio` skill and build it from code instead.
 
 ## Signature
 

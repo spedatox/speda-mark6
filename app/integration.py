@@ -8,7 +8,7 @@ DOMAIN_SKILLS = {
     "reminders": ("RemindersSkill",),
     "automations": ("AutomationsSkill",),
     "onyx": ("OnyxSkill",),
-    "sandbox": ("RunCommandSkill", "DeliverFileSkill"),
+    "sandbox": ("RunCommandSkill", "DeliverFileSkill", "ReviewSandboxFileSkill"),
     "github": ("GitHubReadSkill", "RepoReadSkill", "CodingJobSkill"),
     "solus": ("SolusAccountingSkill",),
     "attendance": ("AttendanceStatusSkill", "AskAttendanceSkill", "RecordAttendanceSkill"),

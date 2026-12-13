@@ -114,3 +114,46 @@ class DeliverFileSkill(Skill):
         await asyncio.to_thread(save)
         from app.core.files import register_file
         return json.dumps({'status':'delivered','file':register_file(context,str(destination),args.get('title') or path.stem)})
+
+
+class ReviewSandboxFileSkill(Skill):
+    name='review_sandbox_file'
+    read_only=True
+    memoize=False
+    requires_network=True
+    deferred=True
+    search_keywords='sandbox render preview look check pages slides document pptx docx xlsx pdf review'
+    description=(
+        'Render a document you built in the sandbox workspace (PPTX, DOCX, XLSX or PDF) and return its pages as '
+        'pictures, so you can see it the way the owner will before delivering it. '
+        'Use it after a run_command script writes a deck, report or workbook and again after every fix, until the '
+        'pages are right; then hand the file over with deliver_file. '
+        'Do not use it for the owner\'s own shared files (fill_document and read_chat_attachment show those) or for '
+        'files on the API host. '
+        'Returns the page count and up to six page images starting at first_page.')
+    input_schema={'type':'object','properties':{'path':{'type':'string','minLength':1,'maxLength':1000},
+        'first_page':{'type':'integer','minimum':1,'default':1},
+        'pages':{'type':'integer','minimum':1,'maximum':6,'default':6}},'required':['path'],'additionalProperties':False}
+
+    async def execute(self,args,context):
+        if not settings.sandbox_url: return '{"status":"unconfigured"}'
+        raw=args['path']
+        path=PurePosixPath(raw)
+        if path.is_absolute() or '..' in path.parts or '\\' in raw or ':' in raw or not path.name:
+            return '{"status":"rejected","detail":"Use a relative path inside the sandbox workspace."}'
+        suffix=path.suffix.lower()
+        if suffix not in ('.pptx','.docx','.xlsx','.pdf','.odt','.doc'):
+            return '{"status":"unsupported","detail":"Only PPTX, DOCX, XLSX and PDF files can be rendered."}'
+        status,body=await request_bytes('GET',settings.sandbox_url.rstrip('/')+'/file',
+            params={'path':str(path)},maximum=32*1024**2)
+        if status>=300: return json.dumps({'status':'unavailable','http_status':status})
+        from app.services.document_render import render_pages
+        first=args.get('first_page',1)
+        rendering=await render_pages(body,suffix,max_pages=args.get('pages',6),dpi=80,first_page=first)
+        if rendering is None:
+            return '{"status":"render_failed","detail":"The file could not be rendered; check it opens, then try again."}'
+        if not rendering.images:
+            return json.dumps({'status':'invalid_page','page_count':rendering.page_count})
+        head={'status':'ok','path':str(path),'page_count':rendering.page_count,'first_page':first,
+              'shown':len(rendering.images)}
+        return [{'type':'text','text':json.dumps(head)},*rendering.blocks(path.name)]

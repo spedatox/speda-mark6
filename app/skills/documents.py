@@ -14,6 +14,8 @@ from app.config import settings
 from app.core.context import AgentContext
 from app.skills.base import Skill
 from app.schemas.llm import ProviderError
+from app.services.doc_markdown import drop_repeated_title, plain, to_html
+from app.services.doc_markdown import parse as parse_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -51,124 +53,6 @@ def _pdf_font_faces() -> str:
             f"font-style: {style}; src: url('{path.resolve().as_uri()}'); }}"
         )
     return "\n".join(faces)
-
-
-# ── Markdown parsing ──────────────────────────────────────────────────────────
-
-def _is_hr(line: str) -> bool:
-    """A thematic break: 3+ of -, *, or _ (no pipes, so table separators are excluded)."""
-    s = line.strip().replace(" ", "")
-    return len(s) >= 3 and (set(s) == {"-"} or set(s) == {"*"} or set(s) == {"_"})
-
-
-def _is_table_sep(line: str) -> bool:
-    """A table separator row, e.g. |---|:--:|---| or ---|---."""
-    s = line.strip()
-    if "|" not in s and "-" not in s:
-        return False
-    cells = [c.strip() for c in s.strip("|").split("|")]
-    if not cells:
-        return False
-    return all(c and set(c) <= {"-", ":"} and "-" in c for c in cells)
-
-
-def _split_row(line: str) -> list[str]:
-    """Split a markdown table row into trimmed cells."""
-    return [c.strip() for c in line.strip().strip("|").split("|")]
-
-
-_ORDERED_RE = re.compile(r"^(\d+)\.\s+(.*)$")
-
-
-def _parse_blocks(content: str) -> list[dict]:
-    """
-    Parse Markdown content into typed blocks.
-
-    Block types:
-      h1/h2/h3   {"type", "text"}
-      bullet     {"type", "text"}
-      ordered    {"type", "text", "num"}
-      hr         {"type"}
-      table      {"type", "header": [str], "rows": [[str]]}
-      paragraph  {"type", "text"}
-    """
-    blocks: list[dict] = []
-    lines = content.splitlines()
-    i = 0
-    n = len(lines)
-
-    while i < n:
-        line = lines[i].rstrip()
-        stripped = line.strip()
-
-        if not stripped:
-            i += 1
-            continue
-
-        # ── Table: a row whose next line is a separator ──────────────────────
-        if "|" in stripped and i + 1 < n and _is_table_sep(lines[i + 1]):
-            header = _split_row(stripped)
-            rows: list[list[str]] = []
-            i += 2  # skip header + separator
-            while i < n and "|" in lines[i] and lines[i].strip():
-                if _is_hr(lines[i]):
-                    break
-                rows.append(_split_row(lines[i]))
-                i += 1
-            # Normalise ragged rows to header width
-            width = len(header)
-            rows = [(r + [""] * width)[:width] for r in rows]
-            blocks.append({"type": "table", "header": header, "rows": rows})
-            continue
-
-        if _is_hr(line):
-            blocks.append({"type": "hr"})
-        elif stripped.startswith("### "):
-            blocks.append({"type": "h3", "text": stripped[4:]})
-        elif stripped.startswith("## "):
-            blocks.append({"type": "h2", "text": stripped[3:]})
-        elif stripped.startswith("# "):
-            blocks.append({"type": "h1", "text": stripped[2:]})
-        elif stripped.startswith("- ") or stripped.startswith("* "):
-            blocks.append({"type": "bullet", "text": stripped[2:]})
-        elif _ORDERED_RE.match(stripped):
-            m = _ORDERED_RE.match(stripped)
-            blocks.append({"type": "ordered", "text": m.group(2), "num": int(m.group(1))})
-        else:
-            blocks.append({"type": "paragraph", "text": line})
-        i += 1
-
-    return blocks
-
-
-def _dedupe_title(blocks: list[dict], title: str) -> list[dict]:
-    """Drop a leading H1 that merely repeats the document title (the cover already shows it)."""
-    norm = title.strip().lower()
-    for idx, b in enumerate(blocks):
-        if b["type"] in ("hr",):
-            continue
-        if b["type"] == "h1" and _strip_md(b["text"]).strip().lower() == norm:
-            return blocks[:idx] + blocks[idx + 1:]
-        break
-    return blocks
-
-
-def _strip_md(text: str) -> str:
-    """Strip inline **bold**, *italic*, and `code` markers."""
-    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-    text = re.sub(r"\*(.+?)\*", r"\1", text)
-    text = re.sub(r"`(.+?)`", r"\1", text)
-    return text
-
-
-def _md_to_html(text: str) -> str:
-    """Escape text for safe HTML embedding, then convert inline **bold**,
-    *italic*, and `code` markers to their tag equivalents."""
-    text = html.escape(text, quote=False)
-    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"\*(.+?)\*", r"<em>\1</em>", text)
-    text = re.sub(r"`(.+?)`", r"<code>\1</code>", text)
-    return text
 
 
 # ── Colour helpers ──────────────────────────────────────────────────────────
@@ -251,70 +135,183 @@ def _output_path(title: str, ext: str) -> str:
 
 
 # ── Generators ────────────────────────────────────────────────────────────────
+# All three read the same parse (app/services/doc_markdown.py): headings,
+# nested lists, code, quotes, tables, links and inline emphasis arrive as
+# structure, so nothing reaches the page as a literal asterisk or pipe.
+
+_MONO = "Consolas"
+_SLIDE_LINES = 9          # body lines a slide holds before it continues on the next
+
 
 def _generate_pptx(title: str, content: str, accent: str = _DEFAULT_ACCENT,
                    author: str | None = None, pdf_layout: str = "executive") -> str:
     from pptx import Presentation        # type: ignore[import]
     from pptx.dml.color import RGBColor  # type: ignore[import]
+    from pptx.enum.text import MSO_AUTO_SIZE  # type: ignore[import]
+    from pptx.util import Emu, Pt        # type: ignore[import]
 
-    heading_rgb = RGBColor.from_string(_palette(accent)["heading"].lstrip("#").upper())
+    pal = _palette(accent)
+    heading_rgb = RGBColor.from_string(pal["heading"].lstrip("#").upper())
+    header_rgb = RGBColor.from_string(pal["header_bg"].lstrip("#").upper())
+    ink_rgb = RGBColor.from_string(pal["ink"].lstrip("#").upper())
 
-    def _color_title(shape) -> None:
-        """Tint a slide's title text with the agent accent."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Emu(12192000), Emu(6858000)   # 16:9
+    width, height = prs.slide_width, prs.slide_height
+    margin = Emu(457200)
+
+    def color_title(shape) -> None:
         for para in shape.text_frame.paragraphs:
             for run in para.runs:
                 run.font.color.rgb = heading_rgb
 
-    prs = Presentation()
+    def fill_runs(paragraph, runs, size=None, mono=False) -> None:
+        for item in runs:
+            run = paragraph.add_run()
+            run.text = item["text"]
+            font = run.font
+            font.bold = item["bold"] or None
+            font.italic = item["italic"] or None
+            if item["code"] or mono:
+                font.name = _MONO
+            if size:
+                font.size = size
+            if item["link"]:
+                run.hyperlink.address = item["link"]
 
-    # ── Title slide ──────────────────────────────────────────────────────────
-    title_layout = prs.slide_layouts[0]
-    slide = prs.slides.add_slide(title_layout)
-    slide.shapes.title.text = title
-    _color_title(slide.shapes.title)
-    if len(slide.placeholders) > 1:
-        slide.placeholders[1].text = _signature(author)
+    def fit(shape):
+        shape.left, shape.top = margin, Emu(1371600)
+        shape.width, shape.height = width - 2 * margin, height - Emu(1371600) - margin
+        shape.text_frame.word_wrap = True
+        shape.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
 
-    # ── Group blocks into slides at each H2 boundary ─────────────────────────
-    slides: list[dict] = []   # [{"title": str, "lines": list[str]}]
+    def place_title(slide):
+        shape = slide.shapes.title
+        shape.left, shape.top, shape.width = margin, Emu(365760), width - 2 * margin
+        shape.height = Emu(914400)
+        return shape
+
+    cover = prs.slides.add_slide(prs.slide_layouts[0])
+    cover.shapes.title.text = title
+    color_title(cover.shapes.title)
+    if len(cover.placeholders) > 1:
+        cover.placeholders[1].text = _signature(author)
+    for shape in cover.placeholders:
+        shape.left, shape.width = margin, width - 2 * margin
+
+    # Group blocks into slides at each H2; an H1 opens a section divider.
+    slides: list[dict] = []
     current: dict | None = None
-
-    for block in _dedupe_title(_parse_blocks(content), title):
+    for block in drop_repeated_title(parse_markdown(content), title):
         kind = block["type"]
-        if kind == "h2":
+        if kind == "heading" and block["level"] <= 2:
             if current is not None:
                 slides.append(current)
-            current = {"title": block["text"], "lines": []}
-        elif current is None:
+            current = {"title": plain(block["runs"]), "blocks": [], "section": block["level"] == 1}
+            if block["level"] == 1:
+                slides.append(current)
+                current = None
             continue
-        elif kind == "hr":
-            continue
-        elif kind == "table":
-            current["lines"].append("• " + "  |  ".join(_strip_md(c) for c in block["header"]))
-            for row in block["rows"]:
-                current["lines"].append("    " + "  |  ".join(_strip_md(c) for c in row))
-        else:
-            prefix = "• " if kind in ("bullet", "ordered") else ""
-            indent = "    " if kind == "h3" else ""
-            current["lines"].append(indent + prefix + _strip_md(block["text"]))
-
+        if current is None:
+            current = {"title": title, "blocks": [], "section": False}
+        if kind != "hr":
+            current["blocks"].append(block)
     if current is not None:
         slides.append(current)
 
-    # ── Render content slides ─────────────────────────────────────────────────
-    content_layout = prs.slide_layouts[1]
-    for slide_data in slides:
-        sl = prs.slides.add_slide(content_layout)
-        sl.shapes.title.text = slide_data["title"]
-        _color_title(sl.shapes.title)
-        if len(sl.placeholders) > 1:
-            tf = sl.placeholders[1].text_frame
-            tf.clear()
-            for i, line in enumerate(slide_data["lines"]):
-                if i == 0:
-                    tf.paragraphs[0].text = line
-                else:
-                    tf.add_paragraph().text = line
+    def text_slide(heading, blocks, continued=False):
+        slide = prs.slides.add_slide(prs.slide_layouts[1])
+        place_title(slide).text = heading + (" (cont.)" if continued else "")
+        color_title(slide.shapes.title)
+        body = slide.placeholders[1]
+        fit(body)
+        frame = body.text_frame
+        frame.clear()
+        first = True
+        for block in blocks:
+            paragraph = frame.paragraphs[0] if first else frame.add_paragraph()
+            first = False
+            kind = block["type"]
+            if kind == "item":
+                paragraph.level = min(4, block["level"] + (1 if block["continued"] else 0))
+                runs = block["runs"]
+                if block["ordered"] and not block["continued"] and runs:
+                    runs = [{**runs[0], "text": f"{block['number']}. ", "link": None}] + runs
+                fill_runs(paragraph, runs)
+            elif kind == "heading":
+                fill_runs(paragraph, [{**r, "bold": True} for r in block["runs"]])
+            elif kind == "quote":
+                fill_runs(paragraph, [{**r, "italic": True} for r in block["runs"]])
+            elif kind == "code":
+                fill_runs(paragraph, [{"text": block["text"], "bold": False, "italic": False, "code": True,
+                                       "strike": False, "link": None}], size=Pt(12))
+            else:
+                fill_runs(paragraph, block["runs"])
+        return slide
+
+    def table_slide(heading, table, lead):
+        slide = prs.slides.add_slide(prs.slide_layouts[5])
+        place_title(slide).text = heading
+        color_title(slide.shapes.title)
+        top = Emu(1371600)
+        if lead:
+            box = slide.shapes.add_textbox(margin, top, width - 2 * margin, Emu(640080))
+            box.text_frame.word_wrap = True
+            fill_runs(box.text_frame.paragraphs[0], [r for b in lead for r in (b.get("runs") or [])])
+            top = Emu(top + 731520)
+        rows = [table["header"]] + table["rows"][:14]
+        columns = len(table["header"])
+        shape = slide.shapes.add_table(len(rows), columns, margin, top, width - 2 * margin,
+                                       Emu(min(height - top - margin, 370840 * len(rows))))
+        grid = shape.table
+        size = Pt(14 if len(rows) <= 6 else 12 if len(rows) <= 10 else 10)
+        for r, row in enumerate(rows):
+            for c, runs in enumerate(row[:columns]):
+                cell = grid.cell(r, c)
+                cell.text_frame.word_wrap = True
+                paragraph = cell.text_frame.paragraphs[0]
+                fill_runs(paragraph, [{**x, "bold": x["bold"] or r == 0} for x in runs], size=size)
+                if r == 0:
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb = header_rgb
+                    for run in paragraph.runs:
+                        run.font.color.rgb = ink_rgb
+        if len(table["rows"]) > 14:
+            table_slide(heading + " (cont.)", {**table, "rows": table["rows"][14:]}, [])
+
+    def lines_of(block) -> int:
+        if block["type"] == "code":
+            return block["text"].count("\n") + 1
+        return 1 + len(plain(block.get("runs") or [])) // 90
+
+    for data in slides:
+        if data["section"]:
+            slide = prs.slides.add_slide(prs.slide_layouts[2])
+            slide.shapes.title.text = data["title"]
+            color_title(slide.shapes.title)
+            continue
+        pending: list[dict] = []
+        used = 0
+        continued = False
+        for block in data["blocks"]:
+            if block["type"] == "table":
+                lead = pending if pending and all(b["type"] == "paragraph" for b in pending) and used <= 2 else []
+                if pending and not lead:
+                    text_slide(data["title"], pending, continued)
+                    continued = True
+                table_slide(data["title"] + (" (cont.)" if continued else ""), block, lead)
+                continued = True
+                pending, used = [], 0
+                continue
+            size = lines_of(block)
+            if pending and used + size > _SLIDE_LINES:
+                text_slide(data["title"], pending, continued)
+                continued = True
+                pending, used = [], 0
+            pending.append(block)
+            used += size
+        if pending or not data["blocks"]:
+            text_slide(data["title"], pending, continued)
 
     path = _output_path(title, "pptx")
     prs.save(path)
@@ -324,6 +321,8 @@ def _generate_pptx(title: str, content: str, accent: str = _DEFAULT_ACCENT,
 def _generate_docx(title: str, content: str, accent: str = _DEFAULT_ACCENT,
                    author: str | None = None, pdf_layout: str = "executive") -> str:
     from docx import Document                 # type: ignore[import]
+    from docx.enum.text import WD_ALIGN_PARAGRAPH  # type: ignore[import]
+    from docx.opc.constants import RELATIONSHIP_TYPE  # type: ignore[import]
     from docx.oxml import OxmlElement         # type: ignore[import]
     from docx.oxml.ns import qn               # type: ignore[import]
     from docx.shared import Pt, RGBColor      # type: ignore[import]
@@ -332,56 +331,109 @@ def _generate_docx(title: str, content: str, accent: str = _DEFAULT_ACCENT,
     heading_hex = pal["heading"].lstrip("#")
     header_bg_hex = pal["header_bg"].lstrip("#")
     heading_rgb = RGBColor.from_string(heading_hex.upper())
+    link_rgb = RGBColor.from_string(_readable(accent).lstrip("#").upper())
 
-    def _shade(cell, hex6: str) -> None:
+    def shade(element, hex6: str) -> None:
         shd = OxmlElement("w:shd")
         shd.set(qn("w:val"), "clear")
         shd.set(qn("w:fill"), hex6.upper())
-        cell._tc.get_or_add_tcPr().append(shd)
+        element.append(shd)
 
     doc = Document()
+    styles = doc.styles
+    styles["Normal"].font.name = "Calibri"
+    styles["Normal"].font.size = Pt(11)
     doc.add_heading(title, level=0)
 
-    for block in _dedupe_title(_parse_blocks(content), title):
+    def add_runs(paragraph, runs, size=None) -> None:
+        for item in runs:
+            if item["link"]:
+                part = paragraph.part
+                rel = part.relate_to(item["link"], RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+                link = OxmlElement("w:hyperlink")
+                link.set(qn("r:id"), rel)
+                paragraph._p.append(link)
+                run = paragraph.add_run(item["text"])
+                link.append(run._r)
+                run.font.underline = True
+                run.font.color.rgb = link_rgb
+            else:
+                pieces = item["text"].split("\n")
+                for index, piece in enumerate(pieces):
+                    run = paragraph.add_run(piece)
+                    if index < len(pieces) - 1:
+                        run.add_break()
+                    run.bold = item["bold"] or None
+                    run.italic = item["italic"] or None
+                    run.font.strike = item["strike"] or None
+                    if item["code"]:
+                        run.font.name = _MONO
+                        run.font.size = Pt(9.5)
+                    elif size:
+                        run.font.size = size
+                continue
+            run.bold = item["bold"] or None
+            run.italic = item["italic"] or None
+
+    def list_style(block) -> str:
+        base = "List Number" if block["ordered"] else "List Bullet"
+        level = min(3, block["level"] + 1)
+        name = base if level == 1 else f"{base} {level}"
+        return name if name in [s.name for s in styles] else base
+
+    for block in drop_repeated_title(parse_markdown(content), title):
         kind = block["type"]
         if kind == "hr":
-            # Horizontal rule rendered as a thin bottom border on an empty paragraph.
             p = doc.add_paragraph()
-            pPr = p._p.get_or_add_pPr()
             pbdr = OxmlElement("w:pBdr")
             bottom = OxmlElement("w:bottom")
-            bottom.set(qn("w:val"), "single")
-            bottom.set(qn("w:sz"), "6")
-            bottom.set(qn("w:space"), "1")
-            bottom.set(qn("w:color"), heading_hex)
+            for key, value in (("w:val", "single"), ("w:sz", "6"), ("w:space", "1"), ("w:color", heading_hex)):
+                bottom.set(qn(key), value)
             pbdr.append(bottom)
-            pPr.append(pbdr)
-            continue
-        if kind == "table":
-            t = doc.add_table(rows=1, cols=len(block["header"]))
+            p._p.get_or_add_pPr().append(pbdr)
+        elif kind == "table":
+            columns = len(block["header"])
+            t = doc.add_table(rows=1, cols=columns)
             t.style = "Table Grid"
             for cell, head in zip(t.rows[0].cells, block["header"]):
-                cell.text = _strip_md(head)
-                _shade(cell, header_bg_hex)
-                for run in cell.paragraphs[0].runs:
-                    run.bold = True
+                add_runs(cell.paragraphs[0], [{**r, "bold": True} for r in head])
+                shade(cell._tc.get_or_add_tcPr(), header_bg_hex)
+            # The header row repeats on every page the table spans.
+            header = OxmlElement("w:tblHeader")
+            header.set(qn("w:val"), "true")
+            t.rows[0]._tr.get_or_add_trPr().append(header)
             for row in block["rows"]:
-                cells = t.add_row().cells
-                for cell, val in zip(cells, row):
-                    cell.text = _strip_md(val)
-            continue
-
-        text = _strip_md(block["text"])
-        if kind in ("h1", "h2", "h3"):
-            h = doc.add_heading(text, level=int(kind[1]))
+                for cell, runs in zip(t.add_row().cells, row):
+                    add_runs(cell.paragraphs[0], runs)
+            for column, align in enumerate(block["align"]):
+                if align in ("right", "center"):
+                    for row in t.rows:
+                        row.cells[column].paragraphs[0].alignment = (
+                            WD_ALIGN_PARAGRAPH.RIGHT if align == "right" else WD_ALIGN_PARAGRAPH.CENTER)
+            doc.add_paragraph()
+        elif kind == "heading":
+            h = doc.add_heading(level=min(9, block["level"]))
+            add_runs(h, block["runs"])
             for run in h.runs:
                 run.font.color.rgb = heading_rgb
-        elif kind == "bullet":
-            doc.add_paragraph(text, style="List Bullet")
-        elif kind == "ordered":
-            doc.add_paragraph(text, style="List Number")
+        elif kind == "item":
+            if block["continued"]:
+                p = doc.add_paragraph()
+                p.paragraph_format.left_indent = Pt(18 * (block["level"] + 1))
+            else:
+                p = doc.add_paragraph(style=list_style(block))
+            add_runs(p, block["runs"])
+        elif kind == "quote":
+            p = doc.add_paragraph(style="Quote" if "Quote" in [s.name for s in styles] else None)
+            add_runs(p, block["runs"])
+        elif kind == "code":
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Pt(8)
+            shade(p._p.get_or_add_pPr(), "F3F4F6")
+            add_runs(p, [{"text": block["text"], "bold": False, "italic": False, "code": True,
+                          "strike": False, "link": None}])
         else:
-            doc.add_paragraph(text)
+            add_runs(doc.add_paragraph(), block["runs"])
 
     # Signature — last thing in the document, muted and smaller than the body.
     sig = doc.add_paragraph()
@@ -448,47 +500,7 @@ def _generate_pdf(title: str, content: str, accent: str = _DEFAULT_ACCENT,
 
     pal = _palette(accent)
 
-    # Buffer consecutive bullet/ordered items so they render as one tight list.
-    body: list[str] = []
-    pending: list[str] = []
-    pending_kind: str | None = None
-
-    def flush_list():
-        nonlocal pending, pending_kind
-        if not pending:
-            return
-        tag = "ul" if pending_kind == "bullet" else "ol"
-        body.append(f"<{tag}>" + "".join(pending) + f"</{tag}>")
-        pending = []
-        pending_kind = None
-
-    for block in _dedupe_title(_parse_blocks(content), title):
-        kind = block["type"]
-
-        if kind in ("bullet", "ordered"):
-            if pending_kind and pending_kind != kind:
-                flush_list()
-            pending_kind = kind
-            pending.append(f"<li>{_md_to_html(block['text'])}</li>")
-            continue
-
-        flush_list()
-
-        if kind == "hr":
-            body.append('<hr class="thin">')
-        elif kind in ("h1", "h2", "h3"):
-            body.append(f"<{kind}>{_md_to_html(block['text'])}</{kind}>")
-        elif kind == "table":
-            head_cells = "".join(f"<th>{_md_to_html(c)}</th>" for c in block["header"])
-            row_html = "".join(
-                "<tr>" + "".join(f"<td>{_md_to_html(c)}</td>" for c in row) + "</tr>"
-                for row in block["rows"]
-            )
-            body.append(f"<table><thead><tr>{head_cells}</tr></thead><tbody>{row_html}</tbody></table>")
-        else:
-            body.append(f"<p>{_md_to_html(block['text'])}</p>")
-
-    flush_list()
+    body = [to_html(content, title)]
 
     doc_html = f"""<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8"><title>{html.escape(title)}</title><style>
@@ -510,7 +522,12 @@ table {{ width: 100%; border-collapse: collapse; margin: 6pt 0 8pt; font-size: 9
 th, td {{ border: 0.4pt solid {pal['rule']}; padding: 5pt 7pt; text-align: left; vertical-align: middle; }}
 th {{ background: {pal['header_bg']}; border-bottom: 0.8pt solid {pal['muted']}; font-weight: bold; }}
 tbody tr:nth-child(even) td {{ background: {pal['zebra']}; }}
-code {{ font-family: 'DejaVu Sans Mono', monospace; }}
+code {{ font-family: 'DejaVu Sans Mono', monospace; font-size: 9pt; }}
+pre {{ background: #f3f4f6; padding: 6pt 8pt; border-radius: 3pt; white-space: pre-wrap; font-size: 8.5pt; }}
+blockquote {{ margin: 4pt 0 6pt; padding: 2pt 0 2pt 10pt; border-left: 2pt solid {pal['accent']}; color: {pal['muted']}; }}
+a {{ color: {pal['heading']}; }}
+thead {{ display: table-header-group; }}
+tr {{ break-inside: avoid; }}
 {_pdf_layout_css(pdf_layout, pal)}
 </style></head>
 <body>
@@ -541,6 +558,15 @@ _REQUIRED_LIBS = {
 }
 
 
+_HOW_TO_REVIEW = (
+    "Nothing has been delivered yet. Look at every page as the owner will: text overflowing a slide or a "
+    "table cell, a slide with a single orphan line, tables too wide or too long to read, headings left at "
+    "the bottom of a page, anything the content did not intend. If something is wrong, change the Markdown "
+    "(split a long slide, shorten a table, reword) and call again without 'reviewed'. If the pages are right, "
+    "call again with exactly the same arguments plus reviewed set to review_token."
+)
+
+
 class DocumentsSkill(Skill):
     name = "generate_document"
     deferred = True
@@ -554,7 +580,10 @@ class DocumentsSkill(Skill):
         "those are answered with an html or svg fenced code block, not this tool. "
         "NEVER use it to fill in or rework a document the owner shared — fill_document fills "
         "their own file in place; recreating it here destroys the original layout. "
-        "Returns the absolute path to the generated file."
+        "When the pages can be rendered, the first call returns them as pictures with a review_token and "
+        "delivers nothing: look at them, fix the Markdown if anything overflows or reads badly, and call "
+        "again with the same arguments plus reviewed=review_token to deliver. "
+        "Returns the rendered pages for review, or confirmation that the file was delivered."
     )
     input_schema = {
         "type": "object",
@@ -573,14 +602,34 @@ class DocumentsSkill(Skill):
                 "type": "string",
                 "minLength": 1, "maxLength": 200000,
                 "description": (
-                    "Document body in Markdown. "
-                    "For PPTX: use ## headings as slide separators — each H2 becomes a new slide. "
-                    "For DOCX/PDF: use # H1 for sections, ## H2 for subsections, - for bullets."
+                    "Document body in Markdown: headings, nested lists, tables, code blocks, quotes, links, "
+                    "**bold** and *italic* all render natively. "
+                    "For PPTX: each ## heading starts a slide and a # heading a section divider; a table gets "
+                    "its own native table slide and long slides continue onto the next. "
+                    "For DOCX/PDF: use # H1 for sections, ## H2 for subsections."
                 ),
+            },
+            "reviewed": {
+                "type": "string", "pattern": r"^[a-f0-9]{24}$",
+                "description": "The review_token from looking at the rendered pages; delivers the file.",
             },
         },
         "required": ["format", "title", "content"],
     }
+
+    async def _review(self, path: str, fmt: str, token: str):
+        """The rendered pages and a review token, or None when the sandbox cannot render."""
+        import json
+
+        from app.services.document_render import render_pages
+        data = await asyncio.to_thread(Path(path).read_bytes)
+        pages = await render_pages(data, f".{fmt}", max_pages=8)
+        if pages is None:
+            return None
+        await asyncio.to_thread(Path(path).unlink, True)
+        body = {"status": "review", "review_token": token, "pages": pages.page_count,
+                "shown": len(pages.images), "how_to_review": _HOW_TO_REVIEW}
+        return [{"type": "text", "text": json.dumps(body, ensure_ascii=False)}, *pages.blocks("Page")]
 
     async def execute(self, args: dict, context: AgentContext) -> str:
         fmt = args.get("format", "").lower()
@@ -609,8 +658,19 @@ class DocumentsSkill(Skill):
         author = context.extra.get("doc_author", _DEFAULT_AUTHOR)
         pdf_layout = context.extra.get("doc_pdf_layout", "executive")
 
+        from app.skills.document_review import review_token
+        token = review_token(b"generate", {"format": fmt, "title": title, "content": content, "accent": accent,
+                                           "author": author, "layout": pdf_layout})
+        reviewed = args.get("reviewed")
+        if reviewed is not None and reviewed != token:
+            return ("These arguments are not the ones whose pages you reviewed. Call again without 'reviewed' "
+                    "to see the pages for them.")
         try:
             path = await asyncio.to_thread(generator, title, content, accent, author, pdf_layout)
+            if reviewed is None:
+                review = await self._review(path, fmt, token)
+                if review is not None:
+                    return review
             logger.info(
                 "documents_generated",
                 extra={
@@ -623,12 +683,14 @@ class DocumentsSkill(Skill):
             # the frontend renders a download card.
             from app.core.files import register_file
             meta = register_file(context, path, title=title)
+            checked = ("You reviewed its pages." if reviewed is not None else
+                       "Its pages could not be rendered, so the layout was not visually checked.")
             return (
                 f"Created {fmt.upper()} '{title}' ({meta['size']} bytes). "
                 f"The file is named '{meta['name']}'. "
                 f"Delivered to the user as a downloadable file — do NOT paste the "
                 f"path or a link, just tell them it's ready. "
-                f"If sending via Telegram, use filename '{meta['name']}'."
+                f"If sending via Telegram, use filename '{meta['name']}'. {checked}"
             )
         except ImportError:
             lib = _REQUIRED_LIBS.get(fmt, "required library")
