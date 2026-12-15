@@ -955,6 +955,22 @@ class Coordinator:
                                  source_role="action", session_id=session_id, message_id=message_id,
                                  provenance={"agent_id": agent_id})
 
+    @staticmethod
+    async def _hide_undelivered_watch_chat(db, session_id):
+        """A watch run that ended silent, as a digest or with an unusable decision posts no
+        reply, so its chat holds only the hidden trigger and reads as empty in the sidebar.
+        Hide it (reversibly, like the owner's own remove) unless something was already said there."""
+        replied = await db.scalar(select(Message.id).where(Message.session_id == session_id,
+                                                           Message.role == "assistant").limit(1))
+        if replied is not None:
+            return
+        from app.models.client_compat import ClientSession
+        presentation = await db.get(ClientSession, session_id)
+        if presentation is None:
+            db.add(ClientSession(session_id=session_id, hidden=True))
+        else:
+            presentation.hidden = True
+
     async def persist_memory(self, db, context):
         values = asdict(context.memory_budget)
         values["seen"] = sorted(context.memory_budget.seen)
@@ -1172,6 +1188,7 @@ class Coordinator:
                     current.result, current.status = text, "succeeded"
                     if not text and step.operation_id == "owner" and is_attention_watch(trigger):
                         await self.persist_memory(db, context)
+                        await self._hide_undelivered_watch_chat(db, room.session_id)
                         continue
                     # Keep attributed assistant originals; never file an agent's
                     # contribution as a user assertion in Iacon.

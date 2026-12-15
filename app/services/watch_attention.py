@@ -15,6 +15,24 @@ from app.services.open_loops import THREAD_TAG
 logger = logging.getLogger(__name__)
 
 
+_BARE_ITEM = re.compile(r'(?<=[\[,])(\s*)([A-Za-z0-9_][A-Za-z0-9_.:\-]*)(?=\s*[,\]])')
+
+
+def _quote_bare_array_items(fragment):
+    """Quote unquoted identifier tokens that stand alone as array items. JSON literals and
+    plain numbers are valid and left as they are."""
+    def quote(match):
+        token = match.group(2)
+        if token in {"true", "false", "null"}:
+            return match.group(0)
+        try:
+            float(token)
+            return match.group(0)
+        except ValueError:
+            return f'{match.group(1)}"{token}"'
+    return _BARE_ITEM.sub(quote, fragment)
+
+
 def final_split(text):
     """(reply, decision): the last JSON object carrying a disposition, and the owner-facing reply
     written before it. The prompt asks the agent to *end* with the object, so reasoning or a code
@@ -26,7 +44,12 @@ def final_split(text):
         try:
             value, _ = decoder.raw_decode(text, position)
         except ValueError:
-            value = None
+            # Models sometimes leave a message id unquoted ("source_ids":[1a27b2...]); that slip
+            # must not drop a real alert. Only the syntax is repaired, never the meaning.
+            try:
+                value, _ = decoder.raw_decode(_quote_bare_array_items(text[position:]))
+            except ValueError:
+                value = None
         if isinstance(value, dict) and "disposition" in value:
             reply = re.sub(r"```[A-Za-z]*\s*$", "", text[:position].rstrip()).strip()
             return reply, value
@@ -72,8 +95,10 @@ async def disposition(db, run, proposal, *, now=None):
         return "", block
     reply, candidate = final_split(proposal)
     if candidate is None:
+        # The proposal is written from the owner's mail: log its shape, never its text.
         logger.warning("attention_invalid_disposition", extra={"run_id": getattr(run, "id", None),
-                                                               "tail": str(proposal)[-400:]})
+                                                               "length": len(str(proposal or "")),
+                                                               "has_object": "{" in str(proposal or "")})
         return "", "invalid_disposition"
     if candidate.get("disposition") == "silent":
         return "", "silent"

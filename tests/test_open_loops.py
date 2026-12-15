@@ -372,3 +372,49 @@ async def test_backfill_is_silent_and_records_what_is_still_open(memory):
     again = await service.backfill(1, row.public_key, days=30)
     assert again['already_seen'] == 2 and again['triaged'] == 0
     await bits.coordinator.shutdown()
+
+
+def test_disposition_survives_an_unquoted_message_id():
+    from app.services.watch_attention import final_split
+    text = ('Ticket acknowledged.\n{"disposition":"notify","notice":"NosyAPI ticket acknowledged",'
+            '"source_ids":[1a27b27f19ddd933, "m2"],"follow_up":{"after_hours":24,"about":"Check the reply"},'
+            '"n":[1, true, null]}')
+    reply_text, decision = final_split(text)
+    assert reply_text == 'Ticket acknowledged.'
+    assert decision['source_ids'] == ['1a27b27f19ddd933', 'm2']
+    assert decision['follow_up']['after_hours'] == 24 and decision['n'] == [1, True, None]
+    assert final_split('{"disposition": nonsense}') == ('', None)
+
+
+@pytest.mark.parametrize('proposal', ['{"disposition":"silent"}', 'I could not decide.'])
+async def test_watch_run_that_delivers_nothing_hides_its_empty_chat(memory, proposal, caplog):
+    from app.models.client_compat import ClientSession
+    from app.models.coordination import CoordinationRun
+    from app.schemas.trigger import TriggerRequest
+    bits, manager, service, loops, row, body = await inbox_watcher(memory)
+
+    async def get(provider, path, token, **kwargs):
+        if path == '/messages':
+            return {'messages': [] if 'in:sent' in kwargs['params']['q'] else [{'id': 'm1'}]}
+        return gmail_message('m1', 'thread-a', 'Shop <news@shop.example>', 'Weekly deals', 'Private deal text')
+
+    async def ask(*args, **kwargs):
+        return {'decisions': [{'id': 'm1', 'relevant': True, 'loop_id': None, 'reason': 'Maybe relevant'}]}
+
+    service.get, loops._ask = get, ask
+    observed = await service.scan(1, 'google', body)
+    bits.client.script = [reply(proposal + ' Private deal text')] if proposal.startswith('I') else [reply(proposal)]
+    accepted = await bits.coordinator.automations.admissions.start(1, 'sentinel', TriggerRequest(payload={
+        'automation_key': row.public_key, 'automation_revision': 1, 'data': {'fingerprint': observed['fingerprint']}},
+        output_mode='push', idempotency_key='quiet-firing'))
+    await bits.coordinator.live[accepted['run_id']]
+    async with memory.sessions() as db:
+        run = await db.get(CoordinationRun, accepted['run_id'])
+        room = await db.get(Room, run.room_id)
+        roles = [m.role for m in await db.scalars(select(Message).where(Message.session_id == room.session_id))]
+        presentation = await db.get(ClientSession, room.session_id)
+    assert 'assistant' not in roles
+    assert presentation is not None and presentation.hidden is True
+    # Mail text never reaches the log, not even in structured extras.
+    assert not any('Private deal text' in str(vars(record)) for record in caplog.records)
+    await bits.coordinator.shutdown()
