@@ -275,8 +275,11 @@ that opens Google Maps).
 }
 ```
 
-**Places** — the whole `find_places` result set by its `placesId` (the search centre is drawn
-for you; each place shows its real walking/driving time, or the detour it adds for an
+**Places** — the whole `find_places` / `on_duty_pharmacies` result set by its `placesId`. The
+fence body is always a JSON object — braces included; a bare `"places": "pl_…"` line cannot be
+drawn. Use the id the tool returned THIS turn, never one from an earlier search. The search
+centre is drawn for you — as YOU ARE HERE when it was the owner's live location, HOME when it
+fell back to the configured home; each place shows its real walking/driving time, or the detour it adds for an
 `along_route` search):
 
 ```map

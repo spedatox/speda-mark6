@@ -20,7 +20,7 @@ import com.speda.heartbreaker.ui.prose.LocalPlaceResolver
 import com.speda.heartbreaker.ui.prose.LocalRouteResolver
 import com.speda.heartbreaker.domain.AircraftSpec
 import com.speda.heartbreaker.domain.AppConfig
-import com.speda.heartbreaker.domain.MapPlace
+import com.speda.heartbreaker.domain.PlaceSet
 import com.speda.heartbreaker.domain.RouteGeometry
 
 /**
@@ -56,7 +56,7 @@ fun MainScreen(
         // Place searches follow the same rule as routes: the fence carries one
         // id and the records are fetched here.
         val resolvePlaces = remember(routeConfig) {
-            val fn: suspend (String) -> List<MapPlace>? = { placesId ->
+            val fn: suspend (String) -> PlaceSet? = { placesId ->
                 graph.api.fetchPlaceSet(routeConfig, placesId)
             }
             fn

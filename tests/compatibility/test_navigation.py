@@ -403,6 +403,8 @@ async def test_find_places_biases_to_client_location(monkeypatch, db):
     assert stored["places"][0]["phone"] == "0212 000 00 00"
     assert stored["places"][0]["placeId"] == "ChIJkronotrop"
     assert stored["places"][0]["distanceKm"] == 2.4
+    assert stored["centerKind"] == "live"
+    assert f'```map\n{{"places": "{set_id}"}}\n```' in out
 
 
 @pytest.mark.asyncio

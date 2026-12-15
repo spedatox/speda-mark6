@@ -138,9 +138,23 @@ data class MapSpec(
 
 private val LenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
+private val BARE_MEMBER = Regex("""^"[^"]*"\s*:""")
+
+/**
+ * A fence body written as bare members — `"places": "pl_…"` with no braces — is
+ * an object the model forgot to close over. Tools once printed exactly that line
+ * with "copy it exactly", and the card showed a parse error over a good result.
+ * Wrapping it is unambiguous: a body starting with a quoted key has one reading.
+ * Mirrors wrapBareMembers in the desktop MapBlock.tsx.
+ */
+internal fun wrapBareMembers(raw: String): String {
+    val t = raw.trim()
+    return if (t.startsWith('"') && BARE_MEMBER.containsMatchIn(t)) "{$t}" else raw
+}
+
 /** Returns null when the fence isn't valid JSON yet (still streaming, or malformed). */
 fun parseMapSpec(raw: String): MapSpec? = runCatching {
-    val o = LenientJson.parseToJsonElement(raw) as? JsonObject ?: return null
+    val o = LenientJson.parseToJsonElement(wrapBareMembers(raw)) as? JsonObject ?: return null
 
     val markers = (o["markers"] as? JsonArray).orEmptyArr().mapNotNull { el ->
         val m = el as? JsonObject ?: return@mapNotNull null
@@ -233,12 +247,45 @@ fun parseRouteGeometry(raw: String): RouteGeometry? = runCatching {
     )
 }.getOrNull()
 
+/**
+ * One stored place search: its results and where it was searched from.
+ * [centerKind] is the server's record of that centre's origin — "live" (the
+ * owner's own position), "home", "given" or "route" — and is what decides
+ * whether the card may say YOU ARE HERE.
+ */
+data class PlaceSet(
+    val places: List<MapPlace>,
+    val center: LatLng? = null,
+    val centerKind: String? = null,
+)
+
+/**
+ * The search centre as a marker, saying what it is. "Near me" means the owner
+ * must see where "me" is. Only a live centre is drawn as YOU ARE HERE; a home
+ * fallback says HOME and anything else stays a neutral search centre, so the
+ * card never claims a position it doesn't know. Mirrors centreMarker in the
+ * desktop MapBlock.tsx.
+ */
+fun PlaceSet.centreMarker(): MapMarker? {
+    val c = center ?: return null
+    return when (centerKind) {
+        "live" -> MapMarker(c.lat, c.lng, label = "YOU ARE HERE", kind = "you")
+        "home" -> MapMarker(c.lat, c.lng, label = "HOME", kind = "origin")
+        "route" -> MapMarker(c.lat, c.lng, label = "START", kind = "origin")
+        else -> MapMarker(c.lat, c.lng, label = "SEARCH CENTRE", kind = "origin")
+    }
+}
+
 /** GET /navigation/places/{id} → the result set. A place with no coordinates is
  *  dropped: it cannot be put on the map, and a list row pointing nowhere is
  *  worse than one fewer result. */
-fun parsePlaceSet(raw: String): List<MapPlace>? = runCatching {
+fun parsePlaceSet(raw: String): PlaceSet? = runCatching {
     val o = LenientJson.parseToJsonElement(raw) as? JsonObject ?: return null
-    (o["places"] as? JsonArray).orEmptyArr().mapNotNull { el ->
+    val center = (o["center"] as? JsonObject)?.let { c ->
+        val lat = c.dbl("lat"); val lng = c.dbl("lng")
+        if (lat != null && lng != null) LatLng(lat, lng) else null
+    }
+    val places = (o["places"] as? JsonArray).orEmptyArr().mapNotNull { el ->
         val p = el as? JsonObject ?: return@mapNotNull null
         val lat = p.dbl("lat") ?: return@mapNotNull null
         val lng = p.dbl("lng") ?: return@mapNotNull null
@@ -263,6 +310,7 @@ fun parsePlaceSet(raw: String): List<MapPlace>? = runCatching {
             distanceKm = p.dbl("distanceKm"),
         )
     }
+    PlaceSet(places, center, o.str("centerKind"))
 }.getOrNull()
 
 /* ── Aircraft tracking ─────────────────────────────────────────────────────── */

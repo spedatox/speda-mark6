@@ -155,6 +155,18 @@ function repairFence(raw: string): string {
   )
 }
 
+/**
+ * A fence body written as bare members — `"places": "pl_…"` with no braces —
+ * is an object the model forgot to close over. Tools once printed exactly that
+ * line with "copy it exactly", and the card showed MAP // PARSE ERROR on a
+ * perfectly good result. Wrapping it is unambiguous: a body that starts with a
+ * quoted key and is not already an object or array has only one reading.
+ */
+function wrapBareMembers(raw: string): string {
+  const t = raw.trim()
+  return t.startsWith('"') && /^"[^"]*"\s*:/.test(t) ? `{${t}}` : raw
+}
+
 /* ── Spec sanitising ─────────────────────────────────────────────────────────── */
 
 /** A usable point: an object with finite lat/lng (numbers or numeric strings). */
@@ -483,13 +495,16 @@ function useResolvedRoutes(spec: MapSpec | null): MapSpec | null {
  * is exactly what it looked like before places existed — never a set of pins
  * with invented names.
  */
-function usePlaces(placesId?: string): { places: MapPlace[] | null | undefined; center?: LatLng } {
+function usePlaces(placesId?: string): {
+  places: MapPlace[] | null | undefined; center?: LatLng; centerKind?: string
+} {
   const igor = useIgor()
   const [places, setPlaces] = useState<MapPlace[] | null | undefined>(placesId ? null : undefined)
   const [center, setCenter] = useState<LatLng | undefined>(undefined)
+  const [centerKind, setCenterKind] = useState<string | undefined>(undefined)
 
   useEffect(() => {
-    if (!placesId) { setPlaces(undefined); setCenter(undefined); return }
+    if (!placesId) { setPlaces(undefined); setCenter(undefined); setCenterKind(undefined); return }
     let alive = true
     setPlaces(null)
     ;(async () => {
@@ -502,11 +517,26 @@ function usePlaces(placesId?: string): { places: MapPlace[] | null | undefined; 
         ? (list as MapPlace[]).filter(p => p && typeof p.name === 'string' && asPoint(p))
         : null)
       setCenter(asPoint(body?.center))
+      setCenterKind(typeof body?.centerKind === 'string' ? body.centerKind : undefined)
     })()
     return () => { alive = false }
   }, [placesId, igor])
 
-  return { places, center }
+  return { places, center, centerKind }
+}
+
+/**
+ * The search centre as a marker, saying what it is. "Near me" means the owner
+ * must see where "me" is — a ring of pins with no reference point answers
+ * nothing. Only a centre the server recorded as the owner's live position is
+ * drawn as YOU ARE HERE; a home fallback says HOME, anything else stays a
+ * neutral search centre, so the card never claims a position it doesn't know.
+ */
+function centreMarker(center: LatLng, kind?: string): MapMarker {
+  if (kind === 'live') return { ...center, kind: 'you', label: 'YOU ARE HERE' }
+  if (kind === 'home') return { ...center, kind: 'origin', label: 'HOME' }
+  if (kind === 'route') return { ...center, kind: 'origin', label: 'START' }
+  return { ...center, kind: 'origin', label: 'SEARCH CENTRE' }
 }
 
 /* ── Component ───────────────────────────────────────────────────────────────── */
@@ -514,7 +544,7 @@ function usePlaces(placesId?: string): { places: MapPlace[] | null | undefined; 
 export default function MapBlock({ children }: { children: string }): React.ReactElement {
   const parsed = useMemo<MapSpec | null>(() => {
     try {
-      const s = sanitizeSpec(JSON.parse(repairFence(children)))
+      const s = sanitizeSpec(JSON.parse(repairFence(wrapBareMembers(children))))
       if (!s) return null
       const hasContent =
         (s.markers?.length ?? 0) > 0 || (s.routes?.length ?? 0) > 0 || !!s.center || !!s.places
@@ -525,17 +555,17 @@ export default function MapBlock({ children }: { children: string }): React.Reac
   }, [children])
 
   const resolved = useResolvedRoutes(parsed)
-  const { places, center: searchCenter } = usePlaces(parsed?.places)
+  const { places, center: searchCenter, centerKind } = usePlaces(parsed?.places)
   // The stored trip's endpoints, and the search centre of a places card, as
   // markers — unless the fence already placed its own.
   const spec = useMemo<MapSpec | null>(() => {
     if (!resolved) return null
     const markers = endpointMarkers(resolved)
-    if (searchCenter && !markers.some(m => m.kind === 'origin')) {
-      markers.push({ ...searchCenter, kind: 'origin', label: 'SEARCH CENTRE' })
+    if (searchCenter && !markers.some(m => m.kind === 'origin' || m.kind === 'you')) {
+      markers.push(centreMarker(searchCenter, centerKind))
     }
     return { ...resolved, markers }
-  }, [resolved, searchCenter])
+  }, [resolved, searchCenter, centerKind])
 
   // Which route the card is currently about. Starts on the model's pick and
   // then belongs to the owner — every readout, the drawn line, the turn list
@@ -569,7 +599,7 @@ export default function MapBlock({ children }: { children: string }): React.Reac
     : spec.navigate
       ?? (activeDest && { ...activeDest, mode: active?.mode, label: active?.destLabel })
       ?? (spec.markers?.find(m => m.kind === 'destination') as MapNavigate | undefined)
-      ?? (spec.markers?.find(m => m.kind !== 'origin') as MapNavigate | undefined)
+      ?? (spec.markers?.find(m => m.kind !== 'origin' && m.kind !== 'you') as MapNavigate | undefined)
 
   return (
     <MapPanel title={spec.title} route={active} placeCount={places?.length}>
@@ -812,6 +842,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
     try {
       // Fence + trip markers — coloured HTML dots by kind.
       ;(spec.markers ?? []).forEach(m => {
+        if (m.kind === 'you') { youMarker(m).addTo(map); return }
         const color = m.kind === 'origin' ? accentBright
           : m.kind === 'destination' ? accent
           : m.kind === 'stop' ? TRAFFIC_COLORS.SLOW : dim
@@ -1412,6 +1443,30 @@ function ActionChip({ filled, grow, onClick, children }: {
       letterSpacing: '0.14em', textTransform: 'uppercase',
     }}>{children}</button>
   )
+}
+
+/**
+ * The owner's own position: the familiar blue dot with a soft halo and a
+ * standing caption, so it reads as "you" at a glance among accent-coloured
+ * place pins without having to hover anything.
+ */
+function youMarker(m: MapMarker): maplibregl.Marker {
+  const wrap = document.createElement('div')
+  wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;pointer-events:none'
+  const dot = document.createElement('div')
+  dot.style.cssText =
+    'width:16px;height:16px;border-radius:50%;background:#4da3ff;' +
+    'border:2.5px solid #fff;box-shadow:0 0 0 7px rgba(77,163,255,0.25),0 0 10px rgba(77,163,255,0.8)'
+  const caption = document.createElement('div')
+  caption.textContent = m.label ?? 'YOU ARE HERE'
+  caption.style.cssText =
+    "margin-top:6px;padding:1px 5px;border-radius:4px;background:rgba(4,18,26,0.85);" +
+    "color:#cfe6ff;font-family:'Rajdhani',sans-serif;font-size:10px;font-weight:700;" +
+    'letter-spacing:0.12em;white-space:nowrap'
+  wrap.appendChild(dot)
+  wrap.appendChild(caption)
+  // Anchored on the dot, not the caption: the point is the position.
+  return new maplibregl.Marker({ element: wrap, anchor: 'top', offset: [0, -8] }).setLngLat([m.lng, m.lat])
 }
 
 function ParseError({ raw }: { raw: string }): React.ReactElement {

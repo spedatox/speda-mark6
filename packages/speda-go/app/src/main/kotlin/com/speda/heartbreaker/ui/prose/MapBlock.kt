@@ -64,8 +64,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
 import com.speda.heartbreaker.designsystem.type.HbType
+import com.speda.heartbreaker.domain.MapMarker
 import com.speda.heartbreaker.domain.MapNavigate
 import com.speda.heartbreaker.domain.MapPlace
+import com.speda.heartbreaker.domain.PlaceSet
+import com.speda.heartbreaker.domain.centreMarker
 import com.speda.heartbreaker.domain.MapRoute
 import com.speda.heartbreaker.domain.MapSpec
 import com.speda.heartbreaker.domain.RouteGeometry
@@ -121,7 +124,7 @@ val LocalRouteResolver = compositionLocalOf<suspend (String) -> RouteGeometry?> 
  * every field the place cards show. Same rule as routes: the model holds a
  * reference, never the directory.
  */
-val LocalPlaceResolver = compositionLocalOf<suspend (String) -> List<MapPlace>?> { { null } }
+val LocalPlaceResolver = compositionLocalOf<suspend (String) -> PlaceSet?> { { null } }
 
 /**
  * Google's own traffic colours, near enough that the owner reads them without a
@@ -205,8 +208,14 @@ private fun MapCard(spec: MapSpec, modifier: Modifier) {
     val context = LocalContext.current
     val resolvePlaces = LocalPlaceResolver.current
 
-    val places by produceState<List<MapPlace>?>(null, spec.places) {
+    val placeSet by produceState<PlaceSet?>(null, spec.places) {
         value = spec.places?.let { resolvePlaces(it) }
+    }
+    val places = placeSet?.places
+    // The search centre — YOU ARE HERE when it was the owner's live position —
+    // unless the fence already placed its own start.
+    val here = remember(placeSet, spec) {
+        placeSet?.centreMarker()?.takeIf { spec.markers.none { m -> m.kind == "origin" || m.kind == "you" } }
     }
 
     // Which route the card is currently about. Starts on the model's pick and
@@ -244,7 +253,7 @@ private fun MapCard(spec: MapSpec, modifier: Modifier) {
                 .height(mapHeight)
                 .wireframeFallback(palette),
         ) {
-            MapSurface(spec, places, selected, openPlace, palette) { openPlace = it }
+            MapSurface(spec, places, here, selected, openPlace, palette) { openPlace = it }
             ExpandChip(expanded, palette, Modifier.align(Alignment.TopStart)) { expanded = !expanded }
         }
 
@@ -290,6 +299,7 @@ private const val PLACES_LAYER = "places-layer"
 private fun MapSurface(
     spec: MapSpec,
     places: List<MapPlace>?,
+    here: MapMarker?,
     selectedRoute: Int,
     openPlace: Int?,
     palette: HbPalette,
@@ -351,10 +361,16 @@ private fun MapSurface(
         runCatching { drawPlaces(style, places.orEmpty(), openPlace, accent, accentBright) }
     }
 
+    // The owner's own position (or the search centre) arrives with the places.
+    LaunchedEffect(holder.style, here) {
+        val style = holder.style ?: return@LaunchedEffect
+        here?.let { runCatching { drawHere(style, it, accentBright) } }
+    }
+
     // Camera: fit once everything that will be drawn is drawn.
-    LaunchedEffect(holder.map, holder.style, places) {
+    LaunchedEffect(holder.map, holder.style, places, here) {
         val map = holder.map ?: return@LaunchedEffect
-        runCatching { fitCamera(map, spec, places.orEmpty()) }
+        runCatching { fitCamera(map, spec, places.orEmpty(), here) }
     }
 
     LaunchedEffect(holder.style, selectedRoute) {
@@ -591,9 +607,59 @@ private fun drawPlaces(
     )
 }
 
-private fun fitCamera(map: MapLibreMap, spec: MapSpec, places: List<MapPlace>) {
+private const val HERE_SRC = "here-src"
+
+/**
+ * The search centre. As the owner's live position it is the familiar blue dot
+ * with a soft halo and a standing caption, so "near me" shows where "me" is
+ * among the accent-coloured place pins; as HOME or a plain search centre it
+ * keeps the origin styling. Drawn once — the centre of a stored set never moves.
+ */
+private fun drawHere(style: Style, here: MapMarker, accentBright: Int) {
+    if (style.getSource(HERE_SRC) != null) return
+    val you = here.kind == "you"
+    val blue = android.graphics.Color.parseColor("#4DA3FF")
+    style.addSource(GeoJsonSource(HERE_SRC, Feature.fromGeometry(Point.fromLngLat(here.lng, here.lat))))
+    if (you) {
+        style.addLayer(
+            CircleLayer("here-halo", HERE_SRC).withProperties(
+                PropertyFactory.circleColor(blue),
+                PropertyFactory.circleOpacity(0.25f),
+                PropertyFactory.circleRadius(15f),
+            ),
+        )
+    }
+    style.addLayer(
+        CircleLayer("here-dot", HERE_SRC).withProperties(
+            PropertyFactory.circleColor(if (you) blue else accentBright),
+            PropertyFactory.circleRadius(if (you) 8f else 7f),
+            PropertyFactory.circleStrokeColor(android.graphics.Color.WHITE),
+            PropertyFactory.circleStrokeWidth(if (you) 2.5f else 1.6f),
+        ),
+    )
+    // Caption under the dot. Glyphs come from the style's font endpoint, so
+    // offline the dot still stands without it.
+    here.label?.let { label ->
+        style.addLayer(
+            SymbolLayer("here-label", HERE_SRC).withProperties(
+                PropertyFactory.textField(label),
+                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                PropertyFactory.textSize(10f),
+                PropertyFactory.textColor(android.graphics.Color.parseColor("#CFE6FF")),
+                PropertyFactory.textHaloColor(android.graphics.Color.parseColor("#04121A")),
+                PropertyFactory.textHaloWidth(1.4f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.6f)),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            ),
+        )
+    }
+}
+
+private fun fitCamera(map: MapLibreMap, spec: MapSpec, places: List<MapPlace>, here: MapMarker?) {
     val pts = buildList {
         spec.markers.forEach { add(MlLatLng(it.lat, it.lng)) }
+        here?.let { add(MlLatLng(it.lat, it.lng)) }
         spec.routes.forEach { r -> decodePolyline(r.polyline).forEach { add(MlLatLng(it.lat, it.lng)) } }
         places.forEach { add(MlLatLng(it.lat, it.lng)) }
     }
@@ -1088,7 +1154,7 @@ private fun MapActionBar(
     val target: MapNavigate? = place?.let { MapNavigate(it.lat, it.lng, active?.mode ?: "drive", it.name) }
         ?: spec.navigate
         ?: spec.markers.firstOrNull { it.kind == "destination" }?.let { MapNavigate(it.lat, it.lng) }
-        ?: spec.markers.firstOrNull { it.kind != "origin" }?.let { MapNavigate(it.lat, it.lng) }
+        ?: spec.markers.firstOrNull { it.kind != "origin" && it.kind != "you" }?.let { MapNavigate(it.lat, it.lng) }
     if (target == null) return
 
     val label = place?.let { t.mapCard.navigateTo(it.name.uppercase(Locale.getDefault())) } ?: t.mapCard.navigate

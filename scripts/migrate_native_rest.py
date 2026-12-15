@@ -20,6 +20,7 @@ ADDITIONS={
     'coord_project_tasks':{'callsign':'VARCHAR(32)'},
     'native_automations':{'connection_binding':"JSON NOT NULL DEFAULT '{{}}'"},
     'native_telegram_inputs':{'model':'VARCHAR(255)','reply_context':'JSON'},
+    'place_sets':{'center_kind':'VARCHAR(16)'},
     'route_geometries':{'extra_json':'TEXT'},
 }
 

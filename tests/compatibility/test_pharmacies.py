@@ -160,6 +160,28 @@ async def test_live_location_shapes_request_and_stores(monkeypatch, db):
     stored = await place_store.fetch(db, set_id)
     assert stored["places"][0]["phone"] == "0(232)463-40-86"
     assert stored["places"][0]["distanceKm"] == 0.4
+    # "Near me" was the owner's live position, so the card may say YOU ARE HERE.
+    assert stored["centerKind"] == "live"
+    assert stored["center"] == {"lat": 40.18, "lng": 28.74}
+    # The model is handed the whole fence, braces included: a bare
+    # `"places": "pl_…"` line (what it used to be told to copy) cannot render.
+    assert f'```map\n{{"places": "{set_id}"}}\n```' in out
+    assert "YOU ARE HERE" in out
+
+
+@pytest.mark.asyncio
+async def test_home_and_given_centres_are_not_claimed_as_the_owner(monkeypatch, db):
+    monkeypatch.setattr(settings, "owner_home_lat", 40.2)
+    monkeypatch.setattr(settings, "owner_home_lng", 28.9)
+    for args, ctx, kind in (
+        ({}, _ctx(db=db), "home"),
+        ({"near": '{"lat": 41.0, "lng": 29.0}'}, _ctx(client_location={"lat": 40.18, "lng": 28.74}, db=db), "given"),
+    ):
+        _patch_client(monkeypatch, _FakeClient([_FakeResponse(200, _payload([_PHARMACY]))]))
+        out = await OnDutyPharmacySkill().execute(args, ctx)
+        set_id = out.split('"places": "')[1].split('"')[0]
+        assert (await place_store.fetch(db, set_id))["centerKind"] == kind
+        assert "YOU ARE HERE" not in out
 
 
 @pytest.mark.asyncio

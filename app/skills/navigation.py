@@ -834,7 +834,15 @@ class FindPlacesSkill(Skill):
         if not records:
             return f"find_places: results for '{query}' had no usable coordinates."
 
-        set_id = await place_store.store(context.db, query, centre, records)
+        # The card marks the owner's own position only when the centre IS it.
+        near = args.get("near")
+        if along is not None:
+            centre_kind = "route"
+        elif near.strip() if isinstance(near, str) else near:
+            centre_kind = "given"
+        else:
+            centre_kind = "live" if _client_location(context) else "home"
+        set_id = await place_store.store(context.db, query, centre, records, centre_kind=centre_kind)
 
         if along is not None:
             where = (f" along the route {along.get('originLabel') or 'start'} → "
@@ -871,8 +879,14 @@ class FindPlacesSkill(Skill):
 
         if set_id:
             lines.append(
-                "\nRender this as a ```map fence carrying the whole result set by id — "
-                f'copy it exactly:\n  "places": "{set_id}"\n'
+                "\nRender this result with exactly this fence, copied whole — braces "
+                "included, and with THIS id, never a placesId from an earlier search:\n"
+                f"{place_store.map_fence(set_id)}\n"
+                + ("The card marks the owner's current location as YOU ARE HERE.\n"
+                   if centre_kind == "live" else
+                   "No live location was shared this turn, so this searched around the "
+                   "configured HOME, and the card marks HOME — say so if it matters.\n"
+                   if centre_kind == "home" else "") +
                 "The client draws every place as a tappable marker and resolves the full "
                 "record itself (address, phone, website, opening hours, ratings, and a "
                 "per-place NAVIGATE), so do NOT write a markers array for these and do NOT "

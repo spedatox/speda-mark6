@@ -6,7 +6,7 @@ package com.speda.heartbreaker.data
 import com.speda.heartbreaker.domain.AircraftSpec
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.domain.ChatMessage
-import com.speda.heartbreaker.domain.MapPlace
+import com.speda.heartbreaker.domain.PlaceSet
 import com.speda.heartbreaker.domain.Project
 import com.speda.heartbreaker.domain.ProjectFile
 import com.speda.heartbreaker.domain.RouteGeometry
@@ -278,7 +278,7 @@ class IgorApi(
      * card with its routes and no place list rather than pins with invented
      * names.
      */
-    suspend fun fetchPlaceSet(config: AppConfig, placesId: String): List<MapPlace>? =
+    suspend fun fetchPlaceSet(config: AppConfig, placesId: String): PlaceSet? =
         withContext(Dispatchers.IO) {
             runCatching {
                 getString(config, "/navigation/places/$placesId")?.let(::parsePlaceSet)

@@ -105,6 +105,21 @@ const PLACES = {
   ],
 }
 
+// The 2026-12-15 on-duty pharmacy answer: a live-location search, and a fence
+// that carried only the bare `"places": "…"` line the tool told it to copy.
+const PHARMACIES = {
+  placesId: 'pl_eczane01',
+  query: 'nöbetçi eczane',
+  center: { lat: 39.95053, lng: 32.88600 },
+  centerKind: 'live',
+  places: [
+    { name: 'Fulya Eczanesi', lat: 39.9402, lng: 32.8794, category: 'Nöbetçi Eczane', openNow: true,
+      distanceKm: 1.6, hours: ['Nöbet: 2026-12-15 18:00 → 2026-12-16 08:30'], phone: '0(312)000-00-01' },
+    { name: 'Özge Eczanesi', lat: 39.9330, lng: 32.8710, category: 'Nöbetçi Eczane', openNow: true, distanceKm: 2.5 },
+    { name: 'Nefes Eczanesi', lat: 39.9612, lng: 32.8551, category: 'Nöbetçi Eczane', openNow: true, distanceKm: 2.7 },
+  ],
+}
+
 // Stub Igor + Nominatim. Everything the card fetches, nothing real.
 const realFetch = window.fetch.bind(window)
 window.fetch = (async (input: any, init?: any) => {
@@ -113,6 +128,7 @@ window.fetch = (async (input: any, init?: any) => {
     new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
   const route = url.match(/\/navigation\/route\/(\w+)/)
   if (route) return json(ROUTES[route[1]] ?? {})
+  if (url.includes('/navigation/places/pl_eczane01')) return json(PHARMACIES)
   if (url.includes('/navigation/places/')) return json(PLACES)
   if (url.includes('nominatim')) return json({ address: { road: 'Ankara Yolu Cd', city: 'Bursa' } })
   return realFetch(input, init)
@@ -151,6 +167,7 @@ const ctx = {
 createRoot(document.getElementById('root')!).render(
   <ChatContext.Provider value={ctx}>
     <div style={{ maxWidth: 720, margin: '0 auto', padding: 24, background: '#05090e', minHeight: '100vh' }}>
+      <MapBlock>{'"places": "pl_eczane01"\n'}</MapBlock>
       <MapBlock>{BROKEN_FENCE}</MapBlock>
       <MapBlock>{ROUTE_FENCE}</MapBlock>
       <MapBlock>{PLACES_FENCE}</MapBlock>

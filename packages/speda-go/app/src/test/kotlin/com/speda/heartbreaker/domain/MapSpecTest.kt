@@ -144,7 +144,7 @@ class MapSpecTest {
         }
         """.trimIndent()
 
-        val places = parsePlaceSet(body)!!
+        val places = parsePlaceSet(body)!!.places
         assertEquals(1, places.size)
         val p = places[0]
         assertEquals("Kuafor Emre", p.name)
@@ -153,6 +153,31 @@ class MapSpecTest {
         assertEquals(1, p.hours.size)
         // Absent fields stay null so the card can hide them rather than print em-dashes.
         assertNull(p.website)
+    }
+
+    @Test
+    fun parses_a_fence_written_without_braces() {
+        // A real on-duty pharmacy answer (2026-12-15) carried only this line.
+        val spec = parseMapSpec("\"places\": \"pl_c85038c0\"\n")!!
+        assertEquals("pl_c85038c0", spec.places)
+        // Still streaming: not a spec yet, and not wrapped into one.
+        assertNull(parseMapSpec("\"places\": \"pl_c85"))
+    }
+
+    @Test
+    fun place_set_centre_is_you_only_when_live() {
+        fun set(kind: String?) = parsePlaceSet(
+            """{"center": {"lat": 39.95, "lng": 32.88}, "centerKind": ${kind?.let { "\"$it\"" } ?: "null"}, "places": []}"""
+        )!!
+        val live = set("live").centreMarker()!!
+        assertEquals("you", live.kind)
+        assertEquals("YOU ARE HERE", live.label)
+        assertEquals(39.95, live.lat, 1e-9)
+        assertEquals("HOME", set("home").centreMarker()!!.label)
+        assertEquals("origin", set("home").centreMarker()!!.kind)
+        // Older sets carry no kind: never claimed as the owner's position.
+        assertEquals("SEARCH CENTRE", set(null).centreMarker()!!.label)
+        assertNull(parsePlaceSet("""{"places": []}""")!!.centreMarker())
     }
 
     @Test

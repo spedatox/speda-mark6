@@ -45,6 +45,12 @@ class PlaceSet(Base):
     query: Mapped[str] = mapped_column(String(200), default="")
     center_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     center_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Where that centre came from: "live" (the owner's own position this turn),
+    # "home" (configured home, used because no live fix was shared), "given"
+    # (a point the agent passed) or "route" (an along-route search's origin).
+    # The card draws "you are here" only for "live" — labelling a home or an
+    # arbitrary point as the owner's position would be a confident lie.
+    center_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # JSON list of place records — see services/places.py for the shape.
     places_json: Mapped[str] = mapped_column(Text, default="[]")

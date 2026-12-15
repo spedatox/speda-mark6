@@ -44,6 +44,21 @@ from app.models.place import RETENTION_DAYS, PlaceSet
 logger = logging.getLogger(__name__)
 
 
+# Where a search centre came from. Only "live" is the owner's own position.
+CENTRE_KINDS = frozenset({"live", "home", "given", "route"})
+
+
+def map_fence(set_id: str) -> str:
+    """The complete ```map fence for a stored set, ready to paste.
+
+    Tools used to print only the inner `"places": "pl_…"` line and say "copy it
+    exactly" — and the model did, braces and all missing, so the card received
+    a bare key/value and could not parse. Handing back the whole fence leaves
+    nothing to assemble.
+    """
+    return f'```map\n{{"places": "{set_id}"}}\n```'
+
+
 def new_place_set_id() -> str:
     """Ten characters, same discipline as a routeId: reproduced exactly or
     obviously wrong, with no quiet middle ground."""
@@ -66,6 +81,7 @@ async def store(
     query: str,
     centre: dict | None,
     places: list[dict],
+    centre_kind: str | None = None,
 ) -> str | None:
     """Persist this turn's place results; return the set's id.
 
@@ -81,6 +97,7 @@ async def store(
             query=(query or "")[:200],
             center_lat=centre["lat"] if centre else None,
             center_lng=centre["lng"] if centre else None,
+            center_kind=(centre_kind if centre and centre_kind in CENTRE_KINDS else None),
             places_json=json.dumps(places, ensure_ascii=False),
         )
         db.add(row)
@@ -116,5 +133,6 @@ async def fetch(db: AsyncSession, set_id: str) -> dict | None:
         "query": row.query or None,
         "center": ({"lat": row.center_lat, "lng": row.center_lng}
                    if row.center_lat is not None else None),
+        "centerKind": row.center_kind,
         "places": places,
     }

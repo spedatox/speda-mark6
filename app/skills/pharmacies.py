@@ -98,6 +98,17 @@ def _resolve_center(value, context: AgentContext) -> tuple[dict | None, str]:
     return (hit, "ok" if hit else "missing")
 
 
+def _centre_note(kind: str) -> str:
+    """One line telling the model what the card shows as the search centre, so
+    its prose does not contradict the map ("from your dorm" over a YOU pin)."""
+    if kind == "live":
+        return "The card marks the owner's current location as YOU ARE HERE.\n"
+    if kind == "home":
+        return ("No live location was shared this turn, so this searched around the "
+                "configured HOME, and the card marks HOME — say so if it matters.\n")
+    return ""
+
+
 def _duty_window(start, end) -> str:
     """'2024-01-21 09:00:00' → '2024-01-21 09:00'. Dates kept verbatim — the
     card may localize them later; re-parsing here would only risk a wrong
@@ -292,7 +303,15 @@ class OnDutyPharmacySkill(Skill):
                 "check a wider area."
             )
 
-        set_id = await place_store.store(context.db, "nöbetçi eczane", centre, records)
+        # The card marks the owner's own position only when the centre IS it.
+        near = args.get("near")
+        if near.strip() if isinstance(near, str) else near:
+            centre_kind = "given"
+        else:
+            centre_kind = "live" if _client_location(context) else "home"
+        set_id = await place_store.store(
+            context.db, "nöbetçi eczane", centre, records, centre_kind=centre_kind,
+        )
 
         lines = [
             f"PHARMACIES — {len(records)} on-duty near [{centre['lat']:.5f},{centre['lng']:.5f}]:"
@@ -307,8 +326,10 @@ class OnDutyPharmacySkill(Skill):
 
         if set_id:
             lines.append(
-                "\nRender this as a ```map fence carrying the whole result set by id — "
-                f'copy it exactly:\n  "places": "{set_id}"\n'
+                "\nRender this result with exactly this fence, copied whole — braces "
+                "included, and with THIS id, never a placesId from an earlier search:\n"
+                f"{place_store.map_fence(set_id)}\n"
+                + _centre_note(centre_kind) +
                 "The client draws every pharmacy as a tappable marker and resolves the "
                 "full record itself (address, phone, directions, duty hours, and a "
                 "per-place NAVIGATE), so do NOT write a markers array for these and do "
