@@ -1,6 +1,8 @@
 # Device Bridge: agent tools that run on SPEDA Go
 
-Status: design, not implemented. Date: 16 December 2026.
+Status: server side implemented (executor refactor, enrollment, claims, push
+wake, `device_status`); SPEDA Go executor and both clients' settings not yet.
+Date: 16 December 2026. Wire protocol: §14.
 
 ## 1. Problem
 
@@ -317,3 +319,43 @@ Decided 16 Dec 2026:
 - **Outbound confirmation**: always asked on the device, not configurable (§7).
   The phone enforces this itself: the executor refuses to run an `outbound`
   command without a local Send tap, whatever the command says.
+
+## 14. Wire protocol (implemented server side)
+
+Code: `app/services/device_bridge.py`, `app/routers/device_bridge.py`,
+`app/skills/device.py`, `app/models/device_bridge.py`. Tests:
+`tests/test_device_bridge.py`, `tests/test_operation_executors.py`.
+
+All routes require `X-API-Key`. Phone routes also carry:
+
+| header | value |
+|---|---|
+| `X-Device-Enrollment` | 32 lowercase hex, chosen by the phone at enrollment |
+| `X-Device-Timestamp` | Unix seconds; accepted within ±300 s |
+| `X-Device-Signature` | base64 DER ECDSA P-256 / SHA-256 over the payload below |
+
+Signed payload, UTF-8, `\n`-joined:
+`enrollment_id`, `METHOD`, request path (no query), timestamp exactly as sent,
+lowercase hex SHA-256 of the raw body (empty body → hash of zero bytes).
+
+| route | who | purpose |
+|---|---|---|
+| `POST /device-bridge/enroll` | phone, signed with the key it registers | `{enrollment_id, device_id, public_key, label?, app_version?}`; `public_key` is base64 DER SubjectPublicKeyInfo; `device_id` must match the push registration's. Starts disabled. |
+| `PUT /device-bridge/manifest` | phone | `{manifest_version, capabilities: {"device.status": {"granted": true}}}`; versions only move forward |
+| `GET /device-bridge/state` | phone | `{executor, sequence}`: the last acknowledged completion sequence |
+| `GET /device-bridge/commands?wait=25` | phone | queued commands `{operation_id, tool, deadline}`; `wait` long-polls while foreground |
+| `POST /device-bridge/commands/{op}/claim` | phone | atomic; returns `{operation_id, fingerprint, executor, tool, arguments, deadline, lease_until}`; 409 if expired, withdrawn, already claimed or bridge disabled |
+| `POST /device-bridge/events` | phone | completion envelope (§5.2), `executor` = `speda-go:<enrollment_id>`; returns `{ack}`; 409 on a sequence gap (resync from `/state`) |
+| `GET /device-bridge/enrollments` | owner | for both clients' settings: capabilities, push, open commands |
+| `POST /device-bridge/enrollments/{id}/enabled` | owner | `{enabled}`; enabling without a push identity → 409 `push_required` |
+| `DELETE /device-bridge/enrollments/{id}` | owner | revoke; the key never authenticates again |
+
+Push wake: FCM data `{"type": "device_command_ready"}`, high priority, no
+command content. Timing: the turn waits up to 6 s inline, then suspends.
+Commands default to a 60 s deadline; a claim's lease is deadline + 60 s.
+Result statuses are those `OperationWaits.accept` takes: `ok`, `failed`,
+`timeout`, `cancelled`, `denied`, `busy`, `unknown`.
+
+`device_status` result for `ok` (phone side, to be built):
+`{"status":"ok","battery":0-100,"charging":bool,"network":"wifi|cellular|none",
+"ringer":"normal|vibrate|silent","dnd":bool,"screen_on":bool}`.

@@ -38,6 +38,7 @@ from app.models import coding_job
 from app.models import office
 
 from app.models import operation_wait
+from app.models import device_bridge
 from app.models.jarvis import (
     JarvisControl, JarvisAllowance, JarvisGoal, JarvisInitiative, JarvisActionLease,
     ACEPolicy, ACEPolicySnapshot, ACETrainingEvent,

@@ -1,0 +1,342 @@
+"""SPEDA Go device bridge: enrollment, claims, expiry and resumption, without a phone or FCM."""
+import asyncio
+import base64
+import json
+import secrets
+import time
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi import FastAPI
+from sqlalchemy import select
+
+from app.models.academic import Device
+from app.models.coordination import RoomEvent
+from app.models.device_bridge import DeviceCommand, DeviceEnrollment
+from app.models.operation_wait import OperationBinding
+from app.schemas.coordination import CreateRoom, RoomInput
+from app.schemas.llm import Block, LLMMessage
+from app.services.coordination_budget import digest
+from app.services.device_bridge import BridgeError, DeviceBridge, executor_name, signing_payload
+from app.services.operation_waits import OperationWaits
+from app.skills.device import DeviceStatusSkill
+from tests.test_coordination import setup, reply
+
+PHONE = 'speda-go-google-pixel-8'
+
+
+class Phone:
+    """A test double for SPEDA Go's Keystore key and its signed requests."""
+
+    def __init__(self):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.enrollment = secrets.token_hex(16)
+        self.device_id = f'{PHONE}-{self.enrollment[:6]}'
+        self.sequence = 0
+
+    @property
+    def public(self):
+        return base64.b64encode(self.key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+
+    def sign(self, method, path, body=b'', timestamp=None, enrollment=None):
+        timestamp = str(int(timestamp or time.time()))
+        raw = self.key.sign(signing_payload(enrollment or self.enrollment, method, path, timestamp, body),
+                            ec.ECDSA(hashes.SHA256()))
+        return timestamp, base64.b64encode(raw).decode()
+
+    def envelope(self, operation_id, fingerprint, result):
+        self.sequence += 1
+        return dict(schema_version=1, executor=executor_name(self.enrollment), event_id=secrets.token_hex(8),
+            sequence=self.sequence, operation_id=operation_id, fingerprint=fingerprint, state_version=1,
+            result=result, result_hash=digest(result))
+
+
+class FakeFcm:
+    def __init__(self, ok=True):
+        self.sent, self.ok = [], ok
+
+    async def send_data_message(self, **kwargs):
+        self.sent.append(kwargs)
+        return (True, 'sent') if self.ok else (False, 'UNREGISTERED')
+
+
+async def enrolled(bridge, phone, memory, *, push=True, enable=True, capabilities=None):
+    body = {'enrollment_id': phone.enrollment, 'device_id': phone.device_id, 'public_key': phone.public, 'label': 'Pixel'}
+    raw = json.dumps(body).encode()
+    await bridge.enroll(1, body, raw, *phone.sign('POST', '/device-bridge/enroll', raw))
+    if push:
+        async with memory.sessions() as db, db.begin():
+            db.add(Device(device_id=phone.device_id, platform='phone', fid='fid-1', token='token-1'))
+    row = await signed(bridge, phone, 'PUT', '/device-bridge/manifest')
+    await bridge.set_manifest(row, {'manifest_version': 1,
+        'capabilities': capabilities if capabilities is not None else {'device.status': {'granted': True}}})
+    if enable:
+        await bridge.set_enabled(1, phone.enrollment, True)
+    return row
+
+
+async def signed(bridge, phone, method, path, body=b''):
+    stamp, signature = phone.sign(method, path, body)
+    return await bridge.authenticate(phone.enrollment, method, path, stamp, body, signature)
+
+
+async def start_status(memory, *, fcm=None, inline_wait=0.05, enable=True, answer=None):
+    request = LLMMessage([Block(type='tool_use', id='status-one', name='device_status', input={})], 'tool_use',
+        continuation={'type': '_provider_state', 'origin': 'kimi:kimi-k2.6', 'protocol': 'chat', 'payload': {}})
+    bits = await setup(memory, [request, reply('Your phone is at 81%.')])
+    await bits.engine._registry.register_skill(DeviceStatusSkill())
+    waits = bits.coordinator.operation_waits = OperationWaits(bits.coordinator)
+    fcm = fcm or FakeFcm()
+    bridge = bits.coordinator.device_bridge = DeviceBridge(memory.sessions, waits, fcm=fcm)
+    bridge.inline_wait = inline_wait
+    phone = Phone()
+    row = await enrolled(bridge, phone, memory, enable=enable)
+    room = await bits.coordinator.create(1, CreateRoom(lead='orion', members=['orion']))
+    helper = asyncio.create_task(answer(bridge, phone, row)) if answer else None
+    started = await bits.coordinator.start(1, room['id'], RoomInput(input_id='status', message='Is my phone charging?'))
+    await bits.coordinator.live[started['run_id']]
+    if helper:
+        await helper
+    return SimpleNamespace(bits=bits, waits=waits, bridge=bridge, phone=phone, row=row, fcm=fcm,
+                           run_id=started['run_id'], room=room)
+
+
+async def binding_of(memory):
+    async with memory.sessions() as db:
+        return (await db.scalars(select(OperationBinding))).one()
+
+
+async def command_of(memory):
+    async with memory.sessions() as db:
+        return (await db.scalars(select(DeviceCommand))).one()
+
+
+def tool_result(bits):
+    pairs = [b for m in bits.client.calls[-1]['messages'] if isinstance(m['content'], list)
+             for b in m['content'] if b['type'] == 'tool_result']
+    assert len(pairs) == 1
+    return json.loads(pairs[0]['content'])
+
+
+# ── enrollment ───────────────────────────────────────────────────────────────
+
+async def test_enrollment_requires_key_possession_and_starts_disabled(memory):
+    bridge = DeviceBridge(memory.sessions, OperationWaits(SimpleNamespace(sessions=memory.sessions)), fcm=FakeFcm())
+    phone, impostor = Phone(), Phone()
+    body = {'enrollment_id': phone.enrollment, 'device_id': phone.device_id, 'public_key': phone.public}
+    raw = json.dumps(body).encode()
+    with pytest.raises(BridgeError) as forged:
+        await bridge.enroll(1, body, raw, *impostor.sign('POST', '/device-bridge/enroll', raw, enrollment=phone.enrollment))
+    assert forged.value.code == 'bad_signature'
+    with pytest.raises(BridgeError) as stale:
+        await bridge.enroll(1, body, raw, *phone.sign('POST', '/device-bridge/enroll', raw, timestamp=time.time() - 900))
+    assert stale.value.code == 'stale_signature'
+    described = await bridge.enroll(1, body, raw, *phone.sign('POST', '/device-bridge/enroll', raw))
+    assert described['enabled'] is False and described['id'] == phone.enrollment
+    assert bridge.capable(1, 'device.status') == []
+
+
+async def test_enabling_requires_a_push_identity(memory):
+    bridge = DeviceBridge(memory.sessions, OperationWaits(SimpleNamespace(sessions=memory.sessions)), fcm=FakeFcm())
+    phone = Phone()
+    await enrolled(bridge, phone, memory, push=False, enable=False)
+    with pytest.raises(BridgeError) as refused:
+        await bridge.set_enabled(1, phone.enrollment, True)
+    assert refused.value.code == 'push_required'
+    async with memory.sessions() as db, db.begin():
+        db.add(Device(device_id=phone.device_id, platform='phone', fid='fid-1', token=None))
+    assert (await bridge.set_enabled(1, phone.enrollment, True))['enabled'] is True
+    assert bridge.capable(1, 'device.status') == [phone.enrollment]
+    assert bridge.capable(2, 'device.status') == []
+    with pytest.raises(BridgeError):
+        await bridge.set_enabled(2, phone.enrollment, False)
+
+
+async def test_manifest_versions_only_move_forward_and_gate_the_tool(memory):
+    bridge = DeviceBridge(memory.sessions, OperationWaits(SimpleNamespace(sessions=memory.sessions)), fcm=FakeFcm())
+    phone = Phone()
+    row = await enrolled(bridge, phone, memory)
+    await bridge.set_manifest(row, {'manifest_version': 2, 'capabilities': {'device.status': {'granted': False}}})
+    assert bridge.capable(1, 'device.status') == []
+    await bridge.set_manifest(row, {'manifest_version': 1, 'capabilities': {'device.status': {'granted': True}}})
+    assert bridge.capable(1, 'device.status') == []
+    skill = DeviceStatusSkill()
+    context = SimpleNamespace(coordination=SimpleNamespace(device_bridge=bridge), room_id='r', user_id=1)
+    assert skill.available(context) is False
+    await bridge.set_manifest(row, {'manifest_version': 3, 'capabilities': {'device.status': {'granted': True}}})
+    assert skill.available(context) is True
+
+
+async def test_revoked_keys_never_authenticate(memory):
+    bridge = DeviceBridge(memory.sessions, OperationWaits(SimpleNamespace(sessions=memory.sessions)), fcm=FakeFcm())
+    phone = Phone()
+    await enrolled(bridge, phone, memory)
+    await bridge.revoke(1, phone.enrollment)
+    with pytest.raises(BridgeError) as rejected:
+        await signed(bridge, phone, 'GET', '/device-bridge/commands')
+    assert rejected.value.code == 'unknown_device'
+    with pytest.raises(BridgeError):
+        await bridge.set_enabled(1, phone.enrollment, True)
+
+
+# ── command lifecycle ───────────────────────────────────────────────────────
+
+async def test_status_suspends_then_resumes_from_the_phone_report(memory):
+    t = await start_status(memory)
+    assert (await t.bits.coordinator.inspect_run(1, t.run_id))['status'] == 'waiting_operations'
+    assert t.fcm.sent[0]['data'] == {'type': 'device_command_ready'} and t.fcm.sent[0]['fid'] == 'fid-1'
+
+    row = await signed(t.bridge, t.phone, 'GET', '/device-bridge/commands')
+    queued = await t.bridge.pending(row)
+    assert [c['tool'] for c in queued] == ['device_status']
+    claimed = await t.bridge.claim(row, queued[0]['operation_id'])
+    assert claimed['arguments'] == {} and claimed['executor'] == executor_name(t.phone.enrollment)
+    with pytest.raises(BridgeError) as again:
+        await t.bridge.claim(row, queued[0]['operation_id'])
+    assert again.value.code == 'not_claimable'
+
+    event = t.phone.envelope(claimed['operation_id'], claimed['fingerprint'], {'status': 'ok', 'battery': 81, 'charging': True})
+    assert await t.bridge.complete(row, event) == {'ack': 1}
+    assert await t.bridge.complete(row, event) == {'ack': 1}
+    await t.waits.drain()
+    await t.bits.coordinator.live[t.run_id]
+    assert (await t.bits.coordinator.inspect_run(1, t.run_id))['status'] == 'succeeded'
+    assert tool_result(t.bits)['battery'] == 81
+    assert (await command_of(memory)).status == 'finished'
+    assert await t.bridge.cursor(row) == {'executor': executor_name(t.phone.enrollment), 'sequence': 1}
+
+
+async def test_a_fast_phone_answers_inside_the_inline_wait_without_suspending(memory):
+    async def answer(bridge, phone, row):
+        # The foreground long-poll: woken by the queue signal, not by sleeping.
+        queued = []
+        while not queued:
+            queued = await bridge.pending(row, wait=20)
+        claimed = await bridge.claim(row, queued[0]['operation_id'])
+        await bridge.complete(row, phone.envelope(claimed['operation_id'], claimed['fingerprint'],
+                                                  {'status': 'ok', 'battery': 81}))
+    t = await start_status(memory, inline_wait=20, answer=answer)
+    state = await t.bits.coordinator.inspect_run(1, t.run_id)
+    assert state['status'] == 'succeeded'
+    assert tool_result(t.bits)['battery'] == 81
+    async with memory.sessions() as db:
+        kinds = [e.kind for e in await db.scalars(select(RoomEvent).where(RoomEvent.run_id == t.run_id))]
+    assert 'step_waiting' not in kinds
+
+
+async def test_unclaimed_command_expires_as_a_definite_no_op(memory):
+    t = await start_status(memory)
+    binding = await binding_of(memory)
+    async with memory.sessions() as db, db.begin():
+        command = (await db.scalars(select(DeviceCommand))).one()
+        command.deadline = time.time() - 1
+    t.waits.last_reconcile = 0
+    await t.waits.reconcile_waiting()
+    assert (await command_of(memory)).status == 'expired'
+    row = await signed(t.bridge, t.phone, 'POST', f'/device-bridge/commands/{binding.operation_id}/claim')
+    with pytest.raises(BridgeError):
+        await t.bridge.claim(row, binding.operation_id)
+    await t.waits.drain()
+    await t.bits.coordinator.live[t.run_id]
+    result = tool_result(t.bits)
+    assert (result['status'], result['code']) == ('cancelled', 'not_claimed')
+
+
+async def test_a_lapsed_claim_is_unknown_and_held_never_resent(memory):
+    t = await start_status(memory)
+    binding = await binding_of(memory)
+    row = await signed(t.bridge, t.phone, 'POST', '/device-bridge/commands/x/claim')
+    await t.bridge.claim(row, binding.operation_id)
+    async with memory.sessions() as db, db.begin():
+        command = (await db.scalars(select(DeviceCommand))).one()
+        command.lease_until = time.time() - 1
+    sent = len(t.fcm.sent)
+    t.waits.last_reconcile = 0
+    await t.waits.reconcile_waiting()
+    await t.waits.drain()
+    async with memory.sessions() as db:
+        assert (await db.get(OperationBinding, binding.id)).state == 'reconciling'
+    assert len(t.fcm.sent) == sent and len(t.bits.client.calls) == 1
+    assert (await t.bridge.pending(row)) == []
+
+
+async def test_disabled_bridge_refuses_claims_and_foreign_envelopes(memory):
+    t = await start_status(memory)
+    binding = await binding_of(memory)
+    other = Phone()
+    other_row = await enrolled(t.bridge, other, memory)
+    with pytest.raises(BridgeError) as foreign:
+        await t.bridge.claim(other_row, binding.operation_id)
+    assert foreign.value.code == 'not_found'
+    with pytest.raises(BridgeError) as wrong:
+        await t.bridge.complete(other_row, t.phone.envelope(binding.operation_id, binding.fingerprint, {'status': 'ok'}))
+    assert wrong.value.code == 'wrong_executor'
+    await t.bridge.set_enabled(1, t.phone.enrollment, False)
+    row = await signed(t.bridge, t.phone, 'POST', '/device-bridge/commands/x/claim')
+    with pytest.raises(BridgeError) as disabled:
+        await t.bridge.claim(row, binding.operation_id)
+    assert disabled.value.code == 'bridge_disabled'
+
+
+async def test_failed_push_is_reported_in_the_turn(memory):
+    t = await start_status(memory, fcm=FakeFcm(ok=False))
+    assert (await command_of(memory)).wake.startswith('failed: UNREGISTERED')
+    async with memory.sessions() as db:
+        texts = [e.payload.get('text', '') for e in await db.scalars(select(RoomEvent).where(
+            RoomEvent.run_id == t.run_id, RoomEvent.kind == 'progress'))]
+    assert any('Push to the phone failed' in text for text in texts)
+
+
+async def test_cancelled_run_withdraws_a_queued_command(memory):
+    t = await start_status(memory)
+    binding = await binding_of(memory)
+    from app.models.coordination import CoordinationRun
+    async with memory.sessions() as db, db.begin():
+        (await db.get(CoordinationRun, binding.run_id)).cancelled = True
+    t.waits.last_reconcile = 0
+    await t.waits.reconcile_waiting()
+    assert (await command_of(memory)).status == 'withdrawn'
+
+
+async def test_long_poll_wakes_for_a_command_queued_after_it_started(memory):
+    bridge = DeviceBridge(memory.sessions, OperationWaits(SimpleNamespace(sessions=memory.sessions)), fcm=FakeFcm())
+    phone = Phone()
+    row = await enrolled(bridge, phone, memory)
+    poll = asyncio.create_task(bridge.pending(row, wait=20))
+    await asyncio.sleep(0.05)
+    async with memory.sessions() as db, db.begin():
+        db.add(DeviceCommand(executor=executor_name(phone.enrollment), operation_id='a' * 32,
+            enrollment_id=phone.enrollment, user_id=1, tool='device_status', arguments={},
+            fingerprint='f' * 64, deadline=time.time() + 60))
+    bridge.queued[phone.enrollment].set()
+    started = time.monotonic()
+    assert [c['operation_id'] for c in await poll] == ['a' * 32]
+    assert time.monotonic() - started < 5
+
+
+# ── HTTP surface ────────────────────────────────────────────────────────────
+
+async def test_http_routes_require_a_valid_device_signature(memory):
+    from app.routers.device_bridge import router
+    bridge = DeviceBridge(memory.sessions, OperationWaits(SimpleNamespace(sessions=memory.sessions)), fcm=FakeFcm())
+    phone = Phone()
+    await enrolled(bridge, phone, memory)
+    api = FastAPI()
+    api.include_router(router)
+    api.state.device_bridge = bridge
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
+        stamp, signature = phone.sign('GET', '/device-bridge/state')
+        ok = await client.get('/device-bridge/state', headers={'X-Device-Enrollment': phone.enrollment,
+            'X-Device-Timestamp': stamp, 'X-Device-Signature': signature})
+        assert ok.status_code == 200 and ok.json()['sequence'] == 0
+        replayed_elsewhere = await client.get('/device-bridge/commands', headers={'X-Device-Enrollment': phone.enrollment,
+            'X-Device-Timestamp': stamp, 'X-Device-Signature': signature})
+        assert replayed_elsewhere.status_code == 401
+        listed = await client.get('/device-bridge/enrollments')
+        assert listed.json()['enrollments'][0]['push'] is True
+        toggled = await client.post(f'/device-bridge/enrollments/{phone.enrollment}/enabled', json={'enabled': False})
+        assert toggled.status_code == 200 and toggled.json()['enabled'] is False

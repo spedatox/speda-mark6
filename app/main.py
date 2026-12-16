@@ -338,6 +338,8 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     from app.services.operation_waits import OperationWaits
     coordinator.operation_waits = OperationWaits(coordinator)
     app.state.operation_waits = coordinator.operation_waits
+    from app.services.device_bridge import DeviceBridge
+    coordinator.device_bridge = app.state.device_bridge = DeviceBridge(AsyncSessionLocal, coordinator.operation_waits)
     app.state.coordinator = coordinator
     app.state.coordination_budget = coordination_budget
     app.state.projects = projects
@@ -348,11 +350,14 @@ async def application_lifespan(app: FastAPI, incident_tasks):
         registry._skills['hisar'], configured=bool(settings.hisar_machine_token))
     recovery = asyncio.create_task(chat_turns.recover())
     if settings.orchestration_rooms_enabled:
-        if coordinator.operation_waits.host_configured:
+        # Device executors must be registered before recovery reads their bindings.
+        await coordinator.device_bridge.load()
+        if coordinator.operation_waits.host_configured or coordinator.device_bridge.executors:
             await coordinator.operation_waits.recover()
         await coordinator.recover()
         if coordinator.operation_waits.host_configured:
             coordinator.operation_waits.start()
+        coordinator.device_bridge.start()
 
     logger.info(
         "startup_complete",
@@ -383,6 +388,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
         logger.warning('startup_recovery_failed',exc_info=False)
     await chat_turns.shutdown()
     await projects.cloud.shutdown()
+    await coordinator.device_bridge.close()
     await coordinator.operation_waits.close()
     await coordinator.shutdown()
     if incident_task:
