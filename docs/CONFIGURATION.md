@@ -79,7 +79,7 @@ encrypted by this feature. Malformed stores fail closed for operator repair.
 Changing the database URL switches the selected data source; it does not migrate
 or replace data. Changing the API key, address, port or CORS origins may require
 updating the client connection or container/reverse-proxy network mapping.
-The language switches stage `agent_language`; backend prose changes on restart.
+The language switches save `agent_language`; it applies on save, without a restart.
 Blank follows the conversation; `en` and `tr` pin English and Turkish prose.
 Per-call speech locale and per-agent voice preferences remain separately editable.
 

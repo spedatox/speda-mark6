@@ -131,6 +131,26 @@ def test_reply_language_and_iacon_timezone_follow_configuration(monkeypatch):
     assert 'Write user-facing prose in Turkish.' in prompt
 
 
+async def test_language_switch_applies_to_the_next_prompt_without_restart(tmp_path,monkeypatch):
+    from app.config import settings
+    from app.core.orchestrator import AgentOrchestrator
+    from app.profiles.speda import SPEDAProfile
+    from app.routers.iacon import context
+    monkeypatch.setattr(settings,'agent_language','tr')
+    monkeypatch.delenv('AGENT_LANGUAGE',raising=False)
+    service=Configuration(settings,store=ConfigStore(tmp_path/'configuration.json'))
+    prompt=lambda: AgentOrchestrator(None,None,SPEDAProfile()).build_system_prompt(context())
+    assert 'Write user-facing prose in Turkish.' in prompt()
+    saved=await service.save({'agent_language':'en'},0,'switch-en')
+    assert saved['applied_live']==['agent_language'] and 'agent_language' not in saved['restart_required']
+    assert 'Write user-facing prose in English.' in prompt() and 'Turkish' not in prompt()
+    await service.save({'agent_language':'tr'},1,'switch-tr')
+    assert 'Write user-facing prose in Turkish.' in prompt()
+    await service.save({},2,'follow-conversation',reset=['agent_language'])
+    assert settings.agent_language=='' and 'Write user-facing prose' not in prompt()
+    assert not service.snapshot()['restart_required']
+
+
 def test_cleared_scheduler_secret_disables_iacon_scheduler(monkeypatch):
     from app.config import settings
     from app.routers.iacon import scheduler

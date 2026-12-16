@@ -8,8 +8,8 @@ import type { AppConfig } from './types'
 import type { Locale } from './i18n'
 
 /** Interface and local speech change immediately. The backend reply-language
- * preference is staged in the versioned configuration store and applies on the
- * explicit Configuration restart action. Per-call speech locales stay explicit. */
+ * preference is a versioned configuration write that the backend applies on
+ * save, so the next reply follows the switch. Per-call speech locales stay explicit. */
 const SPEECH_LOCALE: Record<Locale, string> = {
   tr: 'tr-TR',
   en: 'en-US',
@@ -40,8 +40,7 @@ export function useLanguage(config: AppConfig): {
       // move together — a voice locale left behind is exactly the drift this
       // switch exists to remove.
       update({ locale: next, voiceLocale: speechLocale(next) })
-      // Stage the backend preference with a versioned write. Configuration
-      // shows the pending change and offers the explicit restart action.
+      // Save the backend preference with a versioned write; it applies live.
       void getConfigSnapshot(config).then(snapshot =>
         saveConfig(config, { agent_language: next }, snapshot.revision, crypto.randomUUID())
       ).catch(err => console.warn('Backend language preference was not saved', err))

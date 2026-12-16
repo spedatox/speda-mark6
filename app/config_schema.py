@@ -54,7 +54,7 @@ def catalog():
             'requires_restart':True,'help':help,'placeholder':'','options':[], 'nullable':type(None) in args,
             'schema':schema.get('properties',{}).get(key,{}),'env_key':key.upper()}
         if key=='log_level': field.update(type='select',options=['DEBUG','INFO','WARNING','ERROR','CRITICAL'])
-        if key=='agent_language': field.update(type='select',options=['','en','tr'],help='Reply language: blank follows the conversation; en is English; tr is Turkish. Applies on restart.')
+        if key=='agent_language': field.update(type='select',options=['','en','tr'],help='Reply language: blank follows the conversation; en is English; tr is Turkish. Applies on save.')
         if key=='project_cell_backend': field.update(type='select',options=['docker'])
         if key=='owner_timezone':
             from zoneinfo import available_timezones

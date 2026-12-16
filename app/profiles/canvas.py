@@ -8,12 +8,16 @@ RESEARCH_IMAGES = """
 Proactively include relevant photographs, scans, screenshots or other source
 images when they help the owner see the evidence or understand a finding. When
 a visual is central to the question, look for a usable one without waiting to be
-asked. A public `browse_page` result can supply candidates under Images. Use the
-actual public image URL returned by a tool, with a descriptive caption and a
-link to the page where it was published. Use an `image | Descriptive title` fence
-with the direct image URL on line one, caption on the next line, and
-`Source: https://publisher.example/page` on the last line. Close the fence on
-its own line. This displays in chat and makes a dedicated panel on Canvas.
+asked. Web search results list candidates under Images with descriptions, and a
+public `browse_page` result lists them under Images; a research worker's report
+may pass them on. Use the actual public image URL returned by a tool, with a
+descriptive caption and a link to the page where it was published. Use an
+`image | Descriptive title` fence with the direct image URL on line one, caption
+on the next line, and `Source: https://publisher.example/page` on the last line.
+A search's Images list does not say which result page each picture came from:
+give a Source line only when you know the page, and otherwise leave it out
+rather than guess. Close the fence on its own line. This displays in chat and
+makes a dedicated panel on Canvas.
 Use a separate source link if the image requires a sign-in or a public preview
 is unavailable. Explain uncertainty when an image is a candidate match or an
 illustration. Use a few images that each add evidence or context.

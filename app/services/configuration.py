@@ -19,6 +19,13 @@ def _config_value(value):
     return value.get_secret_value() if isinstance(value, SecretStr) else value
 
 
+# Plain preferences read on every use, with no clients, connections or schedules
+# built from them at startup: a save takes effect in this process at once. The
+# reply language is the client's language switch, so a restart gate made agents
+# answer in the language the switch had before.
+LIVE_KEYS=frozenset({'agent_language'})
+
+
 class Configuration:
     def __init__(self,settings,*,store=None,instance_id=None):
         self.settings,self.store=settings,store or ConfigStore()
@@ -55,7 +62,7 @@ class Configuration:
                 else: field['value']=value
         return {'groups':groups,'revision':state['revision'],'instance_id':self.instance_id,
             'restart_required':pending,'setting_count':len(Settings.model_fields),
-            'save_semantics':'Saved values apply together on backend restart. Native policies below apply through their existing writers.'}
+            'save_semantics':'Saved values apply together on backend restart, except the reply language, which applies on save. Native policies below apply through their existing writers.'}
 
     def validate(self,values):
         if set(values)-set(Settings.model_fields): raise CoordinationError('config_fields','Unknown configuration keys; reload the configuration catalog.',422)
@@ -115,9 +122,14 @@ class Configuration:
         try: state,duplicate=await asyncio.to_thread(self.store.save,revision,clean,request_id,reset)
         except ConfigConflict as exc: raise CoordinationError('config_conflict',str(exc),409) from None
         except ConfigUnavailable as exc: raise CoordinationError('config_unavailable',str(exc),503) from None
+        # A reset live key resolves now to what startup would give it.
+        desired={**self.desired(state),**{key:self.deployment[key] for key in reset if key in LIVE_KEYS}}
+        applied=sorted(LIVE_KEYS&(set(clean)|set(reset)))
+        for key in applied:
+            setattr(self.settings,key,desired[key]); self.running[key]=desired[key]
         snapshot=self.snapshot()
         logging.getLogger(__name__).info('configuration_saved',extra={'revision':state['revision'],'keys':sorted(clean),'resets':list(reset)})
-        return {'revision':state['revision'],'request_id':request_id,'duplicate':duplicate,'applied_live':[],
+        return {'revision':state['revision'],'request_id':request_id,'duplicate':duplicate,'applied_live':applied,
             'restart_required':snapshot['restart_required'],'rejected':[],'saved':sorted(clean),'reset':list(reset)}
 
 

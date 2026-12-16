@@ -59,13 +59,14 @@ async def test_snapshot_respects_native_budget_mode_and_running_saved_distinctio
     revision,policy=await bits.policy.snapshot(1)
     policy.budget_mode=True
     await bits.policy.save(1,revision,policy)
-    await config.save({'agent_language':'tr'},0,'pending-language')
+    await config.save({'owner_timezone':'Asia/Tokyo','agent_language':'tr'},0,'pending-setting')
     after=await service.snapshot(1)
     assert after['model_policy_revision']==revision+1 and after['consistent_model_revision']
     assert 'Task' not in {t['name'] for t in after['tool_definitions_by_agent']['speda']}
     assert after['saved_configuration_revision']==1
-    assert after['settings']['agent_language']==''  # saved is not running
-    assert config.snapshot()['restart_required']==['agent_language']
+    assert after['settings']['owner_timezone']!='Asia/Tokyo'
+    assert config.snapshot()['restart_required']==['owner_timezone']  # saved is not running
+    assert after['settings']['agent_language']=='tr'  # the reply language applies on save
     assert not bits.client.calls
     await bits.coordinator.shutdown()
 

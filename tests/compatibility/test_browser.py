@@ -188,3 +188,18 @@ def test_format_page_offers_refs_only_when_asked():
     assert "[ref=e7]" not in format_page(page)
     out = format_page(page, include_aria=True)
     assert "[ref=e7]" in out and '"target": "e12"' in out
+
+
+def test_format_page_skips_icons_so_real_pictures_get_the_slots(monkeypatch):
+    monkeypatch.setattr(browser_svc.settings, "browser_max_images", 2)
+    page = {"url": "https://x", "title": "T", "text": "body", "links": [], "images": [
+        {"src": "https://x/close.svg", "alt": "Kapat", "w": 150, "h": 150},
+        {"src": "https://x/lead.jpg", "alt": "Lead"},
+        {"src": "https://x/tile.webp", "w": 240, "h": 151},
+        {"src": "https://x/photo.jpg", "alt": "Photo", "w": 800, "h": 600},
+        {"src": "https://x/third.jpg", "w": 900, "h": 700},
+    ]}
+    out = format_page(page)
+    assert "lead.jpg" in out and "photo.jpg" in out
+    assert "close.svg" not in out and "tile.webp" not in out and "third.jpg" not in out
+    assert "`image` fence" in out

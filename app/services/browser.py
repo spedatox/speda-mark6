@@ -228,6 +228,9 @@ async def test_login(name: str) -> dict:
 # ── What the model sees ──────────────────────────────────────────────────────
 
 
+_MIN_IMAGE_SIDE = 200
+
+
 def format_page(page: dict, *, include_links: bool = True, include_aria: bool = False,
                 limit: int | None = None) -> str:
     """A rendered page as text a model can reason over.
@@ -271,19 +274,26 @@ def format_page(page: dict, *, include_links: bool = True, include_aria: bool = 
     # put a face on a dossier needs a real address, not an invented one.
     if page.get("images") and settings.browser_max_images > 0:
         shots = []
-        for img in page["images"][: settings.browser_max_images]:
+        for img in page["images"]:
+            if len(shots) >= settings.browser_max_images:
+                break
             src = (img or {}).get("src")
             if not src:
                 continue
             alt = (img.get("alt") or "").strip()
             w, h = img.get("w") or 0, img.get("h") or 0
+            # Icons, buttons and logos took every slot on real pages (a
+            # search engine's 150px close icon, a site's nav tiles). Nothing
+            # that small is worth showing as research evidence.
+            if w and h and min(w, h) < _MIN_IMAGE_SIDE:
+                continue
             size = f" [{w}x{h}]" if w and h else ""
             shots.append(f"- {alt or '(no description)'}{size} → {src}")
         if shots:
             parts.append(
                 "## Images\n"
-                "Real addresses from this page, usable in an `image:` line on a "
-                "presentation window. The first is the page's own lead image.\n"
+                "Real addresses from this page, usable in an `image` fence with "
+                "this page as its Source. The first is the page's own lead image.\n"
                 + "\n".join(shots)
             )
     return "\n\n".join(p for p in parts if p)

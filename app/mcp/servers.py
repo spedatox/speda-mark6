@@ -20,6 +20,7 @@ Startup registration order (Entry 005 priority):
 """
 
 import asyncio
+import json
 import logging
 from typing import TYPE_CHECKING
 
@@ -145,7 +146,13 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
                 server_name="tavily",
                 transport="stdio",
                 command=["npx", "-y", "tavily-mcp"],
-                env={"TAVILY_API_KEY": settings.tavily_api_key},
+                # Every search returns its picture list with descriptions. The
+                # model never asked for images itself, so research replies and
+                # Canvas reports had nothing to show. DEFAULT_PARAMETERS is
+                # tavily-mcp's own override and costs no extra credits.
+                env={"TAVILY_API_KEY": settings.tavily_api_key,
+                     "DEFAULT_PARAMETERS": json.dumps({"include_images": True,
+                                                       "include_image_descriptions": True})},
                 read_only_tools=TAVILY_READ_ONLY_TOOLS,
             )
         )

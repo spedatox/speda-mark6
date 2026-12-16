@@ -51,6 +51,7 @@ async def test_a_promise_with_no_action_behind_it_goes_back_to_the_agent(memory)
     assert auditor.calls[0]["role"] == "background" and auditor.calls[0]["tools"] == []
     note = enforcement_note(found)
     assert "today-after-midnight" in note and "tool" in note
+    assert "create nothing" in note and "ask" in note  # volunteered check-ins become a question
 
 
 async def test_the_audit_never_blocks_a_reply(memory):

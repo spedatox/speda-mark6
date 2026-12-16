@@ -403,3 +403,14 @@ async def test_disconnect_during_token_refresh_prevents_rest_dispatch():
     release.set()
     with pytest.raises(ProviderError,match='before dispatch'): await pending
     assert not sent
+
+
+async def test_tavily_search_always_returns_images(memory,configured,monkeypatch):
+    from app.mcp.servers import register_all_mcp_servers
+    monkeypatch.setattr(settings,'tavily_api_key','tvly-test')
+    monkeypatch.setattr(settings,'mcp_enabled','tavily')
+    monkeypatch.setattr(settings,'mcp_package_pins','{"tavily-mcp":"0.2.22"}')
+    registry=CapabilityRegistry(memory.sessions)
+    await register_all_mcp_servers(registry,active={'tavily':False})
+    env=registry._configured_mcp['tavily'].env
+    assert json.loads(env['DEFAULT_PARAMETERS'])=={'include_images':True,'include_image_descriptions':True}
