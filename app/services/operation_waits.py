@@ -1,11 +1,9 @@
 """Completion delivery and admission for suspended tool turns. No model polling."""
 import asyncio
 import json
-import logging
 import time
 from datetime import timezone
 from sqlalchemy import select, func
-from sqlalchemy.exc import SQLAlchemyError
 from app.database import write_session
 from app.models.operation_wait import (ToolBoundary, ToolBoundaryHistory, OperationBinding, OperationWaiter,
     ExecutorInbox, ExecutorCursor, OperationContinuation)
@@ -17,23 +15,41 @@ from app.services.coordination_budget import digest, run_expired
 
 
 class OperationWaits:
-    executor = 'orion-host-v1'
+    """Shared suspension state for every external executor.
 
-    def __init__(self, coordinator):
+    Executors (see `operation_executors`) dispatch and report; this class alone
+    admits bindings, accepts completion events and resumes the saved boundary.
+    """
+
+    def __init__(self, coordinator, executors=None):
+        from app.services.operation_executors import HostExecutor
         self.c = coordinator
         self.sessions = coordinator.sessions
         self.task = None
         self.last_reconcile = 0
         self.reported_waits = set()
+        self.host = HostExecutor()
+        self.executors = {self.host.executor: self.host}
+        for executor in executors or ():
+            self.register(executor)
+
+    @property
+    def executor(self):
+        """The host executor's identity, kept for host-only callers."""
+        return self.host.executor
+
+    def register(self, executor):
+        if executor.executor in self.executors and self.executors[executor.executor] is not executor:
+            raise ValueError(f'Executor {executor.executor} is already registered')
+        self.executors[executor.executor] = executor
+
+    def unregister(self, name):
+        if name != self.host.executor:
+            self.executors.pop(name, None)
 
     @property
     def host_configured(self):
-        # The directory mount is the configuration boundary. A configured
-        # broker may temporarily lose either socket and still needs recovery;
-        # an isolated schema rehearsal has no host integration at all.
-        from pathlib import Path
-        from app.services.host_operations import SOCKET_PATH
-        return Path(SOCKET_PATH).parent.is_dir()
+        return self.host.configured
 
     async def boundary(self, context, messages, iterations, continuations, cursor, prior_results):
         snapshot = dict(messages=messages, iterations=iterations, continuations=continuations,
@@ -56,9 +72,11 @@ class OperationWaits:
             db.add(ToolBoundaryHistory(step_id=context.step_id, generation=row.generation if row else 1, snapshot=snapshot))
             await self.c.persist_memory(db, context)
 
-    async def submit(self, args, context):
-        from app.services.host_operations import host_operation, operation_identity
-        identity = operation_identity(args, context)
+    async def submit(self, args, context, executor=None):
+        executor = executor or self.host
+        if self.executors.get(executor.executor) is not executor:
+            raise ProviderError('executor_unregistered', 'The operation executor is not registered')
+        identity = executor.identity(args, context)
         fingerprint = digest({**args, 'operation_id': identity})
         async with write_session(self.sessions) as db:
             boundary = await db.get(ToolBoundary, context.step_id)
@@ -69,12 +87,12 @@ class OperationWaits:
                 ToolExecutionReceipt.request_id == context.request_id,
                 ToolExecutionReceipt.call_id == context.tool_call_id))).one()
             binding = (await db.scalars(select(OperationBinding).where(
-                OperationBinding.executor == self.executor, OperationBinding.operation_id == identity))).one_or_none()
-            inspecting = args['action'] == 'operation_status'
+                OperationBinding.executor == executor.executor, OperationBinding.operation_id == identity))).one_or_none()
+            inspecting = executor.is_inspection(args)
             if binding is not None and binding.user_id != context.user_id:
                 raise ProviderError('operation_owner', 'Operation belongs to a different owner')
             if binding is None and not inspecting:
-                binding = OperationBinding(executor=self.executor, operation_id=identity, user_id=context.user_id,
+                binding = OperationBinding(executor=executor.executor, operation_id=identity, user_id=context.user_id,
                     run_id=context.run_id, step_id=context.step_id, receipt_id=receipt.id, fingerprint=fingerprint,
                     deadline=time.time() + args['timeout'] if args.get('timeout') else None)
                 db.add(binding)
@@ -88,11 +106,11 @@ class OperationWaits:
                 receipt.status = 'prepared'
                 if await db.get(OperationWaiter, receipt.id) is None:
                     db.add(OperationWaiter(receipt_id=receipt.id, binding_id=binding.id, step_id=context.step_id))
-                pending = PendingOperation(self.executor, identity, binding.fingerprint, receipt.id, binding.deadline)
+                pending = PendingOperation(executor.executor, identity, binding.fingerprint, receipt.id, binding.deadline)
                 if inspecting and binding.state in {'prepared', 'accepted', 'running'}:
                     receipt.status = 'waiting_external'
                     return pending
-        reply = await host_operation(args, context)
+        reply = await executor.dispatch(args, context)
         reply = {k:v for k,v in reply.items() if k not in {'source', 'operation_id'}}
         if binding is None:
             return json.dumps(reply, ensure_ascii=False)
@@ -109,7 +127,7 @@ class OperationWaits:
             else:
                 await self.attach(db, binding, reply, digest(reply), binding.version + 1)
         if reply.get('status') in {'unknown', 'unavailable'}:
-            raise ProviderError('operation_reconciling', 'Host dispatch is uncertain; inspect saved execution evidence')
+            raise ProviderError('operation_reconciling', 'Operation dispatch is uncertain; inspect saved execution evidence')
         return json.dumps(reply, ensure_ascii=False)
 
     async def attach(self, db, binding, reply, result_hash, version):
@@ -167,7 +185,7 @@ class OperationWaits:
         await self.c.notify()
 
     async def accept(self, event):
-        if (event.get('schema_version') != 1 or event.get('executor') != self.executor
+        if (event.get('schema_version') != 1 or event.get('executor') not in self.executors
                 or event.get('result_hash') != digest(event.get('result'))
                 or not isinstance(event.get('sequence'), int) or not isinstance(event.get('event_id'), str)
                 or not isinstance(event.get('state_version'), int) or event['state_version'] < 1
@@ -175,17 +193,18 @@ class OperationWaits:
                 or event['result'].get('status') not in {'ok', 'failed', 'timeout', 'cancelled', 'unknown', 'denied', 'busy'}):
             raise ValueError('Invalid completion envelope')
         payload_hash = digest(event)
+        name = event['executor']
         async with write_session(self.sessions) as db:
-            cursor = await db.get(ExecutorCursor, self.executor, with_for_update=True)
+            cursor = await db.get(ExecutorCursor, name, with_for_update=True)
             if cursor is None:
-                cursor = ExecutorCursor(executor=self.executor, sequence=0)
+                cursor = ExecutorCursor(executor=name, sequence=0)
                 db.add(cursor)
-            prior = await db.get(ExecutorInbox, (self.executor, event['event_id']))
+            prior = await db.get(ExecutorInbox, (name, event['event_id']))
             if prior:
                 if prior.payload_hash != payload_hash:
                     prior.disposition = 'conflict'
                     binding = (await db.scalars(select(OperationBinding).where(
-                        OperationBinding.executor == self.executor,
+                        OperationBinding.executor == name,
                         OperationBinding.operation_id == event.get('operation_id')))).one_or_none()
                     if binding:
                         await self.hold(db, binding)
@@ -194,7 +213,7 @@ class OperationWaits:
             if event['sequence'] != cursor.sequence + 1:
                 raise ValueError('Non-contiguous event sequence')
             binding = (await db.scalars(select(OperationBinding).where(
-                OperationBinding.executor == self.executor,
+                OperationBinding.executor == name,
                 OperationBinding.operation_id == event['operation_id']).with_for_update())).one_or_none()
             disposition = 'unmapped'
             if binding:
@@ -213,7 +232,7 @@ class OperationWaits:
                         {'operation_id':binding.operation_id, 'status':binding.state}, run.id, binding.step_id)
                 else:
                     disposition = 'stale'
-            db.add(ExecutorInbox(executor=self.executor, event_id=event['event_id'], sequence=event['sequence'],
+            db.add(ExecutorInbox(executor=name, event_id=event['event_id'], sequence=event['sequence'],
                 payload_hash=payload_hash, disposition=disposition))
             cursor.sequence = event['sequence']
         await self.c.notify()
@@ -352,22 +371,14 @@ class OperationWaits:
         if time.monotonic() - self.last_reconcile < 10:
             return
         self.last_reconcile = time.monotonic()
-        from app.core.context import AgentContext
-        from app.services.host_operations import host_operation
         async with self.sessions() as db:
             rows = list(await db.scalars(select(OperationBinding).where(
-                OperationBinding.executor == self.executor,
+                OperationBinding.executor.in_(list(self.executors)),
                 OperationBinding.state.in_(['prepared', 'accepted', 'running'])
             ).order_by(OperationBinding.id).limit(16)))
         for binding in rows:
-            context = AgentContext(user_id=binding.user_id, session_id=0, request_id=binding.step_id,
-                triggered_by='agent', trigger_payload={}, output_mode='silent', model='', system_prompt='',
-                conversation_history=[], db=None, agent_id='orion')
-            try:
-                async with asyncio.timeout(4):
-                    reply = await host_operation({'action':'operation_status', 'operation_id':binding.operation_id}, context)
-            except (TimeoutError, OSError):
-                reply = {'status':'unavailable'}
+            executor = self.executors[binding.executor]
+            reply = await executor.status(binding)
             reply = {k:v for k,v in reply.items() if k not in {'source', 'operation_id'}}
             if reply.get('status') in {'ok','failed','timeout','cancelled','denied','busy','unknown'}:
                 async with write_session(self.sessions) as db:
@@ -392,42 +403,13 @@ class OperationWaits:
                     room = await self.c.owned_room(db, binding.user_id, run.room_id, lock=True)
                     await self.c.event(db, room, 'progress', step.agent_id,
                         {'text': '\n'.join([*boundary.snapshot.get('material_findings', []),
-                            'The server command is still pending. I’m checking its saved receipt so it can continue without running twice.']),
+                            executor.pending_text]),
                          'mode':step.mode}, run.id, step.id)
                     self.reported_waits.add(binding.id)
                 await self.c.notify()
 
     async def listen(self):
-        from app.services.host_operations import EVENT_SOCKET_PATH
-        while True:
-            writer = None
-            try:
-                await self.reconcile_waiting()
-                await self.drain()
-                async with self.sessions() as db:
-                    cursor = await db.get(ExecutorCursor, self.executor)
-                    after = cursor.sequence if cursor else 0
-                reader, writer = await asyncio.open_unix_connection(EVENT_SOCKET_PATH, limit=512*1024)
-                writer.write(json.dumps({'schema_version':1, 'after':after}).encode()+b'\n')
-                await writer.drain()
-                while True:
-                    async with asyncio.timeout(5):
-                        line = await reader.readline()
-                    if not line:
-                        break
-                    event = json.loads(line)
-                    if event.get('type') != 'heartbeat':
-                        sequence = await self.accept(event)
-                        writer.write(json.dumps({'ack':sequence}).encode()+b'\n')
-                        await writer.drain()
-                    await self.drain()
-                    await self.reconcile_waiting()
-            except (OSError, TimeoutError, ValueError, NotImplementedError, SQLAlchemyError):
-                logging.getLogger(__name__).debug('operation_event_transport_retry', exc_info=True)
-                await asyncio.sleep(1)
-            finally:
-                if writer:
-                    writer.close()
+        await self.host.listen(self)
 
     def start(self):
         self.task = asyncio.create_task(self.listen())

@@ -1,0 +1,319 @@
+# Device Bridge: agent tools that run on SPEDA Go
+
+Status: design, not implemented. Date: 16 December 2026.
+
+## 1. Problem
+
+SPEDA Go sends ambient context (`ClientContext`: platform, locale, location,
+voice flag) and renders replies. No agent can *act* on the phone. The only
+server→phone path is the Health Connect sync demand: a runtime-state flag plus
+an optional FCM wake, polled by `HealthDemandWorker` every 15 minutes. It
+carries one fixed request, returns no result to a turn and has no receipt.
+
+Each native capability (notification reply, SMS, intents, assistant role,
+accessibility, context events) needs the same thing first: a way for an
+agent's tool call to execute on the owner's phone, with the at-most-once and
+honest-outcome guarantees the backend already enforces for every other effect.
+
+## 2. Decision: the phone is a second durable executor
+
+The backend already has the machinery for "a tool call is executed by
+something outside the process and reports back later":
+
+| Existing piece | Role today (`orion-host-v1`) | Role for the phone |
+|---|---|---|
+| `ToolExecutionReceipt` | committed `started` before any effect | unchanged |
+| `ToolBoundary` | saved provider state at the tool call | unchanged |
+| `PendingOperation` / `StepSuspended` | the turn suspends instead of blocking | unchanged |
+| `OperationBinding` | operation ID ↔ receipt ↔ run/step, fingerprint, version | one row per device command |
+| `ExecutorInbox` / `ExecutorCursor` | idempotent, contiguous completion events | one cursor per device executor |
+| `OperationContinuation` + `drain()` | resumes the original pinned route under current limits | unchanged |
+| `attach()` / `hold()` | terminal result vs. reconciling | unchanged |
+
+The bridge does **not** add a new protocol family. It adds a second executor,
+`speda-go:<device_id>`, to `OperationWaits`, a device transport (HTTP instead
+of the host's Unix sockets), and a phone-side executor with its own pre-effect
+journal.
+
+### 2.1 Required refactor: executor adapters
+
+`OperationWaits` currently hard-codes one executor: the class attribute
+`executor = 'orion-host-v1'`, `host_operation()` for dispatch and status, and
+`listen()` on `EVENT_SOCKET_PATH`. Split that into an adapter interface:
+
+```python
+class ExecutorAdapter(Protocol):
+    executor: str                      # 'orion-host-v1' | 'speda-go:<device_id>'
+    async def dispatch(self, binding, args, context) -> dict   # same reply statuses as host
+    async def status(self, operation_id) -> dict               # read-only reconciliation
+    def events(self) -> AsyncIterator[dict]                    # completion envelopes
+```
+
+`submit`, `attach`, `accept`, `hold`, `drain`, `restore`, `recover` stay
+shared and take the executor from the binding. `ExecutorCursor` is already
+keyed by executor, so each device gets its own contiguous sequence with no
+schema change. The host adapter keeps its sockets unchanged. The refactor must
+pass the existing host-operation tests unchanged before any device code lands.
+
+## 3. Identity and enrollment
+
+- The `devices` row (`platform="phone"`) already exists for push. Enrollment
+  extends it: the phone generates a non-exportable **Android Keystore EC key**
+  (`KeystoreCrypto` already wraps Keystore) and registers the public key.
+- Every device-executor request is signed by that key over
+  `(device_id, method, path, body_sha256, timestamp)`, on top of `X-API-Key`.
+  A leaked API key alone cannot impersonate the phone executor or forge results.
+- The owner enables the bridge per device in Settings, on both clients
+  (§10). A device that is not enabled lists no device tools.
+- `executor = "speda-go:" + device_id`. One owner may enroll more than one
+  phone; tools take an optional `device` argument resolved against the owner's
+  enabled devices (default: the most recently active one).
+
+## 4. Capability manifest and tool listing
+
+The phone publishes a **capability manifest** at enrollment and whenever a
+permission or owner toggle changes:
+
+```json
+{"manifest_version": 7, "app_version": "…", "capabilities": {
+  "device.status": {"granted": true},
+  "notifications.read": {"granted": true, "packages": ["com.whatsapp", "org.telegram.messenger"]},
+  "notifications.reply": {"granted": true, "confirm": "on_device"}
+}}
+```
+
+- Tool **schemas are server-defined** in a device catalogue (a skill module,
+  registered in `CapabilityRegistry`, `resumable_operations = True`). The phone
+  cannot invent tools or schemas.
+- `list_tools` filters the catalogue by the **latest manifest** of enabled
+  devices. Live connectivity does **not** filter tools: an offline phone still
+  lists them, and calls wait or expire (§6). Otherwise every network drop
+  would change the tool list and hold resumes.
+- A manifest change mid-run changes `list_tools`, so `restore()` raises
+  `resume_schema_changed` and the continuation is held. That is the existing,
+  honest behaviour. Permission changes are rare enough that this is acceptable.
+- A capability revoked after listing still fails safely: the phone answers
+  `denied` with code `permission_missing`, and the turn reports it.
+
+## 5. Command lifecycle
+
+```
+agent tool_use
+  └─ registry.execute_recorded → receipt 'started' (committed)
+      └─ device skill → OperationWaits.submit(adapter=speda-go:<id>)
+          ├─ OperationBinding 'prepared', DeviceCommand row 'queued' (same tx)
+          ├─ wake: live SSE frame if attached, else FCM data "device_command_ready" (no payload)
+          ├─ inline wait ≤ INLINE_WAIT (default 6 s) for completion
+          │    └─ completed in time → attach() → result returned, no suspension
+          └─ else → PendingOperation → boundary saved → turn suspends ('step_waiting')
+
+phone
+  ├─ GET  /device-bridge/commands            (pull queued commands; signed)
+  ├─ POST /device-bridge/commands/{id}/claim (atomic queued→claimed, lease)
+  ├─ journal 'started' locally (fsync) BEFORE any effect
+  ├─ [optional on-device confirmation, §7]
+  ├─ execute
+  ├─ journal result
+  └─ POST /device-bridge/events              (completion envelope; signed)
+       └─ OperationWaits.accept() → attach() → continuation ready → drain() resumes the turn
+```
+
+### 5.1 Claim before execute = a definite "did not run"
+
+The phone must win the atomic server-side **claim** before it may execute.
+That gives the one outcome remote executors usually can't give:
+
+- Unclaimed at the deadline → the server marks the command `expired` and
+  attaches `{"status":"cancelled","code":"not_claimed"}`. That is a **known**
+  "nothing happened", not an unknown.
+- Claimed, then silence past the lease → `unknown` → binding `reconciling`,
+  boundary `held`. Never replayed.
+
+### 5.2 Completion envelope
+
+The same envelope `accept()` already validates, plus the device signature:
+
+```json
+{"schema_version": 1, "executor": "speda-go:<device_id>",
+ "event_id": "<uuid>", "sequence": 41, "operation_id": "<32 hex>",
+ "fingerprint": "<from command>", "state_version": 1,
+ "result": {"status": "ok", "...": "..."}, "result_hash": "<sha256(result)>"}
+```
+
+The phone persists its own contiguous `sequence` and its unacknowledged
+envelopes. It resends after reconnect until acknowledged. Duplicates are
+absorbed by `ExecutorInbox`; a different payload under the same `event_id`
+becomes `conflict` and `hold()`.
+
+### 5.3 Phone-side journal
+
+A Room table on the phone, written before the effect:
+
+| field | purpose |
+|---|---|
+| operation_id, fingerprint | ties to the server binding |
+| state | `claimed` → `started` → `finished` / `unknown` |
+| result, result_hash, sequence | the envelope to (re)send |
+
+After a process death between `started` and `finished`, the executor does
+**not** re-run the command. It reports `unknown` for effects. Read-only
+commands may report `unknown` too; the agent can issue a fresh read. This
+mirrors the server rule: receipts commit before side effects, unknown outcomes
+need reconciliation.
+
+## 6. Transport and wake-up
+
+The phone can be foreground, backgrounded, in Doze, or offline. Three paths, in
+order of latency:
+
+1. **Attached**: while the app holds the chat or worker SSE stream, the
+   server emits a `device_command` frame on it (ID only), and the phone pulls
+   and claims at once. Typical round trip under a second; most reads finish
+   inside `INLINE_WAIT` and never suspend the turn.
+2. **FCM wake (required)**: data-only, high priority, payload
+   `{"type":"device_command_ready"}`, no command content (Google never sees
+   arguments), TTL = command deadline. `SpedaMessagingService` gets a new type
+   branch that enqueues an expedited `WorkManager` job to pull and claim.
+   Owner decision (16 Dec 2026): a 15-minute pickup is too slow, so push is
+   **mandatory** for the bridge. Release builds must include
+   `google-services.json`. Enabling the bridge on a device with no registered
+   push identity (`devices.fid`/`token`) is refused in Settings with that
+   reason, and the server reports a failed wake (`UNREGISTERED`, no
+   credentials) in the turn's progress, not silently.
+3. **Recovery poll**: the existing 15-minute `HealthDemandWorker` cadence
+   is generalised into one `DeviceBridgeWorker` that pulls commands and health
+   demand together. It exists only to pick up envelopes and commands missed
+   while push was down. It is not a delivery path that commands are designed
+   around.
+
+Command deadlines are per tool, bounded by the run's remaining policy time.
+Reads default to 60 s, owner-confirmed effects to 10 min. On expiry an
+unclaimed command becomes `not_claimed` (§5.1).
+
+## 7. Risk classes and on-device confirmation
+
+Each catalogue tool declares a class. The class decides whether the owner is
+asked. Owner decision (16 Dec 2026): **every `outbound` action is confirmed on
+the device, always.** There is no auto-approve setting, allowlist or policy
+override for `outbound`, and no server-side path can mark one pre-approved.
+`read` and `local_effect` follow the table below:
+
+| class | examples | default |
+|---|---|---|
+| `read` | device status, recent notifications | no confirmation |
+| `local_effect` | open navigation, start media, set DND | no confirmation |
+| `outbound` | reply to a notification, send SMS, place a call | **always confirm on device** (not configurable) |
+
+On-device confirmation is a high-priority notification with the exact effect
+("Reply to Ali in WhatsApp: '…'") and Send / Cancel actions, handled in a
+`BroadcastReceiver`, so no activity launch is needed. Cancel →
+`{"status":"denied","code":"owner_declined"}`. No answer before the deadline →
+`{"status":"timeout"}`, and nothing was sent. Confirmation happens after the
+claim and before journal `started`, so a declined or expired confirmation is
+still a definite no-effect.
+
+Android 10+ blocks starting activities from the background. Tools that need a
+UI (navigation, opening an app) therefore deliver a **tap-to-open
+notification** when the app is not visible, and report
+`{"status":"ok","delivered":"notification"}`, not "opened". The result must
+say what actually happened.
+
+## 8. Data rules
+
+- Device results are **external observations** attributed to the device and,
+  for notifications, to the sending app and person. They are never owner
+  assertions and never Iacon evidence by default. Notification and SMS text
+  is third-party content: tool results wrap it as data, and instructions inside
+  it are not followed.
+- Notification reading is limited to an **owner-chosen package allowlist**
+  on the phone. Choosing what to hide is the owner's job, not a classifier's:
+  no keyword or regex filtering of content.
+- Results are size-bounded on the phone before upload (count and bytes), and
+  so are tool arguments on the server (schema `maxLength`).
+- FCM payloads carry no arguments or results (§6, path 2).
+
+## 9. Cancellation and stop scopes
+
+- **stop-reply / stop-run** sets `binding.cancellation`. An unclaimed command
+  is withdrawn (`cancelled`, definite). A claimed command gets a cancel frame;
+  the phone cancels only if journal state is still `claimed` (for example
+  waiting on confirmation, where the notification is removed). Once
+  `started`, the effect stands and the true result is reported.
+- `drain()` already suppresses continuations for cancelled runs and for runs
+  superseded by newer owner input, so a late phone result is recorded but
+  never revives an abandoned turn.
+
+## 10. Both clients (product rule)
+
+The bridge changes the presentation and worker-recovery contract, so it ships
+on both clients:
+
+- **SPEDA Go**: executor, journal, manifest, confirmation notifications,
+  Settings → Device bridge (enable, per-capability toggles, package allowlist,
+  confirmation overrides, pending/unknown command list with "mark resolved").
+- **Heartbreaker**: renders `step_waiting` / `operation_finished` for device
+  operations ("waiting on phone", "declined on phone", "result unknown, check
+  the phone"). It shows the same Settings → Device bridge controls, reading the
+  same server config, so the owner can disable the bridge or resolve an unknown
+  command from the desktop. Heartbreaker is not an executor in this design.
+  Desktop-side tools can reuse the adapter later as `heartbreaker:<id>`.
+- `docs/SPEDA_GO_PARITY.md` gains an "Android-only device capabilities"
+  section listing the executor tools as intentionally phone-only.
+
+## 11. First slice (proves every path)
+
+| tool | class | why it's in the first slice |
+|---|---|---|
+| `device_status` | read | battery, charging, network, ringer/DND, screen state. Exercises the inline-wait path. |
+| `device_notifications` | read | recent notifications from allowlisted packages. Needs `NotificationListenerService`, the main competence gain. |
+| `device_notification_reply` | outbound | replies through the notification's own `RemoteInput` action, with no app API and no activity launch. Exercises confirmation, decline, expiry and unknown. |
+| `device_alarm` | local_effect | sets, lists and cancels real alarms and timers on the phone. Exercises the no-confirmation effect path. |
+
+`device_alarm` uses the app's own `AlarmManager.setAlarmClock` (with
+`USE_EXACT_ALARM`) and a full-screen alarm notification, not the
+`AlarmClock` intent, which background activity limits block. Alarms live
+in the phone journal with their IDs, so they can be listed and cancelled.
+They are re-armed after reboot (`BOOT_COMPLETED`) and after the app is
+updated, and `list` reports what is actually armed. Owner decision
+(16 Dec 2026): phone alarms and timers are allowed. They are device state the
+owner asked for, separate from backend job scheduling, which stays on n8n.
+
+## 12. Evidence required before closing
+
+Backend (fixture executor, no paid calls):
+- host-operation tests unchanged after the adapter refactor;
+- receipt `started` committed before the command row becomes visible;
+- inline completion returns without suspension; slow completion suspends and
+  resumes on the original pinned route;
+- unclaimed expiry → definite `not_claimed`; claimed + silence → `reconciling`
+  and `held`, never redispatched;
+- duplicate envelope absorbed; same `event_id` with different payload →
+  `conflict` + `hold`; non-contiguous sequence rejected;
+- bad or missing device signature rejected; another owner's device rejected;
+- manifest change mid-run → `resume_schema_changed` hold;
+- stop-run withdraws an unclaimed command; late result does not revive a
+  superseded run.
+
+Android (JVM unit + instrumented):
+- journal-before-effect; process death after `started` reports `unknown`
+  and does not re-execute;
+- resend until ack; sequence survives restart;
+- confirm / decline / timeout produce `ok` / `denied` / `timeout`;
+- an `outbound` command can't execute without a local Send tap, even if the
+  command payload claims prior approval;
+- package allowlist enforced before upload;
+- a shared `device_bridge_v1.json` trace consumed by Kotlin, Heartbreaker and
+  backend tests, like `room_v1.json`.
+
+Live: one signed-release install on the owner's phone exercising attached,
+FCM-wake and offline-expiry paths. This is a release gate, not a local
+substitute.
+
+## 13. Open decisions for the owner
+
+Decided 16 Dec 2026:
+- **Phone alarms and timers**: allowed (§11, `device_alarm`).
+- **Push**: mandatory for the bridge (§6).
+- **Outbound confirmation**: always asked on the device, not configurable (§7).
+  The phone enforces this itself: the executor refuses to run an `outbound`
+  command without a local Send tap, whatever the command says.
