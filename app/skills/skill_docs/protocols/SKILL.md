@@ -61,7 +61,12 @@ migrations, rebuilds, or asks "are we backed up?". Answer that question from
 **Reading a failure.** The result names the stage:
 - `integrity` — the dump does not verify. That is a statement about the
   **live database**. Tell the owner immediately, in those words.
-- `google` — Google is not connected; it will fail every time until he reconnects.
+- `google` — Google refused Drive. Read the error text: it carries Google's own reason. Only
+  "not connected" or a 401 means he must reconnect; anything else (a full Drive, missing
+  permission) needs that specific fix, and reconnecting will not help.
+- `google_api` — the Drive API is switched off in the Google Cloud project that owns SPEDA's
+  OAuth client. He enables it in that project's API Library. The connection itself is fine; do
+  not tell him to reconnect.
 - `upload` / `confirm` — network or Drive. Retry once, then report.
 If a backup did not complete, **he is not backed up**. Say that sentence.
 

@@ -56,6 +56,25 @@ def _mb(size: int) -> float:
     return round(size / 1_048_576, 1)
 
 
+def _drive_failure(resp, stage: str, what: str) -> Stage:
+    """A failed Drive call, with Google's own reason. A disabled API and a rejected token need
+    different fixes from the owner, and "reconnect" fixes neither a disabled API nor a full Drive."""
+    try:
+        error = resp.json().get("error") or {}
+    except (ValueError, AttributeError):
+        error = {}
+    reasons = {str(d.get("reason", "")) for d in error.get("details") or [] if isinstance(d, dict)}
+    reasons |= {str(e.get("reason", "")) for e in error.get("errors") or [] if isinstance(e, dict)}
+    message = str(error.get("message", ""))[:300]
+    if reasons & {"SERVICE_DISABLED", "accessNotConfigured"}:
+        return Stage("google_api", "The Google Drive API is disabled in the Google Cloud project that owns "
+                     "SPEDA's OAuth client. Enable it in that project (APIs & Services > Library > Google "
+                     f"Drive API); reconnecting will not help. Google said: {message}")
+    if resp.status_code == 401:
+        return Stage("google", "Google rejected the stored token (401). Reconnect Google in Settings > Connections.")
+    return Stage(stage, f"{what} ({resp.status_code})" + (f": {message}" if message else "."))
+
+
 @contextmanager
 def _exclusive(path: Path):
     """One backup at a time across processes. A lock older than three hours is abandoned."""
@@ -156,7 +175,7 @@ class OctaviusProtocol:
             "q": f"name = '{name}' and mimeType = '{FOLDER_MIME}' and trashed = false",
             "fields": "files(id)", "spaces": "drive"})
         if resp.status_code != 200:
-            raise Stage("google", f"Drive listing failed ({resp.status_code}).")
+            raise _drive_failure(resp, "google", "Drive listing failed")
         if files := resp.json().get("files"):
             return files[0]["id"]
         if not create:
@@ -165,7 +184,7 @@ class OctaviusProtocol:
                                  json={"name": settings.octavius_drive_folder, "mimeType": FOLDER_MIME},
                                  params={"fields": "id"})
         if resp.status_code not in (200, 201):
-            raise Stage("upload", f"Could not create the Drive folder ({resp.status_code}).")
+            raise _drive_failure(resp, "upload", "Could not create the Drive folder")
         return resp.json()["id"]
 
     async def _list(self, client, token: str) -> list[dict]:
@@ -177,7 +196,7 @@ class OctaviusProtocol:
             "fields": "files(id,name,size,createdTime,appProperties)",
             "orderBy": "createdTime desc", "pageSize": 200, "spaces": "drive"})
         if resp.status_code != 200:
-            raise Stage("google", f"Drive listing failed ({resp.status_code}).")
+            raise _drive_failure(resp, "google", "Drive listing failed")
         entries = []
         for item in resp.json().get("files", []):
             size = int(item.get("size") or 0)
@@ -195,7 +214,7 @@ class OctaviusProtocol:
                   "appProperties": {"sha256": digest, "engine": self.engine, "protocol": "octavius"}})
         session = start.headers.get("location")
         if start.status_code != 200 or not session:
-            raise Stage("upload", f"Drive refused the upload ({start.status_code}).")
+            raise _drive_failure(start, "upload", "Drive refused the upload")
         sent = 0
         with path.open("rb") as handle:
             while True:
@@ -218,7 +237,7 @@ class OctaviusProtocol:
         resp = await client.get(f"{DRIVE}/files/{file_id}", headers={"Authorization": f"Bearer {token}"},
                                 params={"fields": "size,appProperties"})
         if resp.status_code != 200:
-            raise Stage("confirm", f"Drive would not confirm the upload ({resp.status_code}).")
+            raise _drive_failure(resp, "confirm", "Drive would not confirm the upload")
         body = resp.json()
         if int(body.get("size") or -1) != size or (body.get("appProperties") or {}).get("sha256") != digest:
             raise Stage("confirm", "Drive holds a different size or hash than was uploaded.")
