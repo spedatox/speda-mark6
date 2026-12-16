@@ -280,9 +280,7 @@ class OperationWaits:
                 revision, _ = await self.c.policy.snapshot(run.user_id)
                 _, spending = await self.c.budget.policy(run.user_id)
                 if (run_expired(run) or revision != run.policy['revision'] or spending.paused
-                        or (step.mode != 'consult' and step.agent_id not in room.members)
-                        or (not run.policy.get('shared_call_cap_exempt')
-                            and run.calls >= run.limits['run']['calls'])):
+                        or (step.mode != 'consult' and step.agent_id not in room.members)):
                     if queue.status != 'held':
                         await self.c.event(db, room, 'progress', step.agent_id,
                             {'text':'The command result is saved, but the original reply cannot resume under its current time, spending or access limits. It will not run again.',

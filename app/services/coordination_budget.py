@@ -172,16 +172,9 @@ class CoordinationBudget:
             if price:
                 tokens += price.extra_output_ceiling + images * price.image_token_ceiling
             cost = math.ceil(tokens * price.microdollars_per_token) if price else 0
-            call_cap_exceeded = (
-                not run.policy.get("shared_call_cap_exempt", False) and run.calls + 1 > fixed.run.calls
-            )
-            if call_cap_exceeded:
-                raise CoordinationError("run_budget", f"The run reached its {fixed.run.calls:,}-call model limit.")
-            if run.tokens + tokens > fixed.run.tokens:
-                remaining = max(0, fixed.run.tokens - run.tokens)
-                raise CoordinationError("run_budget",
-                    f"The next model call needs {tokens:,} reserved tokens. The run has {remaining:,} of "
-                    f"{fixed.run.tokens:,} tokens left.")
+            # Per-run call and token counts are meters, never admission gates: a
+            # refused call kills a live reply mid-turn. Only the owner's pause and
+            # explicitly enforced spending allowances stop paid work.
             if fixed.enforce_limits and run.microdollars + cost > fixed.run.microdollars:
                 raise CoordinationError("run_budget", "The next model call exceeds the run spending limit.")
             active = await db.scalar(select(func.count()).select_from(ModelCallReceipt).where(

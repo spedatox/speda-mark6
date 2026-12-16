@@ -207,7 +207,7 @@ async def test_unknown_paid_response_is_held_never_resent(memory):
 
 
 @pytest.mark.parametrize(("lead", "expected_calls", "expected_status"), [
-    ("speda", 2, "succeeded"),  # out of run budget: the lead reports it instead of dying
+    ("speda", 3, "succeeded"),  # the run call count is a meter: a low cap never stops the reply
     ("optimus", 3, "succeeded"),
     ("scourge", 3, "succeeded"),
 ])
@@ -312,7 +312,7 @@ async def test_consult_returns_to_caller_without_changing_membership(memory):
 
 
 @pytest.mark.parametrize(("lead", "tokens"), [("speda", 2000000), ("optimus", 100)])
-async def test_parallel_model_reservations_never_exceed_root(memory, lead, tokens):
+async def test_parallel_model_reservations_are_bounded_by_slots_not_caps(memory, lead, tokens):
     bits = await setup(memory, [], calls=1, tokens=tokens)
     room = await bits.coordinator.create(1, CreateRoom(lead=lead))
     bits.coordinator.launch = lambda _: None
@@ -325,9 +325,11 @@ async def test_parallel_model_reservations_never_exceed_root(memory, lead, token
     ctx = memory.context(run_id=run.id, step_id=step.id, coordination=bits.coordinator)
     admitted = await asyncio.gather(*(bits.budget.reserve(ctx, f"slot{i}", policy, {"input": i}, 100)
                                     for i in range(4)), return_exceptions=True)
-    assert sum(not isinstance(x, BaseException) for x in admitted) == 1
-    assert all(not isinstance(x, BaseException) or isinstance(x, CoordinationError) for x in admitted)
-    assert (await bits.coordinator.inspect_run(1, run.id))["reserved"]["calls"] == 1
+    # Run call/token counts only meter usage; the run's concurrent slots are the bound.
+    assert sum(not isinstance(x, BaseException) for x in admitted) == 3
+    assert all(isinstance(x, CoordinationError) and x.code == "concurrency"
+               for x in admitted if isinstance(x, BaseException))
+    assert (await bits.coordinator.inspect_run(1, run.id))["reserved"]["calls"] == 3
 
 
 async def test_exempt_run_settles_reported_tokens_and_holds_unknown_calls(memory):
@@ -335,7 +337,9 @@ async def test_exempt_run_settles_reported_tokens_and_holds_unknown_calls(memory
 
     first = LLMMessage([Block(type="text", text="Read the file.")], "end_turn",
                        {"prompt_tokens": 140, "completion_tokens": 20, "total_tokens": 160})
-    bits = await setup(memory, [first, ProviderError("disconnect", "Lost after send")], calls=1, tokens=10000)
+    third = LLMMessage([Block(type="text", text="Done.")], "end_turn",
+                       {"prompt_tokens": 140, "completion_tokens": 20, "total_tokens": 160})
+    bits = await setup(memory, [first, ProviderError("disconnect", "Lost after send"), third], calls=1, tokens=10000)
     room = await bits.coordinator.create(1, CreateRoom(lead="optimus"))
     bits.coordinator.launch = lambda _: None
     admitted = await bits.coordinator.start(1, room["id"], RoomInput(input_id="settle", message="Read this"))
@@ -356,16 +360,17 @@ async def test_exempt_run_settles_reported_tokens_and_holds_unknown_calls(memory
         with pytest.raises(ProviderError, match="Lost after send"):
             async with bits.budget.stream(ctx, **args):
                 pytest.fail("The disconnected provider cannot return a stream")
-        with pytest.raises(CoordinationError, match="reserved tokens") as blocked:
-            async with bits.budget.stream(ctx, **args):
-                pytest.fail("An unknown call must retain its full reservation")
-        assert blocked.value.code == "run_budget"
+        # The unknown call keeps its full reservation and pushes the run past its
+        # token cap, yet the next call is still admitted: caps meter, never refuse.
+        async with bits.budget.stream(ctx, **args):
+            pass
         async with memory.sessions() as db:
             final = await db.get(CoordinationRun, run.id)
             receipts = list(await db.scalars(select(ModelCallReceipt).where(ModelCallReceipt.run_id == run.id)))
             day = await db.scalar(select(CoordinationDay).where(CoordinationDay.user_id == 1))
-            assert final.calls == len(bits.client.calls) == 2
-            assert final.tokens == 160 + next(receipt.tokens for receipt in receipts if receipt.status == "unknown")
+            assert final.calls == len(bits.client.calls) == 3
+            unknown = next(receipt.tokens for receipt in receipts if receipt.status == "unknown")
+            assert final.tokens == 160 + unknown + 160 and 160 + 2 * unknown > 10000  # admitted past the cap
             assert day.tokens == sum(receipt.tokens for receipt in receipts)
             assert day.microdollars == final.microdollars == sum(receipt.microdollars for receipt in receipts)
     finally:
