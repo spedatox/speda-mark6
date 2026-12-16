@@ -432,6 +432,8 @@ def create_app() -> FastAPI:
     from app.routers import admin, agents, chat, health, trigger, models, iacon, library
 
     app.include_router(health.router)
+    from app.routers.public_site import router as public_site_router
+    app.include_router(public_site_router)
     app.include_router(chat.router)
     app.include_router(trigger.router)
     app.include_router(agents.router)

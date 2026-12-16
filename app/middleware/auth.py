@@ -10,7 +10,9 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 # Paths that bypass API key validation
-UNPROTECTED_PATHS = frozenset({"/health", "/health/live", "/health/ready", "/docs", "/openapi.json", "/redoc", "/rooms-ui"})
+UNPROTECTED_PATHS = frozenset({"/health", "/health/live", "/health/ready", "/docs", "/openapi.json", "/redoc", "/rooms-ui",
+                               # The public site (app/routers/public_site.py): static pages, no private data.
+                               "/", "/privacy", "/terms", "/site.css", "/logo.png"})
 OAUTH_BROWSER_PATHS = frozenset(f'/oauth/{provider}/{step}'
     for provider in ('google','microsoft','notion') for step in ('start','callback'))
 UNPROTECTED_PREFIXES = ()

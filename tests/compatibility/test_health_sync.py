@@ -602,3 +602,23 @@ def test_the_automated_budget_outlasts_a_real_phone_wake():
     assert _LIVE_WAIT_AUTOMATED_S > 122, (
         "the budget is shorter than the wake that caused this regression"
     )
+
+
+def test_public_site_pages_are_served_without_a_key():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.middleware.auth import APIKeyMiddleware
+    from app.routers.public_site import router
+    app = FastAPI()
+    app.add_middleware(APIKeyMiddleware)
+    app.include_router(router)
+    client = TestClient(app)
+    home = client.get("/")
+    assert home.status_code == 200 and 'href="/privacy"' in home.text and "SPEDA" in home.text
+    privacy = client.get("/privacy")
+    assert privacy.status_code == 200 and "Limited Use" in privacy.text
+    assert "api-services-user-data-policy" in privacy.text
+    assert client.get("/terms").status_code == 200
+    assert client.get("/logo.png").headers["content-type"] == "image/png"
+    assert client.get("/site.css").status_code == 200
+    assert client.get("/privacy/../sessions").status_code in {401, 403, 404}

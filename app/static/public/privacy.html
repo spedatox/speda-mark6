@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — SPEDA</title>
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<main>
+  <header><img src="/logo.png" alt="SPEDA logo"><a href="/">SPEDA</a></header>
+
+  <h1>Privacy Policy</h1>
+  <p>Effective 16 December 2026.</p>
+
+  <p>SPEDA is a private personal assistant that runs on its owner's own server and serves only
+  its owner. This policy explains what data SPEDA handles, why, where it is kept and how to
+  remove it. It applies to <strong>speda.spedatox.tech</strong> and the SPEDA desktop, Android and
+  Telegram clients.</p>
+
+  <h2>Who can use SPEDA</h2>
+  <p>Only the owner. There is no public registration; every request to the server needs the
+  owner's private key. SPEDA does not collect data from the public or from anyone who merely
+  visits these pages, beyond the standard server logs described below.</p>
+
+  <h2>Google user data</h2>
+  <p>When the owner connects a Google account, SPEDA requests these permissions and uses each one
+  only for the purpose listed:</p>
+  <table>
+    <tr><th>Permission</th><th>What SPEDA does with it</th></tr>
+    <tr><td>Gmail (<code>gmail.modify</code>)</td><td>Reads and searches the owner's mail, drafts
+      and sends messages the owner asks for, labels and archives on request, and alerts the owner
+      to mail they asked to be watched.</td></tr>
+    <tr><td>Google Calendar (<code>calendar</code>)</td><td>Reads the owner's schedule and creates,
+      changes or deletes events on request.</td></tr>
+    <tr><td>Google Tasks (<code>tasks</code>)</td><td>Lists, creates, updates and completes the
+      owner's tasks.</td></tr>
+    <tr><td>Google Drive (<code>drive</code>)</td><td>Finds, reads, creates and updates the owner's
+      files on request, and stores backups of SPEDA's own database in a folder of the owner's
+      Drive.</td></tr>
+    <tr><td>Google Contacts (<code>contacts.readonly</code>)</td><td>Looks up the people the owner
+      mentions, for example to address an email.</td></tr>
+  </table>
+
+  <div class="card">
+    <p><strong>Limited Use.</strong> SPEDA's use and transfer of information received from Google
+    APIs adheres to the
+    <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services
+    User Data Policy</a>, including the Limited Use requirements. Google user data is used only to
+    provide the features above to the owner. It is not sold, not used for advertising, not used to
+    build profiles for anyone else, not read by any person other than the owner, and not used to
+    develop, improve or train generalized artificial-intelligence or machine-learning models.</p>
+  </div>
+
+  <h2>AI model providers</h2>
+  <p>To answer a request, SPEDA sends the relevant part of the conversation to an AI model
+  provider. When the owner's request concerns Google data, such as "summarize my unread mail",
+  the necessary content goes with it. The providers SPEDA can be configured to use are Anthropic,
+  OpenAI, Google (Gemini), Z.ai and DeepSeek. Content is sent only to fulfil that request, through
+  each provider's API, and is not used by SPEDA to train models.</p>
+
+  <h2>Where data is stored</h2>
+  <ul>
+    <li>Conversations, notes, reminders and SPEDA's memory are stored in a database on the owner's
+    server.</li>
+    <li>Google access is held as an OAuth refresh token in the server's private state. It is
+    never sent to the clients or to any third party.</li>
+    <li>Content fetched from Google is used to answer the request. Parts of it can remain in the
+    conversation history and SPEDA's memory, which are part of the owner's own records.</li>
+    <li>Database backups are kept in the owner's own Google Drive, where Google encrypts them at
+    rest.</li>
+    <li>All traffic to the server uses HTTPS.</li>
+  </ul>
+
+  <h2>Server logs</h2>
+  <p>The web server records technical access data (time, status code and the address that
+  connected) to keep the server secure and detect abuse. Logs rotate automatically and are not
+  shared.</p>
+
+  <h2>Sharing</h2>
+  <p>SPEDA does not share personal data with anyone except the AI providers above, and only to
+  answer the owner's requests. It shares data with no one else unless the law requires it.</p>
+
+  <h2>Removing access and deleting data</h2>
+  <ul>
+    <li>The owner can disconnect Google at any time in SPEDA's Settings → Connections. This deletes
+    the stored token.</li>
+    <li>Access can also be revoked from the Google account at
+    <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+    <li>Conversations and memory can be deleted from within SPEDA. Any deletion request can also
+    be sent to the contact below.</li>
+  </ul>
+
+  <h2>Children</h2>
+  <p>SPEDA is not directed at children and is used only by its adult owner.</p>
+
+  <h2>Changes</h2>
+  <p>If this policy changes, the new version will be posted here with a new effective date.</p>
+
+  <h2>Contact</h2>
+  <p><a href="mailto:spedatox@gmail.com">spedatox@gmail.com</a></p>
+
+  <footer>
+    <a href="/">Home</a>
+    <a href="/terms">Terms of Service</a>
+  </footer>
+</main>
+</body>
+</html>
