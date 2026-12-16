@@ -10,6 +10,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.speda.heartbreaker.ui.HeartbreakerRoot
 
 /**
@@ -30,6 +34,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         goFullscreen()
         val graph = (application as HeartbreakerApp).graph
+        // While SPEDA Go is on screen, keep the device bridge's long-poll open so a
+        // command is picked up in about a second; stopping the activity cancels it.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { graph.bridge.foregroundLoop() }
+        }
         setContent {
             HeartbreakerRoot(graph)
         }

@@ -299,6 +299,12 @@ val Tr = AppStrings(
         forgetSession = "Oturumu unut",
         hasSession = "oturum açık",
         noSession = "oturum yok",
+        deviceBridge = "Bu telefon",
+        deviceBridgeToggle = "Ajanlar bu telefonu kullanabilsin",
+        deviceBridgeOn = "Açık — ajanlar telefonun durumunu okuyabilir. Sizin adınıza gönderilecek mesajlar her zaman önce burada onayınızı ister.",
+        deviceBridgeOff = "Kapalı — ajanlar bu telefonda hiçbir şey çalıştıramaz.",
+        deviceBridgeNoPush = "Bu sürümde push yok; köprünün telefona saniyeler içinde ulaşması için push gerekli.",
+        deviceBridgeWaiting = { n -> "$n istek bekliyor" },
     ),
     settingsAutomations = AppStrings.SettingsAutomations(
         pipeline = "Boru hattı",

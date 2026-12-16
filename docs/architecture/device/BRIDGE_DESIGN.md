@@ -1,7 +1,10 @@
 # Device Bridge: agent tools that run on SPEDA Go
 
-Status: server side implemented (executor refactor, enrollment, claims, push
-wake, `device_status`); SPEDA Go executor and both clients' settings not yet.
+Status: server side and the SPEDA Go executor implemented (enrollment,
+signed transport, journal, claims, push wake, foreground long-poll, recovery
+worker, `device_status`, the Settings ▸ Connections ▸ This phone switch).
+Not yet: Heartbreaker's settings and "waiting on phone" presentation,
+notification/alarm/media tools, and the live signed-release gate.
 Date: 16 December 2026. Wire protocol: §14.
 
 ## 1. Problem
@@ -359,3 +362,20 @@ Result statuses are those `OperationWaits.accept` takes: `ok`, `failed`,
 `device_status` result for `ok` (phone side, to be built):
 `{"status":"ok","battery":0-100,"charging":bool,"network":"wifi|cellular|none",
 "ringer":"normal|vibrate|silent","dnd":bool,"screen_on":bool}`.
+
+### SPEDA Go implementation
+
+`packages/speda-go/app/src/main/kotlin/com/speda/heartbreaker/bridge/`:
+`BridgeProtocol` (canonical JSON, digest, signing payload), `BridgeKey`
+(Keystore P-256 signer), `BridgeJournal` (fsync'd `AtomicFile`, pre-effect
+states, contiguous sequences), `BridgeClient` (signed OkHttp transport),
+`BridgeExecutor` (claim → started → run → finished → report, one pass at a
+time, `NonCancellable` between started and finished), `DeviceStatusTool`,
+`DeviceBridge` (enrollment, manifest, push wake, 25 s foreground long-poll,
+15-minute recovery work) and `DeviceBridgeWorker`. The push device id and the
+bridge enrollment share `PushRegistrar.deviceId()`.
+
+Shared vectors: `app/src/test/resources/fixtures/device_bridge_v1.json`,
+generated from the server's `digest` and `signing_payload`, consumed by
+`BridgeProtocolTest` and `tests/test_device_bridge_vectors.py`. Result numbers
+are integers only: Python and Kotlin print fractions differently.

@@ -1,0 +1,66 @@
+{
+  "schema": "device_bridge_v1",
+  "note": "Generated from app.services.coordination_budget.digest and app.services.device_bridge.signing_payload. Consumed by BridgeProtocolTest (Kotlin) and tests/test_device_bridge_vectors.py.",
+  "digests": [
+    {
+      "value": {
+        "status": "ok",
+        "battery": 81,
+        "charging": true,
+        "network": "wifi",
+        "ringer": "normal",
+        "dnd": false,
+        "screen_on": true
+      },
+      "canonical": "{\"battery\":81,\"charging\":true,\"dnd\":false,\"network\":\"wifi\",\"ringer\":\"normal\",\"screen_on\":true,\"status\":\"ok\"}",
+      "digest": "e1d185c82e8e0fc2d3ecd98027273cee92d1851853802098ad77b78b7344333c"
+    },
+    {
+      "value": {
+        "status": "cancelled",
+        "code": "owner_declined",
+        "message": "Gönderilmedi — İptal \"edildi\"\nsatır\t2\u0001\\"
+      },
+      "canonical": "{\"code\":\"owner_declined\",\"message\":\"Gönderilmedi — İptal \\\"edildi\\\"\\nsatır\\t2\\u0001\\\\\",\"status\":\"cancelled\"}",
+      "digest": "e557399af6da3742f2b04c8dae328437525b6cbe88d25f0b858433399e576dd5"
+    },
+    {
+      "value": {
+        "status": "ok",
+        "nested": {
+          "z": [
+            1,
+            2,
+            {
+              "b": null,
+              "a": "ç"
+            }
+          ],
+          "a": -7
+        },
+        "empty": {},
+        "list": []
+      },
+      "canonical": "{\"empty\":{},\"list\":[],\"nested\":{\"a\":-7,\"z\":[1,2,{\"a\":\"ç\",\"b\":null}]},\"status\":\"ok\"}",
+      "digest": "a19daf38ea5fb060933c3b74149a2f3f58b488e2d83676b3d0df91c2d8db3d1a"
+    }
+  ],
+  "signing": [
+    {
+      "enrollment_id": "0123456789abcdef0123456789abcdef",
+      "method": "get",
+      "path": "/device-bridge/commands",
+      "timestamp": "1797400000",
+      "body": "",
+      "payload": "0123456789abcdef0123456789abcdef\nGET\n/device-bridge/commands\n1797400000\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "enrollment_id": "0123456789abcdef0123456789abcdef",
+      "method": "POST",
+      "path": "/device-bridge/events",
+      "timestamp": "1797400001",
+      "body": "{\"a\":\"ş\"}",
+      "payload": "0123456789abcdef0123456789abcdef\nPOST\n/device-bridge/events\n1797400001\nf2ebfc7fa9eff5b371c15c53c63c8f44b6a612df7475a381a57d8fe07963d834"
+    }
+  ]
+}

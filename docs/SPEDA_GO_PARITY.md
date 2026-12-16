@@ -65,3 +65,14 @@ dataset was changed. No Android device was connected for visual/install testing.
 Signed release installation and live cross-device acceptance remain release
 checks. The existing desktop/passphrase gate for House Party, publication
 approvals and separately tracked continuous-voice limitations remain in force.
+
+## Android-only device capabilities
+
+The device bridge (`docs/architecture/device/BRIDGE_DESIGN.md`) lets agents run
+tools on the owner's phone. Executing them is intentionally phone-only:
+`device_status` now, with notification reading/replying, alarms and media
+control planned. They are not parity gaps. The shared parts are not phone-only:
+the owner's enable/revoke controls (`/device-bridge/enrollments`) and the
+presentation of a turn waiting on the phone must reach Heartbreaker as well.
+SPEDA Go has its switch under Settings ▸ Connections ▸ This phone; Heartbreaker's
+equivalent and its "waiting on phone" rendering are still open.

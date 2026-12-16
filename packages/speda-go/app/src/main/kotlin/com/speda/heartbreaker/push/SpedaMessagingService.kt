@@ -36,6 +36,9 @@ class SpedaMessagingService : FirebaseMessagingService() {
                 Log.i(TAG, "health sync demanded by Igor")
                 graph.healthSync.syncNow()
             }
+            // A device-bridge command is queued. The push carries no content; the
+            // pass fetches, claims and runs it over the signed bridge routes.
+            TYPE_DEVICE_COMMAND -> graph.bridge.wake()
             // Unknown types are not an error: Igor and the app ship separately,
             // so a newer backend WILL send message types this build predates.
             // Logging and ignoring is what keeps that a no-op instead of a crash.
@@ -46,5 +49,6 @@ class SpedaMessagingService : FirebaseMessagingService() {
     private companion object {
         const val TAG = "SpedaPush"
         const val TYPE_HEALTH_SYNC = "health_sync_now"
+        const val TYPE_DEVICE_COMMAND = "device_command_ready"
     }
 }

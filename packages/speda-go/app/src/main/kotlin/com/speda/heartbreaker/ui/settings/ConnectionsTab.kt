@@ -131,6 +131,8 @@ fun ConnectionsTab(config: AppConfig, graph: AppGraph) {
             onDisconnect = { scope.launch { api.oauthDisconnect(config, "microsoft"); microsoft = false; microsoftMsg = ""; reload() } },
         )
 
+        DeviceBridgeSection(graph)
+
         SectionHeader(t.settingsConnections.toolBudget)
         Panel {
             val used = data.activeToolTokens

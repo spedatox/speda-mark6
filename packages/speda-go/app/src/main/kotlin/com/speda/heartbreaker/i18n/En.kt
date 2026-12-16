@@ -299,6 +299,12 @@ val En = AppStrings(
         forgetSession = "Forget session",
         hasSession = "signed in",
         noSession = "no session",
+        deviceBridge = "This phone",
+        deviceBridgeToggle = "Let agents use this phone",
+        deviceBridgeOn = "On — agents can read this phone's status. Messages they send as you always ask here first.",
+        deviceBridgeOff = "Off — agents cannot run anything on this phone.",
+        deviceBridgeNoPush = "This build has no push, which the bridge needs to reach the phone in seconds.",
+        deviceBridgeWaiting = { n -> if (n == 1) "1 request waiting" else "$n requests waiting" },
     ),
     settingsAutomations = AppStrings.SettingsAutomations(
         pipeline = "Pipeline",

@@ -61,7 +61,7 @@ class PushRegistrar(
         )
 
         val fid = installationId() ?: return
-        val ok = api.registerDevice(config, deviceId(), PLATFORM, fid)
+        val ok = api.registerDevice(config, Companion.deviceId(), PLATFORM, fid)
         Log.i(TAG, if (ok) "registered for push" else "push registration rejected")
     }
 
@@ -79,22 +79,24 @@ class PushRegistrar(
         }
     }
 
-    /**
-     * Stable per install, and distinct from the watch's. Igor keys devices on
-     * this, so it must not change between launches — model alone would collide
-     * if the owner ever ran Speda GO on two identical handsets.
-     */
-    private fun deviceId(): String =
-        "speda-go-${Build.MANUFACTURER}-${Build.MODEL}"
-            .lowercase()
-            .replace(Regex("[^a-z0-9-]+"), "-")
-            .trim('-')
-            .take(64)
+    companion object {
+        /**
+         * Stable per install, and distinct from the watch's. Igor keys devices on
+         * this, so it must not change between launches — model alone would collide
+         * if the owner ever ran Speda GO on two identical handsets. The device
+         * bridge enrolls under the same id, which is how the server finds the
+         * push identity that wakes the phone for a command.
+         */
+        fun deviceId(): String =
+            "speda-go-${Build.MANUFACTURER}-${Build.MODEL}"
+                .lowercase()
+                .replace(Regex("[^a-z0-9-]+"), "-")
+                .trim('-')
+                .take(64)
 
-    private companion object {
-        const val TAG = "SpedaPush"
+        private const val TAG = "SpedaPush"
         // NOT "wear" — the academic attendance push targets that platform, and
         // a phone answering an attendance ask would be a silent wrong answer.
-        const val PLATFORM = "phone"
+        private const val PLATFORM = "phone"
     }
 }

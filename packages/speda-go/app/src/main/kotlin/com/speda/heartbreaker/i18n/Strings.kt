@@ -402,6 +402,13 @@ data class AppStrings(
         val forgetSession: String,
         val hasSession: String,
         val noSession: String,
+        /** Device bridge: agent tools that run on this phone (BRIDGE_DESIGN.md). */
+        val deviceBridge: String,
+        val deviceBridgeToggle: String,
+        val deviceBridgeOn: String,
+        val deviceBridgeOff: String,
+        val deviceBridgeNoPush: String,
+        val deviceBridgeWaiting: (Int) -> String,
     )
 
     data class SettingsAutomations(

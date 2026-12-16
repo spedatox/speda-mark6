@@ -4,6 +4,7 @@
 package com.speda.heartbreaker
 
 import android.content.Context
+import com.speda.heartbreaker.bridge.DeviceBridge
 import com.speda.heartbreaker.data.Downloader
 import com.speda.heartbreaker.data.HealthPoller
 import com.speda.heartbreaker.data.IgorApi
@@ -64,4 +65,14 @@ class AppGraph(context: Context) {
 
     /** FCM registration — Igor's wake channel for an on-demand health sync. */
     val push: PushRegistrar = PushRegistrar(appContext, uplink, api)
+
+    // The bridge's long-poll holds a request open for up to 25 s while the app is
+    // in front, so it gets its own read timeout above that.
+    private val bridgeClient: OkHttpClient = restClient.newBuilder()
+        .readTimeout(40, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
+        .build()
+
+    /** Device bridge — agent tools that run on this phone (docs/architecture/device/BRIDGE_DESIGN.md). */
+    val bridge: DeviceBridge = DeviceBridge(appContext, uplink, bridgeClient)
 }
