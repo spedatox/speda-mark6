@@ -23,5 +23,5 @@ test('Turkish amounts become canonical payload strings without changing source e
   assert.equal(payload.lines[0].amount, '1.234,56')
   assert.throws(() => normalizeAmounts({ amount: '1,234,56' }, 'tr'))
   assert.equal(translate('Reports', 'tr'), 'Raporlar')
-  assert.equal(translate('liability', 'tr'), 'Borç / yükümlülük')
+  assert.equal(translate('liability', 'tr'), 'Borç')
 })
