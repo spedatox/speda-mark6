@@ -105,6 +105,8 @@ class Post(Scoped):
     first_due_on: date | None = None
     first_statement_on: date | None = None
     installments: int = Field(default=1, ge=1, le=600, strict=True)
+    # Banks put an installment plan's rounding on the first installment; the rest are equal.
+    first_installment: str | None = Field(default=None, max_length=32)
     schedule_amount: str | None = Field(default=None, max_length=32)
     schedule_currency: str | None = None
     settlements: list[Allocation] = Field(default_factory=list, max_length=100)
@@ -121,6 +123,8 @@ class Post(Scoped):
                 raise ValueError("First due date cannot precede the occurrence.")
         elif self.kind != "card_purchase" and (self.installments != 1 or self.schedule_amount or self.schedule_currency):
             raise ValueError("Supply first_due_on to create a schedule.")
+        if self.first_installment is not None and (self.kind != "card_purchase" or self.installments < 2):
+            raise ValueError("first_installment belongs to a card purchase in installments.")
         if self.first_statement_on and self.kind != "card_purchase":
             raise ValueError("first_statement_on belongs to a card purchase.")
         if self.settlements and self.kind not in {"debt_payment", "invoice_payment", "bill_payment", "credit_note", "reimbursement"}:

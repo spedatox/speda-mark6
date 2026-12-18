@@ -398,7 +398,13 @@ async def apply(db, command, context, evidence):
                 raise SolusError("Installment principal must equal the credited card amount.")
             if command.schedule_currency and command.schedule_currency != card.currency:
                 raise SolusError("Installment currency must match the card.")
-            for index, amount in enumerate(allocate(total, command.installments)):
+            parts = allocate(total, command.installments)
+            if command.first_installment is not None:
+                first = minor(command.first_installment, card.currency)
+                if not 0 < first < total:
+                    raise SolusError("First installment must be part of the purchase amount.")
+                parts = [first] + allocate(total - first, command.installments - 1)
+            for index, amount in enumerate(parts):
                 close = shift_month(first_close, index, calendar.closing_day)
                 _, close, due = await card_cycle(db, card.id, close)
                 db.add(SolusScheduleItem(book_id=book.id, event_id=event.id, sequence=index + 1,

@@ -124,6 +124,9 @@ async def capture(context, facts):
                 occurred_on = exact(facts.date_phrase,'date_phrase') or parse_date(dated_text,today) or today
                 obligation = facts.kind in {'bill','invoice','loan_disbursement'}
                 due_on = exact(facts.due_date_phrase,'due_date_phrase')
+                statement_on = exact(facts.statement_date,'statement_date') if facts.statement_date else None
+                if statement_on and facts.kind not in {'card_purchase','card_payment','refund'}:
+                    statement_on = None
                 if obligation and installments>1 and not due_on: due_on = occurred_on
                 rows = list(await db.scalars(select(SolusAccount).where(SolusAccount.book_id==book.id)))
                 routing = await db.get(SolusRouting,book.id)
@@ -175,7 +178,12 @@ async def capture(context, facts):
             'lines':[{'account_id':debit.id,'side':'debit','amount':value},
                      {'account_id':credit.id,'side':'credit','amount':value}],
             'evidence':[{'ref':reference,'quote':evidence_quote}]}
-        if facts.kind=='card_purchase': payload['installments']=installments
+        if facts.kind=='card_purchase':
+            payload['installments']=installments
+            if facts.first_installment and installments>1:
+                payload['first_installment']=money(parse_amount(facts.first_installment,currency),currency_scale(currency))
+        if statement_on:
+            payload['first_statement_on' if facts.kind=='card_purchase' else 'billed_on']=statement_on.isoformat()
         if obligation and due_on:
             payload.update(first_due_on=due_on.isoformat(),installments=installments,schedule_amount=value,schedule_currency=currency)
         if facts.document_number: payload['document']={'number':facts.document_number}

@@ -30,6 +30,8 @@ class SolusAccountingSkill(Skill):
         'Use capture with the transaction facts (kind, amount in any common format such as 1.166,33, date in any common format, accounts by name or id, optional quote of the source line); it posts immediately and the server builds balanced postings, installments and duplicate identities, so the same line captured twice records once. '
         'Use books/accounts to see names, configure for book/account/card-calendar setup or to set default accounts (payment_account, card_account, expense_category, income_account, income_category), and receipt to read a saved result. '
         'Record a card payment as card_payment, not new spending, and do not invent exchange rates. '
+        'Before capturing, read accounts once and use the existing category names; create a new category (configure account_create) only when none fits. '
+        'From a card statement: pass statement_date on every line; capture an installment purchase once, from its 1/n line, with the full price in parentheses as amount, installments n and first_installment as printed; skip its later k/n lines, which are already scheduled. Interest, KKDF and BSMV lines are card spending in the card interest category. '
         'Give dates as YYYY-MM-DD and state installments and per_installment yourself from what the owner said. '
         'A needs_information result means only that an account or book could not be resolved; pick from the returned candidates and retry once. '
         'A date_note means a date was assumed; tell the owner or record the correction. This records bookkeeping only and never moves money.')

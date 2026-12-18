@@ -158,6 +158,20 @@ async def test_count_and_per_installment_total_are_computed_from_source(accounti
         assert amounts==[10000,10000,10000]
 
 
+async def test_statement_line_keeps_its_statement_and_bank_installment_split(accounting):
+    bits,_,_,_,turn=accounting
+    line='14.08.2026 DECATHLON 1/2 (1.237,15 TL) 618,60'
+    ctx=await turn('Kart ekstresi 15.09.2026\n'+line)
+    result=await capture(ctx,{'kind':'card_purchase','amount':'1.237,15','description':'DECATHLON','installments':2,
+        'first_installment':'618,60','date_phrase':'2026-08-14','statement_date':'2026-09-15','quote':line})
+    assert result['status']=='success'
+    async with bits.coordinator.sessions() as db:
+        items=(await db.execute(select(SolusScheduleItem.statement_on,SolusScheduleItem.amount_minor).where(
+            SolusScheduleItem.event_id==result['event_id']).order_by(SolusScheduleItem.sequence))).all()
+    # Dated inside the August cycle, but printed on the September statement as the bank did.
+    assert [(str(d),a) for d,a in items]==[('2026-09-15',61860),('2026-10-15',61855)]
+
+
 async def test_owner_allocation_policy_settles_only_billed_installments_and_retry_is_stable(accounting):
     bits,_,book,_,turn=accounting
     quote='Use oldest billed as the default card payment allocation.'

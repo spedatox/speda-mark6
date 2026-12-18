@@ -128,7 +128,7 @@ class SolusHTTP:
         return await self.security.change(request, '', new_password, setup=True)
 
     async def preview(self, request, book_id, payload):
-        from app.services.solus.imports import parse_csv
+        from app.services.solus.imports import parse_csv, MissingCategories
         from app.services.solus.commands import apply
         from sqlalchemy import text
         async with self.session_factory() as db:
@@ -140,6 +140,9 @@ class SolusHTTP:
                     await apply(db, row, context, [])
                 await db.rollback()
                 return JSONResponse({'source_hash': source_hash, 'rows': [r.model_dump(mode='json') for r in rows]}, headers={'Cache-Control':'no-store'})
+            except MissingCategories as exc:
+                await db.rollback()
+                return JSONResponse({'missing_categories': exc.missing}, headers={'Cache-Control':'no-store'})
             except (SolusError, ValueError) as exc:
                 await db.rollback()
                 raise HTTPException(getattr(exc, 'status', 422), str(exc)) from None

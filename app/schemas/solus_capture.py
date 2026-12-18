@@ -25,6 +25,12 @@ class Capture(BaseModel):
     description: str = Field(min_length=1, max_length=500)
     installments: int = Field(default=1, ge=1, le=600, description=(
         'Number of installments the owner stated (3 taksit, six installments, 6 ay taksitle); 1 when paid at once.'))
+    statement_date: str | None = Field(default=None, max_length=10, description=(
+        'For a line read from a card statement: that statement\'s date (YYYY-MM-DD), so the line is billed on the '
+        'statement it was printed on even when it is dated before the previous closing day.'))
+    first_installment: str | None = Field(default=None, max_length=32, description=(
+        'For a purchase in installments whose first installment differs from the others (the bank put the '
+        'rounding on it): the first installment amount as printed, e.g. 618,60 of 1.237,15 in 2.'))
     per_installment: bool = Field(default=False, description=(
         'True when the amount is for each installment (100 TRY each, aylık 500, her taksit), so the total is '
         'amount times installments; false when it is the full price.'))

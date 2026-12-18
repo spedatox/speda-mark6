@@ -66,8 +66,15 @@ def cell_amount(value, currency, where, *, signed=False):
     return -value if negative else value
 
 
+class MissingCategories(SolusError):
+    """Simple-import categories the book does not have yet, with the type their rows imply."""
+    def __init__(self, missing):
+        self.missing = missing
+        super().__init__("Create these categories first: " + ", ".join(m["name"] for m in missing))
+
+
 SIMPLE_REQUIRED = {"date", "description", "amount", "account", "category"}
-SIMPLE_OPTIONAL = {"installments", "currency", "event_ref"}
+SIMPLE_OPTIONAL = {"installments", "first_installment", "currency", "event_ref", "statement"}
 
 
 def simple_row(row, where, by_name, carded):
@@ -97,9 +104,8 @@ def simple_row(row, where, by_name, carded):
         else:
             kind = "expense"
     elif kind_of == "income":
-        if outgoing:
-            raise SolusError(f"{where}: income must be a positive amount.")
-        kind = "income"
+        # Money sent back out of an income source reduces that income.
+        kind = "journal" if outgoing else "income"
     elif kind_of == "equity":
         kind = "opening"
     else:
@@ -108,6 +114,14 @@ def simple_row(row, where, by_name, carded):
                 ("asset", "liability"): "loan_disbursement"}.get(sides, "journal")
     if row.get("installments") and kind != "card_purchase":
         raise SolusError(f"{where}: installments apply to card spending only.")
+    if row.get("statement"):
+        # The card statement this line was printed on, which can be a later one
+        # than its date suggests when the bank posts it after the closing day.
+        if account.id not in carded and other.id not in carded:
+            raise SolusError(f"{where}: statement applies to card lines only.")
+        row["first_statement_on" if kind == "card_purchase" else "billed_on"] = row.pop("statement")
+    else:
+        row.pop("statement", None)
     row.update(kind=kind, debit_account=target.name, credit_account=source.name)
     return row
 
@@ -128,7 +142,7 @@ async def parse_csv(db, user_id, book_id, original):
     accounts = {(a.name, a.currency): a.id for a in book_accounts}
     by_name = {a.name.casefold(): a for a in book_accounts if not a.closed}
     carded = set((await db.execute(select(SolusCardCalendar.account_id).where(SolusCardCalendar.book_id == book_id))).scalars())
-    rows, identities, repeats = [], set(), {}
+    rows, identities, repeats, unknown = [], set(), {}, {}
     try:
         for index, row in enumerate(reader, 2):
             if len(rows) >= 500:
@@ -139,6 +153,11 @@ async def parse_csv(db, user_id, book_id, original):
             if not any(row.values()):
                 continue
             if simple:
+                name = row["category"].strip()
+                if name and name.casefold() not in by_name:
+                    signs = unknown.setdefault(name.casefold(), {"name": name, "out": 0, "in": 0})
+                    signs["out" if row["amount"].strip().startswith("-") else "in"] += 1
+                    continue
                 row = simple_row(row, f"CSV row {index}", by_name, carded)
                 if not row.get("event_ref"):
                     # The same line of the same export always gets the same identity,
@@ -158,7 +177,7 @@ async def parse_csv(db, user_id, book_id, original):
             row["amount"] = money(cell_amount(row["amount"], currency, where), scale)
             row["kind"] = row["kind"].casefold()
             row["date"] = cell_date(row["date"], where)
-            for field in ("booked_on", "billed_on", "first_due_on"):
+            for field in ("booked_on", "billed_on", "first_due_on", "first_statement_on"):
                 if row.get(field):
                     row[field] = cell_date(row[field], f"{where} {field}")
             debit, credit = accounts.get((row["debit_account"], currency)), accounts.get((row["credit_account"], currency))
@@ -172,6 +191,10 @@ async def parse_csv(db, user_id, book_id, original):
                 payload["booked_on"] = row["booked_on"]
             if row.get("billed_on"):
                 payload["billed_on"] = row["billed_on"]
+            if row.get("first_statement_on"):
+                payload["first_statement_on"] = row["first_statement_on"]
+            if row.get("first_installment"):
+                payload["first_installment"] = money(cell_amount(row["first_installment"], currency, f"{where} first_installment"), scale)
             if row.get("installments"):
                 if not row["installments"].isdigit():
                     raise SolusError(f"{where}: installments must be a whole number.")
@@ -186,6 +209,10 @@ async def parse_csv(db, user_id, book_id, original):
                 raise SolusError(f"{where}: {exc}") from None
     except csv.Error as exc:
         raise SolusError(f"Invalid CSV: {exc}") from None
+    if unknown:
+        # Mostly money out means a spending category; mostly money in, an income one.
+        raise MissingCategories([{"name": u["name"], "account_type": "expense" if u["out"] >= u["in"] else "income"}
+                                 for u in unknown.values()])
     if not rows:
         raise SolusError("CSV contains no transactions.")
     return sha256(original.encode()).hexdigest(), rows

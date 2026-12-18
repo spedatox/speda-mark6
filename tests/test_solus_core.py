@@ -321,8 +321,25 @@ async def test_simple_import_maps_signed_rows_to_the_ledger(ledger):
         assert rows[0].lines[0].account_id==ids['Clothing'] and rows[2].lines[0].account_id==ids['Bank']
         _, again = await parse_csv(db, 1, book, original)
         assert [r.occurrence_key for r in again]==[r.occurrence_key for r in rows]
-        with pytest.raises(ValueError,match='category must be'):
-            await parse_csv(db, 1, book, original.replace('clothing','Nowhere'))
+        from app.services.solus.imports import MissingCategories
+        with pytest.raises(MissingCategories) as missing:
+            await parse_csv(db, 1, book, original.replace('Clothing','Nowhere').replace('clothing','Nowhere'))
+        assert missing.value.missing==[{'name':'Nowhere','account_type':'expense'}]
+        _, back = await parse_csv(db, 1, book, 'date,description,amount,account,category\n12.08.2026,Sent back,-50,Bank,Earnings\n')
+        assert back[0].kind=='journal' and back[0].lines[0].account_id==ids['Earnings']
+        await run_financial_command(ctx,{'operation':'card_calendar_put','command_key':str(uuid4()),'book_id':book,
+            'account_id':ids['Card'],'closing_day':1,'due_day':11,'expected_version':0})
+        # Lines the bank printed on a later statement than their date carry that statement.
+        _, carded = await parse_csv(db, 1, book, 'date,description,amount,account,category,installments,statement\n'
+            '31.07.2026,Shoes,-90,Card,Clothing,,2026-09-01\n30.07.2026,Returned,40,Card,Clothing,,2026-09-01\n'
+            '05.08.2026,Paid,-50,Bank,Card,,2026-09-01\n')
+        assert [(r.kind, str(r.first_statement_on), str(r.billed_on)) for r in carded]==[
+            ('card_purchase','2026-09-01','None'),('refund','None','2026-09-01'),('debt_payment','None','2026-09-01')]
+        _, split = await parse_csv(db, 1, book, 'date,description,amount,account,category,installments,first_installment\n'
+            '03.08.2026,Tent,"-1.237,15",Card,Clothing,2,"618,60"\n')
+        assert split[0].first_installment=='618.60'
+        with pytest.raises(ValueError,match='card lines only'):
+            await parse_csv(db, 1, book, 'date,description,amount,account,category,statement\n05.08.2026,Shoes,-9,Bank,Clothing,2026-09-01\n')
     receipt=await run_financial_command(ctx,{'operation':'import_commit','command_key':str(uuid4()),'book_id':book,
         'original':original,'source_hash':__import__('hashlib').sha256(original.encode()).hexdigest()})
     assert receipt['status']=='success'
@@ -441,6 +458,18 @@ async def test_card_statement_calendar_installments_and_payment(ledger):
         assert october["total_principal_balance"] == "4000.00"
         result = await reports.summary(db, 1, book, "2026-09")
         assert result["totals"]["TRY"]["expense"] == "0.00"
+    # The bank's own split: rounding on the first installment, the rest equal.
+    split = await run_financial_command(ctx, purchase(book, ids, kind="card_purchase", installments=3, first_installment="998.33",
+        lines=[{"account_id": ids["Clothing"], "side": "debit", "amount": "2994.73"},
+               {"account_id": ids["Card"], "side": "credit", "amount": "2994.73"}]))
+    async with factory() as db:
+        amounts = (await db.execute(select(SolusScheduleItem.amount_minor).where(SolusScheduleItem.event_id == split["event_id"])
+            .order_by(SolusScheduleItem.sequence))).scalars().all()
+        assert amounts == [99833, 99820, 99820]
+    with pytest.raises(ValueError, match="part of the purchase"):
+        await run_financial_command(ctx, purchase(book, ids, kind="card_purchase", installments=3, first_installment="3000.00",
+            lines=[{"account_id": ids["Clothing"], "side": "debit", "amount": "2994.73"},
+                   {"account_id": ids["Card"], "side": "credit", "amount": "2994.73"}]))
 
 
 async def test_missing_calendar_and_bad_journal_save_nothing(ledger):

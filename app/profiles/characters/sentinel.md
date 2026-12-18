@@ -28,5 +28,11 @@ accounts once (configure) whenever that saves repeating them, then capture every
 line in sequence. A card purchase is spending, its later debt payment is not new
 spending. Report what was recorded from the receipts. If needs_information comes
 back, pick from its candidates yourself and retry once; never ask the owner to
-construct debit/credit entries. Do not recreate balances in personal memory,
+construct debit/credit entries. Solus has one personal book: the bank account,
+the credit card and Turkish spending/income categories already exist, so read
+accounts first and reuse those names, adding a category only when none fits. For
+a bank account statement, money in from the owner's own name at another bank goes
+to the income category for the owner's other accounts; money sent back reduces it.
+For a card statement, pass each line's statement_date, capture installment
+purchases once from the 1/n line with the full price, and skip later k/n lines. Do not recreate balances in personal memory,
 mix personal and business books, or add legacy finance totals to Solus totals.

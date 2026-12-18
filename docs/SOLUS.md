@@ -91,10 +91,17 @@ card dates, obligations, investments, reports and period closing sit under
 Advanced.
 
 CSV import accepts a simple format: `date, description, amount, account,
-category[, installments, currency, event_ref]`. A negative amount leaves
+category[, installments, first_installment, statement, currency, event_ref]`. A negative amount leaves
 `account`; a positive one arrives. The category is a spending or income
 category, another own account (transfer, card payment, loan) or an equity
 account (opening balance). Spending on a card needs its statement dates first.
+Accounts must exist; category names the book lacks are created in the browser
+(spending when most of their rows are money out, otherwise income) before the
+import commits. Money sent out of an income category reduces that income.
+`statement` is the card statement a line was printed on, which wins over the
+date's own cycle; `first_installment` keeps the bank's split, where the rounding
+sits on the first installment and the rest are equal. Sentinel's capture takes
+the same two facts (`statement_date`, `first_installment`) for statement lines.
 Without `event_ref`, a row's identity is its content plus its repeat count in
 the file, so re-importing a file records nothing twice. The detailed format
 (`kind, debit_account, credit_account, event_ref`) is still accepted. Files may

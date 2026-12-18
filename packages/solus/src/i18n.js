@@ -29,6 +29,9 @@ export function translate(text, language) {
   return language === 'tr' ? (turkish[text] ?? text) : text
 }
 const turkish = {
+  "New categories added:": "Eklenen yeni kategori sayısı:",
+  "Some categories could not be created.": "Bazı kategoriler eklenemedi.",
+  "Accounts must already exist; new category names are added automatically. Importing the same file again does not record anything twice.": "Hesaplar önceden eklenmiş olmalı; dosyadaki yeni kategoriler kendiliğinden eklenir. Aynı dosyayı tekrar yüklemek hiçbir işlemi iki kez kaydetmez.",
   "Earning": "Gelir",
   "Bank or cash": "Banka / nakit",
   "Transactions": "Hesap Hareketleri",
