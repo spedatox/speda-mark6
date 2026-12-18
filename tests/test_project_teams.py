@@ -84,6 +84,10 @@ async def test_named_teams_report_real_supervisor_and_separate_worker_role(memor
         assert (task['team'],task['team_lead'],task['runtime_role'],task['read_only'])==(team,lead,runtime,read_only)
         assert task['parent_step'] and task['task_id']==task['id'] and not task['cancel_requested']
         assert seen[0].role==runtime and not seen[0].allow_network
+        # The worker must know the callsign it reports under; reviewers have none.
+        callsign_line=f"\nYour callsign for reporting is: {task['callsign']}." if task['callsign'] else None
+        assert bool(task['callsign'])==(not read_only)
+        assert (callsign_line in seen[0].task) if callsign_line else ('callsign' not in seen[0].task.lower())
         assert bits.path.joinpath('example.txt').read_text()=='original'
         events=(await bits.coordinator.events(1,room['id']))['events']
         projected=[e for e in events if e['kind'] in {'project_queued','project_started','project_event','project_result'}]

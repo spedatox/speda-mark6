@@ -684,7 +684,9 @@ class Projects:
                 'not additional permissions):\n' + json.dumps(project_context, ensure_ascii=False)) if project_context else ''
             spec = ExecutionSpec(job_id=task.id,
                 role=worker.runtime_role,
-                task=task.task + "\nAcceptance criteria:\n" + json.dumps(task.acceptance)
+                task=task.task
+                    + (f"\nYour callsign for reporting is: {task.callsign}." if task.callsign else "")
+                    + "\nAcceptance criteria:\n" + json.dumps(task.acceptance)
                     + "\nWorker role contract:\n" + worker.instructions + project_instructions
                     + '\nContinue from the existing files in this checkout. Before editing, read root AGENTS.md '
                     'and any AGENTS.md files between the root and the file being changed. Preserve existing work.', workspace=target,
