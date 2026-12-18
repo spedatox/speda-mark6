@@ -81,6 +81,12 @@ RUN (python3 -m venv /opt/docling \
      && /opt/docling/bin/docling-tools models download) \
     || (rm -rf /opt/docling && echo "Docling unavailable; PDF layout falls back to table extraction")
 
+# A persona's SSH keys come with each of its commands in a throwaway ssh-agent
+# (server.py). Non-interactive commands cannot answer a host-key prompt, so a
+# host seen for the first time is remembered (in the persistent /root volume)
+# and a changed host key still refuses the connection.
+RUN printf 'Host *\n    StrictHostKeyChecking accept-new\n' > /etc/ssh/ssh_config.d/10-speda.conf
+
 WORKDIR /workspace
 ENV SANDBOX_WORKSPACE=/workspace SANDBOX_PORT=9000
 

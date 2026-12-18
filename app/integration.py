@@ -10,6 +10,7 @@ DOMAIN_SKILLS = {
     "onyx": ("OnyxSkill",),
     "sandbox": ("RunCommandSkill", "DeliverFileSkill", "ReviewSandboxFileSkill"),
     "github": ("GitHubReadSkill", "RepoReadSkill", "CodingJobSkill"),
+    "ssh_keys": ("SSHKeySkill",),
     "solus": ("SolusAccountingSkill",),
     "attendance": ("AttendanceStatusSkill", "AskAttendanceSkill", "RecordAttendanceSkill"),
     "schedule": ("ReadScheduleSkill", "SaveScheduleSkill"),

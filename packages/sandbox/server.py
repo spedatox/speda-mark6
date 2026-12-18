@@ -31,7 +31,69 @@ MAX_OUTPUT = 100_000  # cap returned bytes so a runaway command can't flood the 
 MAX_UPLOAD = 64 * 1024 * 1024  # a document handed in for rendering or editing
 
 
-def _run(command: str, timeout: int, workdir: str) -> dict:
+class _Agent:
+    """A throwaway ssh-agent holding a persona's keys for one command.
+
+    The API sends the keys with the command; they go to the agent over stdin and
+    are never written to disk. The agent and its socket are gone when the command
+    returns, so a background job that needs SSH must finish its SSH work inside
+    the command (or start the long work on the remote host).
+    """
+
+    def __init__(self, keys):
+        import tempfile
+        self.keys, self.proc = keys, None
+        self.folder = tempfile.mkdtemp(prefix="ssh-agent-")
+        self.socket = os.path.join(self.folder, "agent.sock")
+        self.loaded, self.error = 0, None
+
+    def __enter__(self):
+        import time
+        try:
+            self.proc = subprocess.Popen(["ssh-agent", "-D", "-a", self.socket], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.monotonic() + 5
+            while not os.path.exists(self.socket) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            env = {**os.environ, "SSH_AUTH_SOCK": self.socket}
+            for key in self.keys:
+                text = key if key.endswith("\n") else key + "\n"
+                done = subprocess.run(["ssh-add", "-q", "-"], input=text, env=env, text=True,
+                                      capture_output=True, timeout=10)
+                if done.returncode == 0:
+                    self.loaded += 1
+                else:
+                    self.error = (done.stderr or "ssh-add failed").strip()[:300]
+        except Exception as exc:  # noqa: BLE001 - the command still runs; the API reports the missing keys
+            self.error = f"ssh-agent unavailable: {exc}"
+        return self
+
+    def env(self):
+        return {**os.environ, "SSH_AUTH_SOCK": self.socket} if self.loaded else None
+
+    def report(self):
+        return {"loaded": self.loaded, **({"error": self.error} if self.error else {})}
+
+    def __exit__(self, *exc):
+        import shutil
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+            try:
+                self.proc.wait(timeout=3)
+            except Exception:  # noqa: BLE001
+                pass
+        shutil.rmtree(self.folder, ignore_errors=True)
+        return False
+
+
+def _run(command: str, timeout: int, workdir: str, ssh_keys=None) -> dict:
+    if ssh_keys:
+        with _Agent(ssh_keys) as agent:
+            return {**_execute(command, timeout, workdir, env=agent.env()), "ssh_agent": agent.report()}
+    return _execute(command, timeout, workdir)
+
+
+def _execute(command: str, timeout: int, workdir: str, env=None) -> dict:
     import signal
     os.makedirs(workdir, exist_ok=True)
     effective_timeout = min(max(timeout, 1), MAX_TIMEOUT)
@@ -41,6 +103,7 @@ def _run(command: str, timeout: int, workdir: str) -> dict:
             command,
             shell=True,
             cwd=workdir,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -163,7 +226,11 @@ class Handler(BaseHTTPRequestHandler):
         if not workdir.startswith(WORKSPACE):
             workdir = WORKSPACE
 
-        self._send(200, _run(command, timeout, workdir))
+        keys = data.get("ssh_keys") or []
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            self._send(400, {"error": "ssh_keys must be a list of private keys"})
+            return
+        self._send(200, _run(command, timeout, workdir, keys[:20]))
 
     def log_message(self, *args):  # silence default stderr logging
         return

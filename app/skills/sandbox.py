@@ -56,9 +56,14 @@ class RunCommandSkill(Skill):
         # model, never a reason to end the conversation (it used to be).
         unknown=('The sandbox did not confirm the outcome. The command may have partly run '
                  'or may still be running in the scratch container; inspect before repeating it.')
+        # The persona's own SSH keys ride with each of its commands: the sandbox loads them into
+        # an ssh-agent for this command only and never writes them to its shared disk.
+        from app.services.ssh_keys import keyring
+        keys=await asyncio.to_thread(keyring.private_keys,context.agent_id)
+        request={'command':args['command'],'timeout':seconds,**({'ssh_keys':keys} if keys else {})}
         try:
             status,body=await request_bytes('POST',settings.sandbox_url.rstrip('/')+'/exec',
-                json={'command':args['command'],'timeout':seconds},timeout=seconds+5,maximum=220000,
+                json=request,timeout=seconds+5,maximum=220000,
                 headers={'Idempotency-Key':f'{context.user_id}:{context.request_id}:{context.tool_call_id}'})
         except ProviderError as exc:
             if exc.code=='remote_not_dispatched':
@@ -72,6 +77,15 @@ class RunCommandSkill(Skill):
         result={'status':'finished','exit_code':data['exit_code'],'timed_out':bool(data.get('timed_out')),
             'stdout':str(data.get('stdout',''))[:12000],'stderr':str(data.get('stderr',''))[:4000],
             'output_partial':len(str(data.get('stdout','')))>12000 or len(str(data.get('stderr','')))>4000}
+        if keys:
+            loaded=data.get('ssh_agent')
+            if isinstance(loaded,dict) and loaded.get('loaded')==len(keys):
+                result['ssh_keys_loaded']=len(keys)
+            else:
+                result['ssh_keys_loaded']=0
+                result['ssh_note']=('The sandbox did not load your SSH keys for this command'
+                    +(f": {str(loaded.get('error'))[:300]}" if isinstance(loaded,dict) and loaded.get('error') else
+                      '; it needs the updated sandbox image')+'. Say so instead of retrying ssh.')
         if result['timed_out']:
             stopped=bool(data.get('process_tree_stopped'))
             result['cleanup_confirmed']=stopped
