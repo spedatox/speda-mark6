@@ -307,6 +307,30 @@ async def test_import_reads_turkish_spreadsheet_exports(ledger):
     assert [(r['date'],r['amount']) for r in statement]==[('2026-08-10','-1250.50')]
 
 
+async def test_simple_import_maps_signed_rows_to_the_ledger(ledger):
+    from app.services.solus.imports import parse_csv
+    ctx, factory, book, ids = ledger
+    original=('tarih;açıklama;tutar;hesap;kategori\n'.replace('tarih','date').replace('açıklama','description')
+        .replace('tutar','amount').replace('hesap','account').replace('kategori','category')
+        +'10.08.2026;Ayakkabı;-1.250,50;bank;clothing\n10.08.2026;Ayakkabı;-1.250,50;bank;clothing\n'
+        +'11.08.2026;İade;300,00;Bank;Clothing\n')
+    async with factory() as db:
+        _, rows = await parse_csv(db, 1, book, original)
+        assert [(r.kind, r.lines[0].amount) for r in rows]==[('expense','1250.50'),('expense','1250.50'),('refund','300.00')]
+        assert len({r.occurrence_key for r in rows})==3
+        assert rows[0].lines[0].account_id==ids['Clothing'] and rows[2].lines[0].account_id==ids['Bank']
+        _, again = await parse_csv(db, 1, book, original)
+        assert [r.occurrence_key for r in again]==[r.occurrence_key for r in rows]
+        with pytest.raises(ValueError,match='category must be'):
+            await parse_csv(db, 1, book, original.replace('clothing','Nowhere'))
+    receipt=await run_financial_command(ctx,{'operation':'import_commit','command_key':str(uuid4()),'book_id':book,
+        'original':original,'source_hash':__import__('hashlib').sha256(original.encode()).hexdigest()})
+    assert receipt['status']=='success'
+    async with factory() as db:
+        report=await reports.summary(db,1,book,'2026-08')
+        assert [(c['name'],c['amount']) for c in report['categories']]==[('Clothing','2201.00')]
+
+
 async def test_reconciliation_requires_every_match_and_detects_basis_change(ledger):
     from hashlib import sha256
     from app.models.solus_ledger import SolusBook

@@ -44,7 +44,6 @@ const positions=ref({lots:[],valuations:[]})
 const investment=reactive({holding_account_id:'',cash_account_id:'',instrument:'',quantity:'',unit_scale:8,cost:'',fee:'0.00',fee_treatment:'capitalize',fee_account_id:'',occurred_on:localDate()})
 const sale=reactive({lot_id:'',cash_account_id:'',gain_account_id:'',loss_account_id:'',quantity:'',proceeds:'',fee:'0.00',fee_account_id:'',occurred_on:localDate()})
 const valuation=reactive({account_id:'',instrument:'',as_of:localDate(),value:''})
-const nav = ['Overview', 'Journal', 'Accounts', 'Cards & statements', 'Obligations', 'Plans', 'Investments', 'Reports', 'Import & history', 'Period controls', 'Settings']
 
 async function act(fn) {
   if (busy.value) return
@@ -183,13 +182,17 @@ function downloadCsv(name, rows) {
 function templateDate(offset=0) { const d=new Date();d.setDate(d.getDate()-offset);const iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return language.value==='tr'?iso.split('-').reverse().join('.'):iso }
 function templateAmount(value) { return language.value==='tr'?value.replace('.',','):value }
 function downloadImportTemplate() {
-  const tr=language.value==='tr', currency=book.value?.currency || 'TRY'
-  const named=(type,fallback)=>accounts.value.find(a=>a.account_type===type && !a.closed && a.currency===currency)?.name || fallback
-  const bank=named('asset',tr?'Banka':'Bank'), spend=named('expense',tr?'Market':'Groceries'), earn=named('income',tr?'Maaş':'Salary')
+  const tr=language.value==='tr'
+  const named=(types,fallback,skip)=>accounts.value.find(a=>types.includes(a.account_type) && !a.closed && a.report_role!=='review' && a.id!==skip?.id && (types[0]!=='liability' || a.card_calendar))?.name || fallback
+  const bankAccount=accounts.value.find(a=>a.account_type==='asset' && !a.closed && a.report_role!=='review')
+  const bank=bankAccount?.name || (tr?'Banka':'Bank'), card=named(['liability'],tr?'Kredi Kartı':'Credit card')
+  const spend=named(['expense'],tr?'Market':'Groceries'), earn=named(['income'],tr?'Maaş':'Salary')
   downloadCsv(tr?'solus-ice-aktarma-sablonu.csv':'solus-import-template.csv',[
-    ['date','description','kind','amount','debit_account','credit_account','currency','event_ref','installments','booked_on','billed_on','first_due_on','document_number','party'],
-    [templateDate(1),tr?'Market alışverişi':'Grocery shopping','expense',templateAmount('1250.50'),spend,bank,currency,'example-001','','','','','',''],
-    [templateDate(0),tr?'Aylık maaş':'Monthly salary','income',templateAmount('45000.00'),bank,earn,currency,'example-002','','','','','',''],
+    ['date','description','amount','account','category','installments'],
+    [templateDate(3),tr?'Market alışverişi':'Grocery shopping',templateAmount('-1250.50'),bank,spend,''],
+    [templateDate(2),tr?'Telefon (3 taksit)':'Phone (3 installments)',templateAmount('-9000.00'),card,spend,'3'],
+    [templateDate(1),tr?'Aylık maaş':'Monthly salary',templateAmount('45000.00'),bank,earn,''],
+    [templateDate(0),tr?'Kart borcu ödemesi':'Card payment',templateAmount('-5000.00'),bank,card,''],
   ])
 }
 function downloadStatementTemplate() {
@@ -200,6 +203,132 @@ function downloadStatementTemplate() {
     [templateDate(0),tr?'Gelen havale':'Incoming transfer',templateAmount('3000.00'),'statement-002'],
   ])
 }
+// ---- Personal-finance view over the ledger: money in, money out, between accounts.
+const mainNav = ['Overview', 'Transactions', 'Accounts', 'Plans', 'Import & history']
+const advancedNav = ['Journal', 'Cards & statements', 'Obligations', 'Investments', 'Reports', 'Period controls']
+const showAdvanced = ref(advancedNav.includes(page.value))
+function go(target) { page.value = target; notice.value = ''; error.value = ''; if (advancedNav.includes(target)) showAdvanced.value = true; window.scrollTo?.({top:0}) }
+const scaleOf = text => (String(text).split('.')[1] || '').length
+function toMinor(text, scale) {
+  const [whole, fraction=''] = String(text).replace('-','').split('.')
+  const value = BigInt(whole + fraction.padEnd(scale,'0').slice(0,scale))
+  return String(text).startsWith('-') ? -value : value
+}
+function addMoney(values) {
+  const scale = Math.max(0, ...values.map(scaleOf))
+  const total = values.reduce((sum, v) => sum + toMinor(v, scale), 0n)
+  const sign = total < 0n ? '-' : '', digits = (total < 0n ? -total : total).toString().padStart(scale + 1, '0')
+  return scale ? `${sign}${digits.slice(0,-scale)}.${digits.slice(-scale)}` : sign + digits
+}
+const negate = v => String(v).startsWith('-') ? String(v).slice(1) : (/^0(\.0+)?$/.test(String(v)) ? String(v) : '-' + v)
+const currency = computed(() => book.value?.currency || 'TRY')
+const moneyAccounts = computed(() => (summary.value?.balances || [])
+  .filter(b => ['asset','liability'].includes(b.type) && b.report_role !== 'review')
+  .map(b => ({...b, account: accounts.value.find(a => a.id === b.account_id)}))
+  .filter(b => !b.account?.closed))
+const netWorth = computed(() => {
+  const own = moneyAccounts.value.filter(b => b.currency === currency.value)
+  if (!own.length) return null
+  return addMoney(own.map(b => b.type === 'asset' ? b.amount : negate(b.amount)))
+})
+const monthTotals = computed(() => summary.value?.totals?.[currency.value] || {income:'0.00', expense:'0.00', net_income:'0.00'})
+const spending = computed(() => (summary.value?.categories || []).filter(c => c.type === 'expense' && c.currency === currency.value && !c.amount.startsWith('-')))
+const earning = computed(() => (summary.value?.categories || []).filter(c => c.type === 'income' && c.currency === currency.value && !c.amount.startsWith('-')))
+const share = (part, list) => { const total = list.reduce((s, c) => s + Number(c.amount), 0); return total ? Math.max(2, Math.round(Number(part) / total * 100)) : 0 }
+const categories = computed(() => accounts.value.filter(a => ['expense','income'].includes(a.account_type) && !a.closed))
+const ownAccounts = computed(() => accounts.value.filter(a => ['asset','liability'].includes(a.account_type) && !a.closed && a.report_role !== 'review'))
+const palette = ['#2563eb','#0d9488','#f59e0b','#db2777','#7c3aed','#ea580c','#059669','#0891b2','#dc2626','#4f46e5']
+function tint(name='') { let h = 0; for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0; return palette[h % palette.length] }
+const initials = name => (name || '?').trim().split(/\s+/).slice(0,2).map(w => w[0]).join('').toLocaleUpperCase(language.value)
+// What one recorded event means to its owner: spent, received or moved.
+function simple(e) {
+  const lines = e.lines || []
+  const own = lines.filter(l => ['asset','liability'].includes(l.account_type))
+  const spend = lines.find(l => l.account_type === 'expense'), earn = lines.find(l => l.account_type === 'income')
+  const from = own.find(l => l.side === 'credit'), to = own.find(l => l.side === 'debit')
+  if (spend) {
+    const out = spend.side === 'debit'
+    return {direction: out ? 'out' : 'in', amount: spend.amount, currency: spend.currency, category: spend.account, account: (out ? from : to)?.account || ''}
+  }
+  if (earn) return {direction: earn.side === 'credit' ? 'in' : 'out', amount: earn.amount, currency: earn.currency, category: earn.account, account: to?.account || from?.account || ''}
+  if (lines.some(l => l.account_type === 'equity')) {
+    const line = own[0] || lines[0]
+    const positive = (line.side === 'debit') === (line.account_type === 'asset')
+    return {direction: positive ? 'in' : 'out', amount: line.amount, currency: line.currency, category: 'Opening balance', account: line.account}
+  }
+  return {direction: 'transfer', amount: (to || lines[0])?.amount, currency: (to || lines[0])?.currency, category: to?.account || '', account: from?.account || ''}
+}
+const txSearch = ref(''), txFilter = ref('all')
+const visibleEntries = computed(() => {
+  const query = txSearch.value.trim().toLocaleLowerCase(language.value)
+  return entries.value.map(e => ({...e, view: simple(e)})).filter(e => {
+    if (txFilter.value !== 'all' && e.view.direction !== txFilter.value) return false
+    if (!query) return true
+    return [e.description, e.view.category, e.view.account].some(v => (v || '').toLocaleLowerCase(language.value).includes(query))
+  }).sort((a, b) => b.occurred_on.localeCompare(a.occurred_on))
+})
+function groupByDay(list) {
+  const groups = []
+  for (const e of list) {
+    const last = groups.at(-1)
+    if (last?.date === e.occurred_on) last.items.push(e); else groups.push({date: e.occurred_on, items: [e]})
+  }
+  return groups
+}
+function dayLabel(iso) {
+  const today = localDate(), d = new Date(iso + 'T12:00:00'), y = new Date(); y.setDate(y.getDate() - 1)
+  const yesterday = `${y.getFullYear()}-${String(y.getMonth()+1).padStart(2,'0')}-${String(y.getDate()).padStart(2,'0')}`
+  if (iso === today) return t('Today')
+  if (iso === yesterday) return t('Yesterday')
+  return new Intl.DateTimeFormat(language.value === 'tr' ? 'tr-TR' : 'en-GB', {day:'numeric', month:'long', weekday:'long', year: iso.slice(0,4) === today.slice(0,4) ? undefined : 'numeric'}).format(d)
+}
+const monthLabel = computed(() => new Intl.DateTimeFormat(language.value === 'tr' ? 'tr-TR' : 'en-GB', {month:'long', year:'numeric'}).format(new Date(period.value + '-01T12:00:00')))
+const signed = v => v.direction === 'out' ? '−' : v.direction === 'in' ? '+' : ''
+const expanded = ref('')
+// Quick entry: the owner says what happened; the ledger sides follow from the accounts.
+const quick = reactive({mode:'out', amount:'', description:'', date: localDate(), account:'', category:'', to:'', installments:1})
+const quickAccount = computed(() => accounts.value.find(a => a.id === quick.account))
+const quickIsCard = computed(() => quick.mode === 'out' && quickAccount.value?.account_type === 'liability')
+watch(() => quick.mode, () => { quick.category = ''; quick.to = '' })
+async function submitQuick() {
+  await act(async () => {
+    const from = quickAccount.value
+    if (!from) throw new Error('Choose an account.')
+    let kind, debit, credit
+    if (quick.mode === 'out') {
+      debit = quick.category; credit = from.id
+      if (from.account_type === 'liability') {
+        if (!from.card_calendar) throw new Error('Set this card\'s statement dates first (Advanced → Cards & statements).')
+        kind = 'card_purchase'
+      } else kind = 'expense'
+    } else if (quick.mode === 'in') {
+      debit = from.id; credit = quick.category; kind = 'income'
+    } else {
+      const to = accounts.value.find(a => a.id === quick.to)
+      if (!to || to.id === from.id) throw new Error('Choose two different accounts.')
+      debit = to.id; credit = from.id
+      kind = {'asset/asset':'transfer','liability/asset':'debt_payment','asset/liability':'loan_disbursement'}[`${to.account_type}/${from.account_type}`] || 'journal'
+    }
+    const payload = {operation:'post', book_id:bookId.value, kind, description:quick.description, occurred_on:quick.date,
+      lines:[{account_id:debit, side:'debit', amount:quick.amount}, {account_id:credit, side:'credit', amount:quick.amount}]}
+    if (kind === 'card_purchase') payload.installments = quick.installments
+    await save(payload, 'Saved.')
+    quick.amount = ''; quick.description = ''; quick.installments = 1
+  })
+}
+const accountKinds = [
+  {value:'bank', type:'asset', label:'Bank account'}, {value:'cash', type:'asset', label:'Cash / wallet'},
+  {value:'card', type:'liability', label:'Credit card'}, {value:'loan', type:'liability', label:'Loan / debt'},
+  {value:'expense', type:'expense', label:'Spending category'}, {value:'income', type:'income', label:'Income category'},
+  {value:'equity', type:'equity', label:'Opening balance (technical)'},
+]
+const newAccount = reactive({kind:'bank', name:''})
+async function addAccount() {
+  const kind = accountKinds.find(k => k.value === newAccount.kind)
+  await act(async () => { const r = await save({operation:'account_create', book_id:bookId.value, name:newAccount.name, account_type:kind.type, currency:currency.value}, 'Saved.'); newAccount.name = ''
+    if (newAccount.kind === 'card' && r?.account_id) { cardId.value = r.account_id; go('Cards & statements') } })
+}
+function balanceOf(id) { return moneyAccounts.value.find(b => b.account_id === id) }
 function exportJournal() {
   const blob=new Blob([JSON.stringify({book:book.value,scope:'Loaded journal page(s)',events:entries.value},null,2)],{type:'application/json'})
   const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download='solus-journal.json';a.click();URL.revokeObjectURL(url)
@@ -220,22 +349,139 @@ onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).config
     <p v-if="notice" role="status" class="notice">{{ t(notice) }}</p>
   </div>
   <div v-else class="shell">
-    <aside><a class="brand" href="/solus/"><img class="brand-logo" :src="solusLogo" alt="" width="64" height="64"><span>{{ t("Solus") }}<small>{{ t("Accounting workspace") }}</small></span></a>
-      <nav :aria-label="t('Main navigation')"><button v-for="item in nav" :key="item" :class="{selected:page===item}" @click="page=item">{{ t(item) }}</button></nav>
+    <aside>
+      <a class="brand" href="/solus/"><img class="brand-logo" :src="solusLogo" alt="" width="40" height="40"><span>{{ t("Solus") }}<small>{{ t("Personal finance") }}</small></span></a>
+      <nav :aria-label="t('Main navigation')">
+        <button v-for="item in mainNav" :key="item" :class="{selected:page===item}" @click="go(item)"><span class="nav-icon" :data-icon="item" aria-hidden="true"></span>{{ t(item) }}</button>
+        <button class="nav-group" :aria-expanded="showAdvanced" @click="showAdvanced=!showAdvanced"><span class="nav-icon" data-icon="Advanced" aria-hidden="true"></span>{{ t("Advanced") }}<span class="chevron" aria-hidden="true">{{ showAdvanced ? '▾' : '▸' }}</span></button>
+        <template v-if="showAdvanced"><button v-for="item in advancedNav" :key="item" class="sub" :class="{selected:page===item}" @click="go(item)">{{ t(item) }}</button></template>
+        <button :class="{selected:page==='Settings'}" @click="go('Settings')"><span class="nav-icon" data-icon="Settings" aria-hidden="true"></span>{{ t("Settings") }}</button>
+      </nav>
       <div class="aside-bottom"><span class="dot"></span> {{ t("Connected to Igor") }}<button class="quiet" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button></div>
     </aside>
-    <main :aria-busy="busy"><header><div><span class="eyebrow">{{ t(book?.kind==='business'?'BUSINESS BOOKS':'PERSONAL FINANCES') }}</span><h1>{{ t(page) }}</h1></div><div class="toolbar"><label class="language-picker">{{ t('Language') }}<select v-model="language" :aria-label="t('Language')"><option value="tr">Türkçe</option><option value="en">English</option></select></label><label>{{ t("Book") }}<select :disabled="busy" :aria-label="t('Book')" v-model="bookId"><option value="" disabled>{{ t("Select a book") }}</option><option v-for="b in books" :value="b.id" :key="b.id">{{b.name}}</option></select></label><label>{{ t("Reporting month") }}<input :disabled="busy" v-model="period" type="month" required></label><button class="secondary" @click="act(loadBook)" :disabled="busy">{{ t("Refresh") }}</button></div></header>
+    <main :aria-busy="busy"><header class="topbar"><div><span class="eyebrow">{{ book?.name || t('PERSONAL FINANCES') }}</span><h1>{{ t(page) }}</h1></div><div class="toolbar"><label class="language-picker">{{ t('Language') }}<select v-model="language" :aria-label="t('Language')"><option value="tr">Türkçe</option><option value="en">English</option></select></label><label v-if="books.length>1">{{ t("Book") }}<select :disabled="busy" :aria-label="t('Book')" v-model="bookId"><option value="" disabled>{{ t("Select a book") }}</option><option v-for="b in books" :value="b.id" :key="b.id">{{b.name}}</option></select></label><label>{{ t("Reporting month") }}<input :disabled="busy" v-model="period" type="month" required></label><button class="icon-button" @click="act(loadBook)" :disabled="busy" :aria-label="t('Refresh')" :title="t('Refresh')">↻</button></div></header>
       <p v-if="error" class="error" role="alert">{{ t(error) }}</p><p v-if="notice" class="notice" role="status">{{ t(notice) }}</p><div v-if="api.hasPending()"><button class="secondary" @click="recoverReceipt" :disabled="busy">{{ t("Check earlier command receipt") }}</button> <button class="secondary" @click="resolveReceipt" :disabled="busy">{{ t("Resolve earlier save") }}</button><p>{{ t("Resolve returns the saved result if it committed, or cancels the unfinished save so it cannot arrive later. Recorded transactions remain intact.") }}</p></div><div v-if="busy" class="loading-overlay" role="status" aria-live="polite" aria-atomic="true"><div class="loading-card"><span class="loading-spinner" aria-hidden="true"></span><strong>{{ t(loadingData ? 'Loading data…' : 'Working…') }}</strong><span v-if="loadingData">{{book?.name}} · {{period}}</span><small>{{ t('Please wait; the screen will update when this finishes.') }}</small></div></div>
-      <section v-if="!books.length || page==='Accounts'" class="panel"><h2>{{ t(books.length?'Add a book':'Start with a book') }}</h2><p>{{ t("Keep personal and business activity in separate books. You name the books and accounts.") }}</p><form @submit.prevent="createBook" class="form-grid"><label>{{ t("Name") }}<input :disabled="busy" v-model="bookForm.name" required maxlength="120" :placeholder="t('Name your book')"></label><label>{{ t("Purpose") }}<select :disabled="busy" :aria-label="t('Purpose')" v-model="bookForm.kind"><option value="personal">{{ t("Personal") }}</option><option value="business">{{ t("Freelance / business") }}</option></select></label><label>{{ t("Currency") }}<input :disabled="busy" v-model="bookForm.currency" required maxlength="3"></label><label>{{ t("Timezone") }}<input :disabled="busy" v-model="bookForm.timezone" required></label><button :disabled="busy">{{ t("Create book") }}</button></form></section>
+      <section v-if="!books.length" class="panel"><h2>{{ t(books.length?'Add a book':'Start with a book') }}</h2><p>{{ t("Keep personal and business activity in separate books. You name the books and accounts.") }}</p><form @submit.prevent="createBook" class="form-grid"><label>{{ t("Name") }}<input :disabled="busy" v-model="bookForm.name" required maxlength="120" :placeholder="t('Name your book')"></label><label>{{ t("Purpose") }}<select :disabled="busy" :aria-label="t('Purpose')" v-model="bookForm.kind"><option value="personal">{{ t("Personal") }}</option><option value="business">{{ t("Freelance / business") }}</option></select></label><label>{{ t("Currency") }}<input :disabled="busy" v-model="bookForm.currency" required maxlength="3"></label><label>{{ t("Timezone") }}<input :disabled="busy" v-model="bookForm.timezone" required></label><button :disabled="busy">{{ t("Create book") }}</button></form></section>
       <section v-if="page==='Settings'" class="panel"><h2>{{ t("Password & security") }}</h2><button class="secondary" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button><p>{{ t("Changing your password signs out every Solus browser session. Your accounting records remain intact.") }}</p><form @submit.prevent="changePassword" class="form-grid"><label>{{ t("Current password") }}<input :disabled="busy" v-model="password" type="password" autocomplete="current-password" required maxlength="256"></label><label>{{ t("New password") }}<input :disabled="busy" v-model="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>{{ t("Confirm new password") }}<input :disabled="busy" v-model="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><button :disabled="busy">{{ t("Change password & sign out") }}</button></form><p>{{ t("Login attempts are limited. Sessions expire after 30 minutes of inactivity or 8 hours, and authorize only the Solus API. Passwords are stored as salted, memory-hard hashes.") }}</p></section>
       <template v-if="book">
-        <div v-if="page==='Overview'">
-          <p class="subtitle">{{book.name}} {{ t("· Actuals by occurrence date ·") }} {{period}}</p>
-          <div class="stats" v-for="(total,currency) in summary?.totals" :key="currency"><article><span>{{ t("Income ·") }} {{currency}}</span><strong>{{ fmt(total.income) }}</strong></article><article><span>{{ t("Expenses ·") }} {{currency}}</span><strong>{{ fmt(total.expense) }}</strong></article><article class="accent"><span>{{ t("Net income ·") }} {{currency}}</span><strong>{{ fmt(total.net_income) }}</strong></article></div>
-          <div v-if="!Object.keys(summary?.totals || {}).length" class="panel empty"><h2>{{ t(accounts.length?"No posted activity this month.":"Your ledger starts here.") }}</h2><p>{{ t(accounts.length?"Your existing balances and commitments appear below. Choose another reporting month to see its actual activity.":"Add accounts, configure your cards, then record an opening balance or your first transaction.") }}</p><button v-if="!accounts.length" @click="page='Accounts'">{{ t("Set up accounts →") }}</button></div>
-          <div class="two-col"><BookPosition :report="business" :t="t" :fmt="fmt" /><section class="panel"><h2>{{ t("Upcoming & planned") }}</h2><p>{{ t("Estimates and unpaid obligations are separate from actuals.") }}</p><div v-for="(v,c) in forecast?.net_scheduled" :key="c" class="balance-row"><span>{{ t("Net scheduled ·") }} {{c}}</span><strong>{{ fmt(v) }}</strong></div><div v-for="(item,index) in forecast?.items?.slice(0,8)" :key="index" class="balance-row"><span>{{item.name}}<small>{{ t(item.source) }} · {{item.date || period}}</small></span><strong>{{ fmt(item.amount) }} {{item.currency}}</strong></div><button class="quiet" @click="page='Plans'">{{ t("Manage plans →") }}</button></section></div>
+        <div v-if="page==='Overview'" class="home">
+          <section class="hero">
+            <div class="hero-main">
+              <span class="hero-label">{{ t("Total balance") }} · {{currency}}</span>
+              <strong class="hero-amount">{{ netWorth===null ? '—' : fmt(netWorth) }} <small>{{currency}}</small></strong>
+              <span class="hero-note" v-if="business?.review_accounts?.length">{{ t("Some account history is missing, so this total may not be your real balance yet.") }}</span>
+              <span class="hero-note" v-else>{{ t("Bank and cash minus card and loan debt.") }}</span>
+            </div>
+            <div class="hero-month">
+              <span class="hero-label">{{ monthLabel }}</span>
+              <div class="flow"><span class="flow-icon in" aria-hidden="true">↓</span><span>{{ t("Money in") }}<strong>+{{ fmt(monthTotals.income) }}</strong></span></div>
+              <div class="flow"><span class="flow-icon out" aria-hidden="true">↑</span><span>{{ t("Money out") }}<strong>−{{ fmt(monthTotals.expense) }}</strong></span></div>
+              <div class="flow net"><span>{{ t("Left over") }}</span><strong :class="{negative:monthTotals.net_income.startsWith('-')}">{{ fmt(monthTotals.net_income) }}</strong></div>
+            </div>
+            <div class="hero-actions"><button @click="quick.mode='out';go('Transactions')">＋ {{ t("Add spending") }}</button><button class="ghost" @click="quick.mode='in';go('Transactions')">{{ t("Add income") }}</button><button class="ghost" @click="go('Import & history')">{{ t("Import file") }}</button></div>
+          </section>
+          <div v-if="!accounts.length" class="panel empty"><h2>{{ t("Your money starts here.") }}</h2><p>{{ t("Add your bank accounts, cards and spending categories, then record transactions or import a file.") }}</p><button @click="go('Accounts')">{{ t("Set up accounts →") }}</button></div>
+          <section v-if="moneyAccounts.length" class="account-strip" :aria-label="t('Your accounts')">
+            <article v-for="b in moneyAccounts" :key="b.account_id" class="account-card" :class="b.type==='liability' ? 'debt' : 'asset'" @click="go('Accounts')">
+              <span class="account-name">{{b.name}}</span>
+              <small>{{ t(b.type==='liability' ? (b.account?.card_calendar ? 'Credit card' : 'Loan / debt') : 'Bank or cash') }}</small>
+              <strong>{{ fmt(b.amount) }} <small>{{b.currency}}</small></strong>
+              <small v-if="b.type==='liability'">{{ t("Current debt") }}<template v-if="b.account?.card_calendar"> · {{ t("Statement day") }} {{b.account.card_calendar.closing_day}}</template></small>
+              <small v-else>{{ t("Available") }}</small>
+            </article>
+          </section>
+          <div class="home-grid">
+            <section class="panel">
+              <div class="panel-heading"><h2>{{ t("Where your money went") }}</h2><span class="muted">{{ monthLabel }}</span></div>
+              <div v-for="c in spending" :key="c.account_id" class="category-row">
+                <span class="avatar" :style="{background:tint(c.name)}">{{ initials(c.name) }}</span>
+                <div class="category-main"><div class="category-top"><span>{{c.name}}</span><strong>{{ fmt(c.amount) }} {{c.currency}}</strong></div><div class="bar"><span :style="{width:share(c.amount,spending)+'%',background:tint(c.name)}"></span></div></div>
+              </div>
+              <p v-if="!spending.length" class="muted">{{ t("No spending recorded this month.") }}</p>
+              <template v-if="earning.length"><h3>{{ t("Income") }}</h3><div v-for="c in earning" :key="c.account_id" class="tx-row compact"><span class="avatar" :style="{background:tint(c.name)}">{{ initials(c.name) }}</span><span class="tx-main">{{c.name}}</span><strong class="positive">+{{ fmt(c.amount) }} {{c.currency}}</strong></div></template>
+            </section>
+            <section class="panel">
+              <div class="panel-heading"><h2>{{ t("Recent transactions") }}</h2><button class="quiet" @click="go('Transactions')">{{ t("See all →") }}</button></div>
+              <div v-for="g in groupByDay(visibleEntries.slice(0,8))" :key="g.date" class="day-group">
+                <span class="day-label">{{ dayLabel(g.date) }}</span>
+                <div v-for="e in g.items" :key="e.id" class="tx-row"><span class="avatar" :style="{background:e.view.direction==='transfer'?'#64748b':tint(e.view.category)}">{{ e.view.direction==='transfer' ? '⇄' : initials(e.view.category) }}</span><span class="tx-main">{{e.description}}<small>{{ t(e.view.category) }}<template v-if="e.view.account"> · {{e.view.account}}</template></small></span><strong :class="e.view.direction">{{ signed(e.view) }}{{ fmt(e.view.amount) }} <small>{{e.view.currency}}</small></strong></div>
+              </div>
+              <p v-if="!entries.length" class="muted">{{ t("No transactions yet.") }}</p>
+            </section>
+            <section class="panel" v-if="forecast?.items?.length">
+              <div class="panel-heading"><h2>{{ t("Coming up") }}</h2><button class="quiet" @click="go('Obligations')">{{ t("Installments →") }}</button></div>
+              <div v-for="(item,index) in forecast.items.slice(0,6)" :key="index" class="tx-row compact"><span class="avatar soft" aria-hidden="true">◷</span><span class="tx-main">{{item.name}}<small>{{ t(item.source) }} · {{item.date || period}}</small></span><strong>{{ fmt(item.amount) }} <small>{{item.currency}}</small></strong></div>
+            </section>
+          </div>
         </div>
-        <div v-if="page==='Accounts'"><section class="panel"><h2>{{ t("Add an account") }}</h2><p>{{ t("Assets include cash, bank accounts and receivables. Liabilities include cards, loans and payables. Use expense and income accounts for categories.") }}</p><form @submit.prevent="createAccount" class="form-grid"><label>{{ t("Name") }}<input :disabled="busy" v-model="accountForm.name" required maxlength="120"></label><label>{{ t("Type") }}<select :disabled="busy" :aria-label="t('Type')" v-model="accountForm.account_type"><option v-for="type in ['asset','liability','expense','income','equity']" :value="type" :key="type">{{ t(type) }}</option></select></label><label>{{ t("Currency") }}<input :disabled="busy" v-model="accountForm.currency" required maxlength="3"></label><button :disabled="busy">{{ t("Add account") }}</button></form></section><section class="panel"><h2>{{ t("Your accounts") }}</h2><div v-for="a in accounts" :key="a.id" class="balance-row"><span>{{a.name}}<small>{{ t(a.account_type) }} · {{a.currency}}</small></span><button v-if="a.account_type==='liability'" class="quiet" @click="cardId=a.id;page='Cards & statements'">{{ t(a.card_calendar?'Edit card dates':'Set up card dates') }} →</button></div><p v-if="!accounts.length">{{ t("No accounts yet.") }}</p></section></div>
+        <div v-if="page==='Accounts'">
+          <section class="account-grid">
+            <article v-for="a in ownAccounts" :key="a.id" class="account-card" :class="a.account_type==='liability' ? 'debt' : 'asset'">
+              <span class="account-name">{{a.name}}</span>
+              <small>{{ t(a.account_type==='liability' ? (a.card_calendar ? 'Credit card' : 'Loan / debt') : 'Bank or cash') }} · {{a.currency}}</small>
+              <strong>{{ balanceOf(a.id) ? fmt(balanceOf(a.id).amount) : '—' }}</strong>
+              <button v-if="a.account_type==='liability'" class="card-link" @click="cardId=a.id;go('Cards & statements')">{{ t(a.card_calendar?'Edit card dates':'Set up card dates') }} →</button>
+            </article>
+          </section>
+          <div class="home-grid">
+            <section class="panel">
+              <h2>{{ t("Add an account or category") }}</h2>
+              <form @submit.prevent="addAccount">
+                <div class="kind-picker"><button v-for="k in accountKinds.filter(k=>k.value!=='equity')" :key="k.value" type="button" class="chip" :class="{active:newAccount.kind===k.value}" @click="newAccount.kind=k.value">{{ t(k.label) }}</button></div>
+                <div class="form-grid"><label>{{ t("Name") }}<input :disabled="busy" v-model="newAccount.name" required maxlength="120" :placeholder="t(newAccount.kind==='expense'?'e.g. Groceries':newAccount.kind==='income'?'e.g. Salary':newAccount.kind==='card'?'e.g. Bonus card':'e.g. Main account')"></label><button :disabled="busy">{{ t("Add") }}</button></div>
+                <button type="button" class="quiet" @click="newAccount.kind='equity'">{{ t("Need opening balances? Add an opening balance account") }}</button>
+                <p v-if="newAccount.kind==='equity'" class="muted">{{ t("Import rows with this account as the category to set where each account started.") }}</p>
+              </form>
+            </section>
+            <section class="panel">
+              <h2>{{ t("Categories") }}</h2>
+              <h3>{{ t("Spending") }}</h3>
+              <div class="tag-cloud"><span v-for="c in categories.filter(c=>c.account_type==='expense')" :key="c.id" class="tag"><i :style="{background:tint(c.name)}"></i>{{c.name}}</span></div>
+              <h3>{{ t("Income") }}</h3>
+              <div class="tag-cloud"><span v-for="c in categories.filter(c=>c.account_type==='income')" :key="c.id" class="tag"><i :style="{background:tint(c.name)}"></i>{{c.name}}</span></div>
+              <p v-if="!categories.length" class="muted">{{ t("No categories yet.") }}</p>
+            </section>
+          </div>
+          <details class="panel"><summary>{{ t("Books") }}</summary>
+            <p>{{ t("Keep personal and business activity in separate books. You name the books and accounts.") }}</p>
+            <form @submit.prevent="createBook" class="form-grid"><label>{{ t("Name") }}<input :disabled="busy" v-model="bookForm.name" required maxlength="120" :placeholder="t('Name your book')"></label><label>{{ t("Purpose") }}<select :disabled="busy" :aria-label="t('Purpose')" v-model="bookForm.kind"><option value="personal">{{ t("Personal") }}</option><option value="business">{{ t("Freelance / business") }}</option></select></label><label>{{ t("Currency") }}<input :disabled="busy" v-model="bookForm.currency" required maxlength="3"></label><label>{{ t("Timezone") }}<input :disabled="busy" v-model="bookForm.timezone" required></label><button :disabled="busy">{{ t("Create book") }}</button></form>
+          </details>
+        </div>
+        <div v-if="page==='Transactions'" class="tx-page">
+          <section class="panel quick">
+            <div class="segmented" role="tablist" :aria-label="t('Transaction type')">
+              <button v-for="m in [['out','Spending'],['in','Earning'],['transfer','Transfer']]" :key="m[0]" role="tab" :aria-selected="quick.mode===m[0]" :class="{active:quick.mode===m[0]}" type="button" @click="quick.mode=m[0]">{{ t(m[1]) }}</button>
+            </div>
+            <form @submit.prevent="submitQuick">
+              <label class="amount-field">{{ t("Amount") }}<span><input :disabled="busy" v-model="quick.amount" inputmode="decimal" required :placeholder="language==='tr' ? '0,00' : '0.00'" :aria-label="t('Amount')"><em>{{currency}}</em></span></label>
+              <div class="form-grid">
+                <label>{{ t("Description") }}<input :disabled="busy" v-model="quick.description" required maxlength="500" :placeholder="t(quick.mode==='out'?'e.g. Groceries at Migros':quick.mode==='in'?'e.g. December salary':'e.g. Card payment')"></label>
+                <label>{{ t(quick.mode==='transfer' ? 'From' : quick.mode==='in' ? 'Into account' : 'Paid with') }}<select :disabled="busy" v-model="quick.account" required :aria-label="t('Account')"><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in ownAccounts.filter(a=>quick.mode!=='in' || a.account_type==='asset')" :key="a.id" :value="a.id">{{a.name}}</option></select></label>
+                <label v-if="quick.mode!=='transfer'">{{ t("Category") }}<select :disabled="busy" v-model="quick.category" required :aria-label="t('Category')"><option value="" disabled>{{ t("Select category") }}</option><option v-for="c in categories.filter(c=>c.account_type===(quick.mode==='out'?'expense':'income'))" :key="c.id" :value="c.id">{{c.name}}</option></select></label>
+                <label v-else>{{ t("To") }}<select :disabled="busy" v-model="quick.to" required :aria-label="t('To')"><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in ownAccounts.filter(a=>a.id!==quick.account)" :key="a.id" :value="a.id">{{a.name}}</option></select></label>
+                <label>{{ t("Date") }}<input :disabled="busy" v-model="quick.date" type="date" :max="localDate()" required></label>
+                <label v-if="quickIsCard">{{ t("Installments") }}<input :disabled="busy" v-model.number="quick.installments" type="number" min="1" max="600" required></label>
+              </div>
+              <div class="quick-actions"><button :disabled="busy">{{ t("Save") }}</button><button v-if="!categories.length" type="button" class="quiet" @click="go('Accounts')">{{ t("Add categories first →") }}</button></div>
+            </form>
+          </section>
+          <section class="panel">
+            <div class="list-tools"><input v-model="txSearch" type="search" :placeholder="t('Search transactions')" :aria-label="t('Search transactions')"><div class="chips"><button v-for="f in [['all','All'],['out','Money out'],['in','Money in'],['transfer','Transfers']]" :key="f[0]" type="button" class="chip" :class="{active:txFilter===f[0]}" @click="txFilter=f[0]">{{ t(f[1]) }}</button></div></div>
+            <div v-for="g in groupByDay(visibleEntries)" :key="g.date" class="day-group">
+              <span class="day-label">{{ dayLabel(g.date) }}</span>
+              <div v-for="e in g.items" :key="e.id" class="tx-item">
+                <button type="button" class="tx-row clickable" :aria-expanded="expanded===e.id" @click="expanded = expanded===e.id ? '' : e.id"><span class="avatar" :style="{background:e.view.direction==='transfer'?'#64748b':tint(e.view.category)}">{{ e.view.direction==='transfer' ? '⇄' : initials(e.view.category) }}</span><span class="tx-main">{{e.description}}<small>{{ e.view.direction==='transfer' ? e.view.account+' → '+e.view.category : t(e.view.category)+(e.view.account?' · '+e.view.account:'') }}<template v-if="e.reverses_id"> · {{ t("Correction") }}</template></small></span><strong :class="e.view.direction">{{ signed(e.view) }}{{ fmt(e.view.amount) }} <small>{{e.view.currency}}</small></strong></button>
+                <div v-if="expanded===e.id" class="tx-detail">
+                  <span>{{ t("Recorded by") }} {{e.actor}}<template v-if="e.booked_on!==e.occurred_on"> · {{ t("Bank date") }} {{e.booked_on}}</template></span>
+                  <form v-if="!e.reverses_id && reversal.id===e.id" @submit.prevent="reverse" class="form-grid"><label>{{ t("Reason") }}<input :disabled="busy" v-model="reversal.reason" required></label><label>{{ t("Correction date") }}<input :disabled="busy" v-model="reversal.occurred_on" type="date" required></label><button :disabled="busy">{{ t("Undo transaction") }}</button><button type="button" class="quiet" @click="reversal.id=''">{{ t("Cancel") }}</button></form>
+                  <button v-else-if="!e.reverses_id" class="secondary small" @click="reversal.id=e.id">{{ t("Undo…") }}</button>
+                </div>
+              </div>
+            </div>
+            <p v-if="!visibleEntries.length" class="muted">{{ t(entries.length ? 'No matching transactions.' : 'No transactions yet.') }}</p>
+            <button v-if="eventCursor" class="secondary" @click="moreEvents" :disabled="busy">{{ t("Load more") }}</button>
+          </section>
+        </div>
         <div v-if="page==='Journal'"><section class="panel"><h2>{{ t("Record an occurrence") }}</h2><p>{{ t("Card purchases recognise the full expense once. Installments appear on the statement; payments reduce debt.") }}</p><form @submit.prevent="post"><div class="form-grid"><label>{{ t("Operation") }}<select :disabled="busy" :aria-label="t('Operation')" v-model="tx.kind"><option v-for="k in ['expense','income','card_purchase','transfer','debt_payment','refund','invoice','bill','invoice_payment','bill_payment','credit_note','loan_disbursement','opening','journal','fx','reimbursement']" :value="k" :key="k">{{ t(k.replaceAll('_',' ')) }}</option></select></label><label>{{ t("Description") }}<input :disabled="busy" v-model="tx.description" required maxlength="500"></label><label>{{ t("Occurrence date") }}<input :disabled="busy" v-model="tx.occurred_on" type="date" :max="localDate()" required></label><label>{{ t("Bank booking date (optional)") }}<input :disabled="busy" v-model="tx.booked_on" type="date" :max="localDate()"></label><label v-if="advanced && tx.kind!=='card_purchase'">{{ t("Printed statement date (optional)") }}<input :disabled="busy" v-model="tx.billed_on" type="date"></label></div>
           <label class="checkbox"><input :disabled="busy" v-model="advanced" type="checkbox"> {{ t("Multiple journal lines / tax / FX") }}</label><div v-if="!advanced" class="form-grid"><label>{{ t("Amount") }}<input :disabled="busy" v-model="tx.amount" inputmode="decimal" required :placeholder="language==='tr' ? '0,00' : '0.00'"></label><label>{{ t("Debit account") }}<select :disabled="busy" :aria-label="t('Debit account')" v-model="tx.debit" required><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in sameCurrencyAccounts" :value="a.id" :key="a.id">{{a.name}} · {{ t(a.account_type) }} · {{a.currency}}</option></select></label><label>{{ t("Credit account") }}<select :disabled="busy" :aria-label="t('Credit account')" v-model="tx.credit" required><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in sameCurrencyAccounts" :value="a.id" :key="a.id">{{a.name}} · {{ t(a.account_type) }} · {{a.currency}}</option></select></label></div>
           <div v-else><div v-for="(line,index) in lines" :key="index" class="form-grid"><label>{{ t("Account") }}<select :disabled="busy" :aria-label="t('Account')" v-model="line.account_id" required><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in accounts" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Side") }}<select :disabled="busy" :aria-label="t('Side')" v-model="line.side"><option>{{ t("debit") }}</option><option>{{ t("credit") }}</option></select></label><label>{{ t("Amount") }}<input :disabled="busy" v-model="line.amount" inputmode="decimal" required></label><button v-if="lines.length>2" class="quiet" type="button" @click="lines.splice(index,1)">{{ t("Remove line") }}</button></div><button class="quiet" type="button" @click="lines.push({account_id:'',side:'debit',amount:''})">{{ t("+ Add line") }}</button><p>{{ t("Balance debits and credits in every currency. Supply actual FX clearing and tax accounts; rates are never invented.") }}</p></div>
@@ -247,7 +493,7 @@ onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).config
           <template v-if="statement"><div class="stats"><article><span>{{ t("Billed balance ·") }} {{statement.currency}}</span><strong>{{ fmt(statement.closing_billed_balance) }}</strong><small>{{ t("Closing") }} {{statement.closes_on}}</small></article><article><span>{{ t("Total card principal") }}</span><strong>{{ fmt(statement.total_principal_balance) }}</strong><small>{{ t("Unbilled principal:") }} {{ fmt(statement.unbilled_principal) }} {{statement.currency}}</small></article><article class="accent"><span>{{ t("Payment due") }}</span><strong class="date-stat">{{statement.due_on}}</strong><small>{{ t("Minimum:") }} {{statement.minimum_due === null ? t('Not supplied') : fmt(statement.minimum_due)}}</small></article></div><section class="panel"><h2>{{ t("Statement ·") }} {{period}}</h2><p>{{statement.opens_after}} {{ t("(exclusive) →") }} {{statement.closes_on}} {{ t("(inclusive) ·") }} {{ t(statement.status) }}</p><div v-for="(l,index) in statement.lines" :key="index" class="balance-row"><span>{{l.description}}<small>{{l.date}} · {{ t(l.kind) }}</small></span><strong>{{ fmt(l.amount) }} {{statement.currency}}</strong></div><p v-if="!statement.lines.length">{{ t("No known bookings in this cycle.") }}</p></section><section class="panel"><h2>{{ t("Dates printed on this statement") }}</h2><p>{{ t("Record bank-specific changes and figures for this month. A difference remains visible until you resolve it; a matching total alone does not prove reconciliation.") }}</p><form @submit.prevent="saveStatement"><div class="form-grid"><label>{{ t("Previous close") }}<input :disabled="busy" v-model="statementForm.opens_after" type="date" required></label><label>{{ t("Statement closes") }}<input :disabled="busy" v-model="statementForm.closes_on" type="date" required></label><label>{{ t("Payment due") }}<input :disabled="busy" v-model="statementForm.due_on" type="date" required></label><label>{{ t("Bank statement balance") }}<input :disabled="busy" v-model="statementForm.stated_balance" inputmode="decimal" :placeholder="t('Optional')"></label><label>{{ t("Minimum payment") }}<input :disabled="busy" v-model="statementForm.minimum_due" inputmode="decimal" :placeholder="t('Optional')"></label></div><p v-if="statement.difference!==null">{{ t("Calculated − bank:") }} <strong>{{ fmt(statement.difference) }} {{statement.currency}}</strong></p><button :disabled="busy">{{ t("Save statement details") }}</button></form></section></template></div>
         <div v-if="page==='Obligations'"><section v-if="paymentItem" class="panel"><h2>{{ t("Pay / receive ·") }} {{paymentItem.description}}</h2><form @submit.prevent="pay" class="form-grid"><label>{{ t("Bank / cash account") }}<select :disabled="busy" :aria-label="t('Bank / cash account')" v-model="paymentBank" required><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='asset'&&a.currency===paymentItem.currency)" :key="a.id" :value="a.id">{{a.name}}</option></select></label><label>{{ t("Amount") }}<input :disabled="busy" v-model="paymentAmount" required inputmode="decimal"></label><label>{{ t("Payment date") }}<input :disabled="busy" v-model="paymentDate" type="date" required></label><button :disabled="busy">{{ t("Record actual payment") }}</button><button type="button" class="quiet" @click="paymentItem=null">{{ t("Cancel") }}</button></form></section><section class="panel"><h2>{{ t("Installments, receivables & payables") }}</h2><p>{{ t("Scheduled amounts are commitments. They become payments only when you record an actual transfer.") }}</p><div class="table-scroll"><table><thead><tr><th>{{ t("Occurrence") }}</th><th>{{ t("Due") }}</th><th>{{ t("Amount") }}</th><th>{{ t("Remaining") }}</th><th>{{ t("Status") }}</th><th></th></tr></thead><tbody><tr v-for="s in schedules" :key="s.id"><td>{{s.description}}<small>{{ t("Installment") }} {{s.sequence}}<template v-if="s.statement_on"> {{ t("· Statement") }} {{s.statement_on}}</template></small></td><td>{{s.due_on}}</td><td>{{ fmt(s.amount) }} {{s.currency}}</td><td>{{ fmt(s.remaining) }} {{s.currency}}</td><td><span class="badge">{{ t(s.status) }}</span></td><td><button v-if="['scheduled','partial'].includes(s.status)" class="quiet" @click="selectPayment(s)">{{ t("Record payment") }}</button></td></tr></tbody></table></div><p v-if="!schedules.length">{{ t("No scheduled obligations.") }}</p><button v-if="scheduleCursor" class="secondary" @click="moreSchedules" :disabled="busy">{{ t("Load more") }}</button></section></div>
         <div v-if="page==='Plans'"><section class="panel"><h2>{{ t("Set a budget, recurring estimate or goal") }}</h2><p>{{ t("Plans never silently create posted transactions. Recurring estimates follow your selected frequency and anchor date.") }}</p><form @submit.prevent="addPlan" class="form-grid"><label>{{ t("Type") }}<select :disabled="busy" :aria-label="t('Type')" v-model="planForm.kind"><option>{{ t("budget") }}</option><option>{{ t("recurring") }}</option><option>{{ t("goal") }}</option></select></label><label v-if="planForm.kind==='recurring'">{{ t("Frequency") }}<select :disabled="busy" :aria-label="t('Frequency')" v-model="planForm.frequency"><option>{{ t("monthly") }}</option><option>{{ t("weekly") }}</option><option>{{ t("annual") }}</option></select></label><label>{{ t("Name") }}<input :disabled="busy" v-model="planForm.name" required></label><label>{{ t("Account") }}<select :disabled="busy" :aria-label="t('Account')" v-model="planForm.account_id" required><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in accounts" :key="a.id" :value="a.id">{{a.name}} · {{ t(a.account_type) }}</option></select></label><label>{{ t("Amount") }}<input :disabled="busy" v-model="planForm.amount" inputmode="decimal" required></label><label>{{ t("Starts") }}<input :disabled="busy" v-model="planForm.starts_on" type="date" required></label><label>{{ t("Ends (optional)") }}<input :disabled="busy" v-model="planForm.ends_on" type="date"></label><button :disabled="busy">{{ t("Save plan") }}</button></form></section><section class="panel"><h2>{{ t("Your plans") }}</h2><div v-for="p in plans" :key="p.id" class="balance-row"><span>{{p.name}}<small>{{ t(p.kind) }} · {{ fmt(p.amount) }} {{p.currency}} · {{ t(p.active?'active':'paused') }}</small></span><button class="quiet" @click="togglePlan(p)" :disabled="busy">{{ t(p.active?'Pause':'Resume') }}</button></div></section><section class="panel"><h2>{{ t("Forecast & budget comparison ·") }} {{period}}</h2><div v-for="(f,index) in forecast?.items" :key="index" class="balance-row"><span>{{f.name}}<small>{{ t(f.source) }} · {{f.date || period}}</small></span><strong>{{ fmt(f.amount) }} {{f.currency}}<small v-if="f.actual!==undefined">{{ t("Actual") }} {{ fmt(f.actual) }} {{ t("· Remaining") }} {{ fmt(f.remaining) }}</small></strong></div></section></div>
-        <div v-if="page==='Import & history'"><section class="panel"><h2>{{ t("Import mapped CSV") }}</h2><p>{{ t("Choose a CSV file exported from your spreadsheet, or start from the template. Required columns: date, description, kind, amount, debit_account, credit_account, event_ref. Optional: currency (defaults to the book currency), installments, booked_on, billed_on, first_due_on, document_number, party. Account names must match your book exactly; event_ref is a stable ID for each row, unique within this book.") }}</p><p>{{ t("kind is one of: expense, income, transfer, card_purchase, debt_payment, loan_disbursement, refund, invoice, bill, invoice_payment, bill_payment, credit_note, reimbursement. Amounts like 1.250,50 or 1250.50 and dates like 15.08.2026 or 2026-08-15 are accepted; comma, semicolon or tab separated.") }}</p><div class="file-row"><label class="file-pick">{{ t("Choose CSV file") }}<input :disabled="busy" type="file" accept=".csv,.txt,text/csv" @change="chooseImportFile"></label><button type="button" class="secondary" @click="downloadImportTemplate" :disabled="busy">{{ t("Download template") }}</button><span v-if="csvFileName" class="file-name">{{csvFileName}}</span></div><form @submit.prevent="importCsv"><label>{{ t("CSV contents (from the file, or paste)") }}<textarea :disabled="busy" v-model="csvText" rows="8" required spellcheck="false"></textarea></label><button :disabled="busy">{{ t("Import") }}</button></form></section><section class="panel"><h2>{{ t("Preserved financial history") }}</h2><p>{{ t("Historical markdown and prototype records remain intact. They are excluded from these books until mapped to evidenced accounts and occurrences.") }}</p><button class="secondary" @click="loadLegacy" :disabled="busy">{{ t("Inspect historical sources") }}</button><details v-for="l in legacy" :key="l.source"><summary>{{l.source}}<small>{{l.disposition}}</small></summary><pre>{{l.original}}</pre></details></section></div>
+        <div v-if="page==='Import & history'"><section class="panel"><h2>{{ t("Import transactions") }}</h2><p>{{ t("Import your bank or card history from a spreadsheet. Download the template, fill one row per transaction, then choose the file.") }}</p><div class="format-guide"><div><code>date</code><span>{{ t("15.08.2026 or 2026-08-15") }}</span></div><div><code>description</code><span>{{ t("What it was") }}</span></div><div><code>amount</code><span>{{ t("Minus for money out (-1.250,50), plus for money in") }}</span></div><div><code>account</code><span>{{ t("Your bank, cash or card account") }}</span></div><div><code>category</code><span>{{ t("A spending or income category, or another of your accounts for transfers and card payments") }}</span></div><div><code>installments</code><span>{{ t("Optional, for card purchases") }}</span></div></div><p class="muted">{{ t("Names must match your accounts and categories. Importing the same file again does not record anything twice.") }}</p><div class="file-row"><label class="file-pick">{{ t("Choose CSV file") }}<input :disabled="busy" type="file" accept=".csv,.txt,text/csv" @change="chooseImportFile"></label><button type="button" class="secondary" @click="downloadImportTemplate" :disabled="busy">{{ t("Download template") }}</button><span v-if="csvFileName" class="file-name">{{csvFileName}}</span></div><form @submit.prevent="importCsv"><label>{{ t("CSV contents (from the file, or paste)") }}<textarea :disabled="busy" v-model="csvText" rows="8" required spellcheck="false"></textarea></label><button :disabled="busy">{{ t("Import") }}</button></form></section><details class="panel"><summary>{{ t("Preserved financial history") }}</summary><p>{{ t("Historical markdown and prototype records remain intact. They are excluded from these books until mapped to evidenced accounts and occurrences.") }}</p><button class="secondary" @click="loadLegacy" :disabled="busy">{{ t("Inspect historical sources") }}</button><details v-for="l in legacy" :key="l.source"><summary>{{l.source}}<small>{{l.disposition}}</small></summary><pre>{{l.original}}</pre></details></details></div>
         <div v-if="page==='Investments'">
           <section class="panel"><h2>{{ t("Acquire a cost lot") }}</h2><p>{{ t("Supply the actual quantity and native-currency cost from your broker. Create separate holding and cash asset accounts; record currency conversion separately.") }}</p><form @submit.prevent="buyInvestment"><div class="form-grid"><label>{{ t("Holding account") }}<select :disabled="busy" :aria-label="t('Holding account')" v-model="investment.holding_account_id" required><option value="" disabled>{{ t("Select asset") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='asset')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Cash account") }}<select :disabled="busy" :aria-label="t('Investment cash account')" v-model="investment.cash_account_id" required><option value="" disabled>{{ t("Select asset") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='asset')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Instrument / symbol") }}<input :disabled="busy" v-model="investment.instrument" required maxlength="120"></label><label>{{ t("Quantity") }}<input :disabled="busy" v-model="investment.quantity" inputmode="decimal" required></label><label>{{ t("Quantity decimal places") }}<input :disabled="busy" v-model.number="investment.unit_scale" type="number" min="0" max="8" required></label><label>{{ t("Purchase cost") }}<input :disabled="busy" v-model="investment.cost" inputmode="decimal" required></label><label>{{ t("Fee") }}<input :disabled="busy" v-model="investment.fee" inputmode="decimal" required></label><label>{{ t("Fee treatment") }}<select :disabled="busy" :aria-label="t('Fee treatment')" v-model="investment.fee_treatment"><option value="capitalize">{{ t("Add to cost basis") }}</option><option value="expense">{{ t("Expense separately") }}</option></select></label><label>{{ t("Fee expense account") }}<select :disabled="busy" :aria-label="t('Investment fee expense account')" v-model="investment.fee_account_id"><option value="">{{ t("Not needed if capitalized / zero") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='expense')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Acquisition date") }}<input :disabled="busy" v-model="investment.occurred_on" type="date" :max="localDate()" required></label></div><button :disabled="busy">{{ t("Record acquisition") }}</button></form></section>
           <section class="panel"><h2>{{ t("Sell from a specific lot") }}</h2><p>{{ t("You select the lot. Partial sales consume cost proportionally, with any remaining fraction carried to the final sale. Gains, losses and fees use your selected accounts.") }}</p><form @submit.prevent="sellInvestment"><div class="form-grid"><label>{{ t("Cost lot") }}<select :disabled="busy" :aria-label="t('Cost lot')" v-model="sale.lot_id" required><option value="" disabled>{{ t("Select lot") }}</option><option v-for="l in positions.lots" :key="l.id" :value="l.id">{{l.instrument}} · {{ fmt(l.quantity) }} · {{ fmt(l.cost) }} {{l.currency}} · {{l.id.slice(0,8)}}</option></select></label><label>{{ t("Cash account") }}<select :disabled="busy" :aria-label="t('Sale cash account')" v-model="sale.cash_account_id" required><option value="" disabled>{{ t("Select asset") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='asset')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Gain income account") }}<select :disabled="busy" :aria-label="t('Gain income account')" v-model="sale.gain_account_id" required><option value="" disabled>{{ t("Select income") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='income')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Loss expense account") }}<select :disabled="busy" :aria-label="t('Loss expense account')" v-model="sale.loss_account_id" required><option value="" disabled>{{ t("Select expense") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='expense')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Quantity sold") }}<input :disabled="busy" v-model="sale.quantity" inputmode="decimal" required></label><label>{{ t("Gross proceeds") }}<input :disabled="busy" v-model="sale.proceeds" inputmode="decimal" required></label><label>{{ t("Fee") }}<input :disabled="busy" v-model="sale.fee" inputmode="decimal" required></label><label>{{ t("Fee expense account") }}<select :disabled="busy" :aria-label="t('Sale fee expense account')" v-model="sale.fee_account_id"><option value="">{{ t("Not needed if zero") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='expense')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Sale date") }}<input :disabled="busy" v-model="sale.occurred_on" type="date" :max="localDate()" required></label></div><button :disabled="busy">{{ t("Record disposal") }}</button></form></section>
@@ -255,7 +501,7 @@ onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).config
           <section class="panel"><h2>{{ t("Record a dated market value") }}</h2><p>{{ t("Enter the total market value of all units of one instrument in its holding account. Solus records the observation separately; it never guesses a quote or books unrealized gains as income.") }}</p><form @submit.prevent="saveValuation" class="form-grid"><label>{{ t("Holding account") }}<select :disabled="busy" :aria-label="t('Valuation holding account')" v-model="valuation.account_id" required><option value="" disabled>{{ t("Select asset") }}</option><option v-for="a in accounts.filter(a=>a.account_type==='asset')" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Instrument") }}<input :disabled="busy" v-model="valuation.instrument" required></label><label>{{ t("Observed date") }}<input :disabled="busy" v-model="valuation.as_of" type="date" required :max="localDate()"></label><label>{{ t("Total market value") }}<input :disabled="busy" v-model="valuation.value" inputmode="decimal" required></label><button :disabled="busy">{{ t("Save valuation") }}</button></form><div v-for="(v,index) in positions.valuations" :key="index" class="balance-row"><span>{{v.instrument}}<small>{{v.as_of}} · {{ t(v.status) }}</small></span><strong>{{ fmt(v.value) }} {{v.currency}}<small>{{ t("Unrealized at valuation") }} {{v.unrealized_at_valuation === null ? t('needs review') : fmt(v.unrealized_at_valuation)}}</small></strong></div></section>
         </div>
         <div v-if="page==='Reports'"><BookPosition :report="business" :t="t" :fmt="fmt" /><details class="panel"><summary>{{ t("Technical ledger totals") }}</summary><section class="panel"><h2>{{ t("Raw bookkeeping totals ·") }} {{period}}</h2><p>{{ t("These totals include incomplete migration offsets. Zero difference proves balanced entries, not a complete or correctly classified financial position.") }}</p><div v-for="(sheet,currency) in business?.balance_sheet" :key="currency"><h3>{{currency}}</h3><div v-for="(value,name) in sheet" :key="name" class="balance-row"><span>{{ t(name.replaceAll('_',' ')) }}</span><strong>{{ fmt(value) }}</strong></div></div></section></details><section class="panel"><h2>{{ t("Receivable & payable aging") }}</h2><p>{{ t("Open invoice and bill obligations at month end, after payments and credit notes.") }}</p><div class="table-scroll"><table><thead><tr><th>{{ t("Document") }}</th><th>{{ t("Type") }}</th><th>{{ t("Due") }}</th><th>{{ t("Remaining") }}</th><th>{{ t("Age") }}</th></tr></thead><tbody><tr v-for="(a,index) in business?.aging" :key="index"><td>{{a.description}}<small>{{a.document?.number}} · {{a.document?.party}}</small></td><td>{{ t(a.kind) }}</td><td>{{a.due_on}}</td><td>{{ fmt(a.remaining) }} {{a.currency}}</td><td>{{ t(a.bucket) }} {{ t("days") }}</td></tr></tbody></table></div><p v-if="!business?.aging?.length">{{ t("No open dated receivables or payables.") }}</p></section><section class="panel"><h2>{{ t("Reconciliation history") }}</h2><div v-for="r in reconciliations" :key="r.id" class="balance-row"><span>{{accounts.find(a=>a.id===r.account_id)?.name}}<small>{{r.opens_after}} → {{r.closes_on}}</small></span><strong>{{ t(r.status) }}</strong></div><p v-if="!reconciliations.length">{{ t("No statements reconciled yet.") }}</p></section></div>
-        <section v-if="page==='Import & history'" class="panel"><h2>{{ t("Reconcile a bank or card statement") }}</h2><p>{{ t("CSV headers: date,description,amount,event_ref. Positive values increase your asset or card debt; negative values decrease it. This process links existing entries automatically and never posts another copy.") }}</p><form @submit.prevent="reconcile"><div class="form-grid"><label>{{ t("Account") }}<select :disabled="busy" :aria-label="t('Reconciliation account')" v-model="recon.account_id" required><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in accounts.filter(a=>['asset','liability'].includes(a.account_type))" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Previous close") }}<input :disabled="busy" v-model="recon.opens_after" type="date" required></label><label>{{ t("Statement close") }}<input :disabled="busy" v-model="recon.closes_on" type="date" required></label><label>{{ t("Bank opening balance") }}<input :disabled="busy" v-model="recon.opening_balance" inputmode="decimal" required></label><label>{{ t("Bank closing balance") }}<input :disabled="busy" v-model="recon.closing_balance" inputmode="decimal" required></label></div><div class="file-row"><label class="file-pick">{{ t("Choose statement CSV") }}<input :disabled="busy" type="file" accept=".csv,.txt,text/csv" @change="chooseStatementFile"></label><button type="button" class="secondary" @click="downloadStatementTemplate" :disabled="busy">{{ t("Download template") }}</button><span v-if="statementFileName" class="file-name">{{statementFileName}}</span></div><label>{{ t("Statement rows") }}<textarea :disabled="busy" v-model="recon.original" rows="6" required></textarea></label><button :disabled="busy">{{ t("Reconcile statement") }}</button></form></section>
+        <details v-if="page==='Import & history'" class="panel"><summary>{{ t("Advanced: check a statement against your records") }}</summary><h2>{{ t("Reconcile a bank or card statement") }}</h2><p>{{ t("CSV headers: date,description,amount,event_ref. Positive values increase your asset or card debt; negative values decrease it. This process links existing entries automatically and never posts another copy.") }}</p><form @submit.prevent="reconcile"><div class="form-grid"><label>{{ t("Account") }}<select :disabled="busy" :aria-label="t('Reconciliation account')" v-model="recon.account_id" required><option value="" disabled>{{ t("Select account") }}</option><option v-for="a in accounts.filter(a=>['asset','liability'].includes(a.account_type))" :key="a.id" :value="a.id">{{a.name}} · {{a.currency}}</option></select></label><label>{{ t("Previous close") }}<input :disabled="busy" v-model="recon.opens_after" type="date" required></label><label>{{ t("Statement close") }}<input :disabled="busy" v-model="recon.closes_on" type="date" required></label><label>{{ t("Bank opening balance") }}<input :disabled="busy" v-model="recon.opening_balance" inputmode="decimal" required></label><label>{{ t("Bank closing balance") }}<input :disabled="busy" v-model="recon.closing_balance" inputmode="decimal" required></label></div><div class="file-row"><label class="file-pick">{{ t("Choose statement CSV") }}<input :disabled="busy" type="file" accept=".csv,.txt,text/csv" @change="chooseStatementFile"></label><button type="button" class="secondary" @click="downloadStatementTemplate" :disabled="busy">{{ t("Download template") }}</button><span v-if="statementFileName" class="file-name">{{statementFileName}}</span></div><label>{{ t("Statement rows") }}<textarea :disabled="busy" v-model="recon.original" rows="6" required></textarea></label><button :disabled="busy">{{ t("Reconcile statement") }}</button></form></details>
         <section v-if="page==='Period controls'" class="panel"><h2>{{ t("Close completed periods") }}</h2><p>{{ t("Closed through:") }} <strong>{{ t(book.closed_through || 'No period closed') }}</strong>{{ t(". Revision") }} {{book.revision}}.</p><p>{{ t("Closing blocks new postings and corrections dated on or before the cutoff. Reopening is explicit and leaves an audit receipt.") }}</p><form @submit.prevent="closePeriod()" class="form-grid"><label>{{ t("Close through") }}<input :disabled="busy" v-model="closeDate" type="date" required :max="localDate()"></label><button :disabled="busy">{{ t("Close period") }}</button><button v-if="book.closed_through" type="button" class="secondary" @click="closePeriod(true)" :disabled="busy">{{ t("Reopen periods") }}</button></form></section>
       </template>
       <footer>{{ t("Solus · Exact money. Preserved history.") }} <span>{{ t("Amounts stay in their native currency.") }}</span></footer>

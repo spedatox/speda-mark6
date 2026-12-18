@@ -73,6 +73,7 @@ async def summary(db, user_id, book_id, period):
     first, last = period_bounds(period)
     book = await book_for(db, user_id, book_id)
     aggregate, balances, scales = defaultdict(lambda: defaultdict(int)), defaultdict(int), {}
+    in_period = defaultdict(int)
     # Python integers keep aggregations exact even beyond SQLite SUM's integer range.
     query = select(SolusPosting.amount_minor, SolusAccount.id, SolusAccount.currency,
         SolusAccount.scale, SolusAccount.account_type, SolusEvent.occurred_on).join(SolusAccount, SolusAccount.id == SolusPosting.account_id).join(
@@ -83,12 +84,17 @@ async def summary(db, user_id, book_id, period):
         scales[currency] = scale
         if occurred_on >= first:
             aggregate[currency][account_type] += amount
+            if account_type in {"expense", "income"}:
+                in_period[account_id] += amount
     all_accounts = (await db.execute(select(SolusAccount).where(SolusAccount.book_id == book_id))).scalars().all()
     return {"book_id": book_id, "period": period, "revision": book.revision, "basis": "posted journal / occurrence date",
         "totals": {c: {"expense": money(v["expense"], scales[c]), "income": money(-v["income"], scales[c]),
                        "net_income": money(-v["income"] - v["expense"], scales[c])} for c, v in aggregate.items()},
         "balances": [{"account_id": a.id, "name": a.name, "type": a.account_type, "currency": a.currency,
                       "report_role": a.report_role, "report_note": a.report_note, "amount": money(balances[a.id] * (1 if a.account_type in {"asset", "expense"} else -1), a.scale)} for a in all_accounts],
+        "categories": sorted([{"account_id": a.id, "name": a.name, "type": a.account_type, "currency": a.currency,
+                       "amount": money(in_period[a.id] * (1 if a.account_type == "expense" else -1), a.scale)}
+                      for a in all_accounts if in_period.get(a.id)], key=lambda c: (c["type"], -abs(in_period[c["account_id"]]))),
         "scope": "Posted events only. Installment obligations and forecasts are separate. No currency conversion is implied."}
 
 

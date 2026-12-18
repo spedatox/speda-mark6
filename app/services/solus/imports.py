@@ -7,7 +7,7 @@ import re
 from datetime import date
 from hashlib import sha256
 from sqlalchemy import select
-from app.models.solus_ledger import SolusAccount
+from app.models.solus_ledger import SolusAccount, SolusCardCalendar
 from app.schemas.solus import Post
 from app.services.solus.commands import book_for, SolusError
 from app.services.solus.money import minor, money, currency_scale
@@ -66,15 +66,69 @@ def cell_amount(value, currency, where, *, signed=False):
     return -value if negative else value
 
 
+SIMPLE_REQUIRED = {"date", "description", "amount", "account", "category"}
+SIMPLE_OPTIONAL = {"installments", "currency", "event_ref"}
+
+
+def simple_row(row, where, by_name, carded):
+    """Map a personal-finance row (signed amount, account, category) to the ledger.
+
+    Negative money leaves ``account``; positive money arrives in it. The category
+    is a spending/income category, another own account (a transfer or card
+    payment) or an opening-balance equity account."""
+    account = by_name.get(row["account"].casefold())
+    other = by_name.get(row["category"].casefold())
+    if not account or account.account_type not in {"asset", "liability"}:
+        raise SolusError(f"{where}: account must be one of your bank, cash, card or loan accounts.")
+    if not other or other.id == account.id:
+        raise SolusError(f"{where}: category must be a category or another account in this book.")
+    text = row["amount"].strip()
+    outgoing = text.startswith("-")
+    row["amount"] = text.lstrip("-+ ").strip()
+    target, source = (other, account) if outgoing else (account, other)
+    kind_of = other.account_type
+    if kind_of == "expense":
+        if not outgoing:
+            kind = "refund"
+        elif account.account_type == "liability":
+            if account.id not in carded:
+                raise SolusError(f"{where}: set the statement dates of card {account.name} before importing its spending.")
+            kind = "card_purchase"
+        else:
+            kind = "expense"
+    elif kind_of == "income":
+        if outgoing:
+            raise SolusError(f"{where}: income must be a positive amount.")
+        kind = "income"
+    elif kind_of == "equity":
+        kind = "opening"
+    else:
+        sides = (target.account_type, source.account_type)
+        kind = {("asset", "asset"): "transfer", ("liability", "asset"): "debt_payment",
+                ("asset", "liability"): "loan_disbursement"}.get(sides, "journal")
+    if row.get("installments") and kind != "card_purchase":
+        raise SolusError(f"{where}: installments apply to card spending only.")
+    row.update(kind=kind, debit_account=target.name, credit_account=source.name)
+    return row
+
+
 async def parse_csv(db, user_id, book_id, original):
     book = await book_for(db, user_id, book_id)
     reader = csv_reader(original)
-    required = {"date", "description", "kind", "amount", "debit_account", "credit_account", "event_ref"}
-    optional = {"currency", "installments", "booked_on", "billed_on", "first_due_on", "document_number", "party"}
-    if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames) or not required <= set(reader.fieldnames) or set(reader.fieldnames) - required - optional:
+    found = set(reader.fieldnames or [])
+    simple = "account" in found
+    if simple:
+        required, optional = SIMPLE_REQUIRED, SIMPLE_OPTIONAL
+    else:
+        required = {"date", "description", "kind", "amount", "debit_account", "credit_account", "event_ref"}
+        optional = {"currency", "installments", "booked_on", "billed_on", "first_due_on", "document_number", "party"}
+    if not reader.fieldnames or len(found) != len(reader.fieldnames) or not required <= found or found - required - optional:
         raise SolusError("CSV needs unique headers: " + ", ".join(sorted(required)) + ". Optional: " + ", ".join(sorted(optional)))
-    accounts = {(a.name, a.currency): a.id for a in (await db.execute(select(SolusAccount).where(SolusAccount.book_id == book_id))).scalars()}
-    rows, identities = [], set()
+    book_accounts = list((await db.execute(select(SolusAccount).where(SolusAccount.book_id == book_id))).scalars())
+    accounts = {(a.name, a.currency): a.id for a in book_accounts}
+    by_name = {a.name.casefold(): a for a in book_accounts if not a.closed}
+    carded = set((await db.execute(select(SolusCardCalendar.account_id).where(SolusCardCalendar.book_id == book_id))).scalars())
+    rows, identities, repeats = [], set(), {}
     try:
         for index, row in enumerate(reader, 2):
             if len(rows) >= 500:
@@ -84,6 +138,14 @@ async def parse_csv(db, user_id, book_id, original):
             row = {k: v.strip() for k, v in row.items()}
             if not any(row.values()):
                 continue
+            if simple:
+                row = simple_row(row, f"CSV row {index}", by_name, carded)
+                if not row.get("event_ref"):
+                    # The same line of the same export always gets the same identity,
+                    # so importing a file twice cannot record it twice.
+                    line = "|".join(" ".join(row[k].split()).casefold() for k in ("date", "description", "amount", "account", "category"))
+                    repeats[line] = repeats.get(line, 0) + 1
+                    row["event_ref"] = "row:" + sha256(f"{line}|{repeats[line]}".encode()).hexdigest()[:24]
             if not row["event_ref"] or row["event_ref"] in identities:
                 raise SolusError(f"CSV row {index} needs a unique, stable event_ref.")
             identities.add(row["event_ref"])

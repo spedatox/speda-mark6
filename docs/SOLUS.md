@@ -24,8 +24,8 @@ model call.
   later card repayment does not create another expense.
 - Immutable journals, lines, receipts and original imports. Corrections use
   reversals. Closed periods reject posting; the retained command engine also
-  supports exact cost lots, valuations, statement reconciliation and reviewed CSV
-  imports through the owner interface.
+  supports exact cost lots, valuations, statement reconciliation and CSV imports
+  through the owner interface.
 - Stable occurrence and command identities from the source monetary token.
   Rephrased model descriptions and new tool-call IDs cannot post another occurrence.
   Re-uploading the same receipt retains its original file-hash identity. A conflicting
@@ -79,6 +79,26 @@ surface deliberately disallows arbitrary model-authored journal lines. Advanced
 investment/import/reconciliation entry and reversal commands remain on the owner
 interface; their exact math is in the retained engine. This distinction is not a
 claim that every old agent write operation has been restored.
+
+## Owner interface
+
+The browser app is a personal-finance view over the ledger, not an accounting
+console. Home shows the total balance (bank and cash minus card and loan debt),
+the month's money in and out, account cards, spending by category and recent
+transactions. Quick entry asks for spending, income or a transfer; the posting
+sides and kind follow from the chosen accounts, as in Sentinel's capture. Journal,
+card dates, obligations, investments, reports and period closing sit under
+Advanced.
+
+CSV import accepts a simple format: `date, description, amount, account,
+category[, installments, currency, event_ref]`. A negative amount leaves
+`account`; a positive one arrives. The category is a spending or income
+category, another own account (transfer, card payment, loan) or an equity
+account (opening balance). Spending on a card needs its statement dates first.
+Without `event_ref`, a row's identity is its content plus its repeat count in
+the file, so re-importing a file records nothing twice. The detailed format
+(`kind, debit_account, credit_account, event_ref`) is still accepted. Files may
+be comma, semicolon or tab separated, with Turkish or English amounts and dates.
 
 ## Browser and deployment
 
