@@ -57,6 +57,13 @@ async def calendar_rule(db, account_id, period, cache=None):
 
 
 async def card_cycle(db, account_id, close, cache=None):
+    # A cycle depends only on the card and the closing month; reports ask for
+    # the same few months thousands of times, so compute each one once.
+    return await cached_read(cache, ("cycle", account_id, close.year, close.month),
+        lambda: compute_card_cycle(db, account_id, close, cache))
+
+
+async def compute_card_cycle(db, account_id, close, cache=None):
     async def statement_for(period):
         return await db.scalar(select(SolusCardStatement).where(
             SolusCardStatement.account_id == account_id, SolusCardStatement.period == period))

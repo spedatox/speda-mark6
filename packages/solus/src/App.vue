@@ -60,27 +60,49 @@ async function loadBooks() {
   if (!bookId.value && books.value.length) bookId.value = (books.value.find(b=>b.revision>0) || books.value[0]).id
   if (bookId.value) await loadBook()
 }
+// Each screen loads only the reports it shows; the rest load when it is opened.
+const pageNeeds = {
+  'Overview':['forecast','business'], 'Accounts':['business'], 'Settings':['business'], 'Plans':['plans','forecast'],
+  'Reports':['business','reconciliations'], 'Journal':['schedules'], 'Obligations':['schedules'],
+  'Cards & statements':['schedules','statement'], 'Investments':['positions'],
+}
+let loadedReports = new Set()
+const reportLoaders = {
+  forecast: async prefix => { forecast.value = await api.read(prefix+`/forecast?period=${period.value}`) },
+  business: async prefix => { business.value = await api.read(prefix+`/business?period=${period.value}`) },
+  plans: async prefix => { plans.value = await api.read(prefix+'/plans') },
+  reconciliations: async prefix => { reconciliations.value = await api.read(prefix+'/reconciliations') },
+  positions: async prefix => { positions.value = await api.read(prefix+`/positions?period=${period.value}`) },
+  schedules: async prefix => { const o = await api.read(prefix+'/schedules'); schedules.value = o.items; scheduleCursor.value = o.next_cursor },
+  statement: async () => { if (card.value?.card_calendar) await loadStatement(); else statement.value = null },
+}
+async function loadPageData() {
+  if (!bookId.value) return
+  const prefix = `/books/${bookId.value}`
+  const needed = (pageNeeds[page.value] || []).filter(name => !loadedReports.has(name))
+  if (!needed.length) return
+  needed.forEach(name => loadedReports.add(name))
+  pendingReads.value++
+  try { await Promise.all(needed.map(name => reportLoaders[name](prefix))) }
+  catch (e) { needed.forEach(name => loadedReports.delete(name)); throw e }
+  finally { pendingReads.value-- }
+}
 async function loadBook() {
   pendingReads.value++
   try {
   if (!bookId.value) return
   const prefix = `/books/${bookId.value}`
-  const [a,s,e,o,p,f,b,r,i] = await Promise.all([
+  const [a,s,e] = await Promise.all([
     api.read(prefix+'/accounts'), api.read(prefix+`/summary?period=${period.value}`), api.read(prefix+'/events'),
-    api.read(prefix+'/schedules'), api.read(prefix+'/plans'), api.read(prefix+`/forecast?period=${period.value}`),
-    api.read(prefix+`/business?period=${period.value}`), api.read(prefix+'/reconciliations'),
-    api.read(prefix+`/positions?period=${period.value}`),
   ])
   accounts.value = a; summary.value = s; entries.value = e.items; eventCursor.value = e.next_cursor
-  schedules.value = o.items; scheduleCursor.value = o.next_cursor; plans.value = p; forecast.value = f
-  business.value=b;reconciliations.value=r
-  positions.value=i
+  loadedReports = new Set()
   if (!cards.value.some(c => c.id === cardId.value)) cardId.value = configuredCards.value[0]?.id || cards.value[0]?.id || ''
   fillCalendar()
-  if (card.value?.card_calendar) await loadStatement()
-  else statement.value = null
+  await loadPageData()
   } finally { pendingReads.value-- }
 }
+
 async function save(payload, message = 'Saved. The journal and receipt committed together.') {
   const receipt = await api.write(normalizeAmounts(payload, language.value))
   notice.value = message
@@ -219,7 +241,7 @@ function downloadStatementTemplate() {
 const mainNav = ['Overview', 'Transactions', 'Accounts', 'Plans', 'Import & history']
 const advancedNav = ['Journal', 'Cards & statements', 'Obligations', 'Investments', 'Reports', 'Period controls']
 const showAdvanced = ref(advancedNav.includes(page.value))
-function go(target) { page.value = target; notice.value = ''; error.value = ''; if (advancedNav.includes(target)) showAdvanced.value = true; window.scrollTo?.({top:0}) }
+function go(target) { page.value = target; notice.value = ''; error.value = ''; if (advancedNav.includes(target)) showAdvanced.value = true; window.scrollTo?.({top:0}); loadPageData().catch(e => { error.value = e.message; if (e.status === 401) authenticated.value = false }) }
 const scaleOf = text => (String(text).split('.')[1] || '').length
 function toMinor(text, scale) {
   const [whole, fraction=''] = String(text).replace('-','').split('.')
@@ -347,7 +369,7 @@ function exportJournal() {
 }
 watch(bookId,()=>{ tx.debit='';tx.credit='';cardId.value='';act(loadBook) })
 watch(period,()=>act(loadBook))
-watch(cardId,()=>{fillCalendar();act(loadStatement)})
+watch(cardId,()=>{fillCalendar();loadedReports.delete('statement');if((pageNeeds[page.value]||[]).includes('statement'))act(loadStatement)})
 onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).configured;await api.resume();authenticated.value=true;await act(loadBooks)}catch{authenticated.value=false}})
 </script>
 
@@ -371,7 +393,7 @@ onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).config
       </nav>
       <div class="aside-bottom"><span class="dot"></span> {{ t("Connected to Igor") }}<button class="quiet" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button></div>
     </aside>
-    <main :aria-busy="busy"><header class="topbar"><div><span class="eyebrow">{{ book?.name || t('PERSONAL FINANCES') }}</span><h1>{{ t(page) }}</h1></div><div class="toolbar"><label class="language-picker">{{ t('Language') }}<select v-model="language" :aria-label="t('Language')"><option value="tr">Türkçe</option><option value="en">English</option></select></label><label v-if="books.length>1">{{ t("Book") }}<select :disabled="busy" :aria-label="t('Book')" v-model="bookId"><option value="" disabled>{{ t("Select a book") }}</option><option v-for="b in books" :value="b.id" :key="b.id">{{b.name}}</option></select></label><label>{{ t("Reporting month") }}<input :disabled="busy" v-model="period" type="month" required></label><button class="icon-button" @click="act(loadBook)" :disabled="busy" :aria-label="t('Refresh')" :title="t('Refresh')">↻</button></div></header>
+    <main :aria-busy="busy || loadingData"><header class="topbar"><div><span class="eyebrow">{{ book?.name || t('PERSONAL FINANCES') }}</span><h1>{{ t(page) }}</h1></div><div class="toolbar"><label class="language-picker">{{ t('Language') }}<select v-model="language" :aria-label="t('Language')"><option value="tr">Türkçe</option><option value="en">English</option></select></label><label v-if="books.length>1">{{ t("Book") }}<select :disabled="busy" :aria-label="t('Book')" v-model="bookId"><option value="" disabled>{{ t("Select a book") }}</option><option v-for="b in books" :value="b.id" :key="b.id">{{b.name}}</option></select></label><label>{{ t("Reporting month") }}<input :disabled="busy" v-model="period" type="month" required></label><button class="icon-button" @click="act(loadBook)" :disabled="busy" :aria-label="t('Refresh')" :title="t('Refresh')">↻</button></div></header>
       <p v-if="error" class="error" role="alert">{{ t(error) }}</p><p v-if="notice" class="notice" role="status">{{ t(notice) }}</p><div v-if="api.hasPending()"><button class="secondary" @click="recoverReceipt" :disabled="busy">{{ t("Check earlier command receipt") }}</button> <button class="secondary" @click="resolveReceipt" :disabled="busy">{{ t("Resolve earlier save") }}</button><p>{{ t("Resolve returns the saved result if it committed, or cancels the unfinished save so it cannot arrive later. Recorded transactions remain intact.") }}</p></div><div v-if="busy" class="loading-overlay" role="status" aria-live="polite" aria-atomic="true"><div class="loading-card"><span class="loading-spinner" aria-hidden="true"></span><strong>{{ t(loadingData ? 'Loading data…' : 'Working…') }}</strong><span v-if="loadingData">{{book?.name}} · {{period}}</span><small>{{ t('Please wait; the screen will update when this finishes.') }}</small></div></div>
       <section v-if="!books.length" class="panel"><h2>{{ t(books.length?'Add a book':'Start with a book') }}</h2><p>{{ t("Keep personal and business activity in separate books. You name the books and accounts.") }}</p><form @submit.prevent="createBook" class="form-grid"><label>{{ t("Name") }}<input :disabled="busy" v-model="bookForm.name" required maxlength="120" :placeholder="t('Name your book')"></label><label>{{ t("Purpose") }}<select :disabled="busy" :aria-label="t('Purpose')" v-model="bookForm.kind"><option value="personal">{{ t("Personal") }}</option><option value="business">{{ t("Freelance / business") }}</option></select></label><label>{{ t("Currency") }}<input :disabled="busy" v-model="bookForm.currency" required maxlength="3"></label><label>{{ t("Timezone") }}<input :disabled="busy" v-model="bookForm.timezone" required></label><button :disabled="busy">{{ t("Create book") }}</button></form></section>
       <section v-if="page==='Settings'" class="panel"><h2>{{ t("Password & security") }}</h2><button class="secondary" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button><p>{{ t("Changing your password signs out every Solus browser session. Your accounting records remain intact.") }}</p><form @submit.prevent="changePassword" class="form-grid"><label>{{ t("Current password") }}<input :disabled="busy" v-model="password" type="password" autocomplete="current-password" required maxlength="256"></label><label>{{ t("New password") }}<input :disabled="busy" v-model="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>{{ t("Confirm new password") }}<input :disabled="busy" v-model="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><button :disabled="busy">{{ t("Change password & sign out") }}</button></form><p>{{ t("Login attempts are limited. Sessions expire after 30 minutes of inactivity or 8 hours, and authorize only the Solus API. Passwords are stored as salted, memory-hard hashes.") }}</p></section>

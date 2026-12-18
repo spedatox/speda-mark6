@@ -60,6 +60,8 @@ assert.ok(await page.getByText('Owner-entered card purchase',{exact:true}).isVis
 await page.getByLabel('Reporting month',{exact:true}).fill('2026-09')
 await page.waitForFunction(()=>document.querySelector('main')?.getAttribute('aria-busy')==='false')
 await page.getByRole('button',{name:'Cards & statements',exact:true}).click()
+// The statement loads when its page opens.
+await page.waitForFunction(()=>document.querySelector('main')?.getAttribute('aria-busy')==='false')
 assert.ok((await page.locator('main').innerText()).includes('333.34'))
 assert.ok((await page.locator('main').innerText()).includes('2026-09-22'))
 await page.screenshot({path:path.join(os.tmpdir(),'solus-statement.png'),fullPage:true})
@@ -77,6 +79,7 @@ const storage=await page.evaluate(()=>({local:Object.keys(localStorage),session:
 assert.deepEqual(storage,{local:['solus_language'],session:[]})
 await advanced()
 await page.getByRole('button',{name:'Reports',exact:true}).click()
+await page.waitForFunction(()=>document.querySelector('main')?.getAttribute('aria-busy')==='false')
 assert.ok((await page.locator('main').innerText()).includes('Current balance unverified'))
 await page.getByText('Technical ledger totals',{exact:true}).click()
 assert.ok((await page.locator('main').innerText()).includes('1,000.00'))

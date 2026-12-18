@@ -116,10 +116,12 @@ async def schedules(db, user_id, book_id, *, period=None, limit=100, after=None)
         query = query.where(SolusScheduleItem.id > after)
     # A supplied bank statement may move an installment into another due month.
     # Filter the effective dates before paginating, never the original schedule.
-    query = query.order_by(SolusScheduleItem.id).execution_options(yield_per=100)
+    query = query.order_by(SolusScheduleItem.id)
     rows = []
     cancelled_ids, paid_by_item, date_cache = await schedule_state(db, book_id)
-    async for item, event in await db.stream(query):
+    # One round trip: a personal ledger's schedule fits in memory, and a row-by-row
+    # stream costs a driver hop per installment.
+    for item, event in (await db.execute(query)).all():
         date_cache[("event", event.id)] = event
         dates = await effective_dates(db, item, date_cache)
         if bounds and not bounds[0] <= dates[1] <= bounds[1]:
@@ -171,7 +173,7 @@ async def forecast(db, user_id, book_id, period):
     cancelled_ids, paid_by_item, date_cache = await schedule_state(db, book_id)
     query = select(SolusScheduleItem, SolusEvent).join(SolusEvent, SolusEvent.id == SolusScheduleItem.event_id).where(
         SolusScheduleItem.book_id == book_id, SolusEvent.posted.is_(True))
-    async for item, event in await db.stream(query.execution_options(yield_per=500)):
+    for item, event in (await db.execute(query)).all():
         date_cache[("event", event.id)] = event
         _, due = await effective_dates(db, item, date_cache)
         if not first <= due <= last:
@@ -245,9 +247,9 @@ async def statement(db, user_id, book_id, account_id, period):
     for item in items:
         schedules_by_event[item.event_id].append(item)
     query = select(SolusPosting, SolusEvent).join(SolusEvent, SolusEvent.id == SolusPosting.event_id).where(
-        SolusPosting.account_id == account_id, SolusEvent.posted.is_(True)).execution_options(yield_per=500)
+        SolusPosting.account_id == account_id, SolusEvent.posted.is_(True))
     deltas, principal_balance = [], 0
-    async for p, e in await db.stream(query):
+    for p, e in (await db.execute(query)).all():
         booking = date.fromisoformat(e.details.get("booked_on", e.occurred_on.isoformat()))
         if booking > close:
             continue
