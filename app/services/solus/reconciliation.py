@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Reconciliation requires exact balances and every source/movement match."""
 import csv
-import io
 import json
 from hashlib import sha256
 from datetime import date
@@ -20,22 +19,23 @@ def signed_minor(value, currency):
 
 
 def parse_statement(original, currency):
-    if not isinstance(original, str) or len(original.encode()) > 1_000_000:
-        raise SolusError("Statement CSV must be text under 1 MB.")
-    reader = csv.DictReader(io.StringIO(original.lstrip('\ufeff')), strict=True)
+    from app.services.solus.imports import csv_reader, cell_amount, cell_date
+    reader = csv_reader(original, "Statement CSV")
     if not reader.fieldnames or set(reader.fieldnames) != {'date','description','amount','event_ref'} or len(reader.fieldnames) != 4:
         raise SolusError("Statement CSV headers: date,description,amount,event_ref.")
     result, used = [], set()
     try:
-        for row in reader:
+        for index, row in enumerate(reader, 2):
+            if not any((v or '').strip() for v in row.values() if isinstance(v, str)) and None not in row:
+                continue
             if len(result) >= 500 or None in row or any(v is None for v in row.values()):
                 raise SolusError("Use at most 500 complete statement rows.")
             ref = row['event_ref'].strip()
             if not ref or len(ref) > 200 or ref in used:
                 raise SolusError("Each statement row needs a unique, stable event_ref.")
             used.add(ref)
-            occurred = date.fromisoformat(row['date'].strip())
-            amount = signed_minor(row['amount'].strip(), currency)
+            occurred = date.fromisoformat(cell_date(row['date'], f"Statement row {index}"))
+            amount = cell_amount(row['amount'], currency, f"Statement row {index}", signed=True)
             if not amount:
                 raise SolusError("Zero-value statement rows carry no movement; exclude them from reconciliation.")
             result.append({'row_ref':ref,'date':occurred.isoformat(),'description':row['description'],

@@ -285,6 +285,28 @@ async def test_import_is_atomic_source_preserving_and_duplicate_safe(ledger):
         assert await db.scalar(select(SolusImport.original))==original
 
 
+async def test_import_reads_turkish_spreadsheet_exports(ledger):
+    from hashlib import sha256
+    from app.services.solus.imports import parse_csv
+    from app.services.solus.reconciliation import parse_statement
+    ctx, factory, book, ids = ledger
+    original=('\ufeffDate;Description;Kind;Amount;Debit_Account;Credit_Account;Event_Ref\r\n'
+        '10.08.2026;Ayakkabı;Expense;1.250,50 TL;Clothing;Bank;tr-001\r\n;;;;;;\r\n')
+    async with factory() as db:
+        source_hash, rows = await parse_csv(db, 1, book, original)
+        assert source_hash==sha256(original.encode()).hexdigest() and len(rows)==1
+        assert (rows[0].occurred_on.isoformat(), rows[0].lines[0].amount, rows[0].kind)==('2026-08-10','1250.50','expense')
+        with pytest.raises(ValueError,match='row 2: amount must be positive'):
+            await parse_csv(db, 1, book, original.replace('1.250,50 TL','-5'))
+        with pytest.raises(ValueError,match='row 2: date'):
+            await parse_csv(db, 1, book, original.replace('10.08.2026','31.02.2026'))
+    receipt=await run_financial_command(ctx,{'operation':'import_commit','command_key':str(uuid4()),'book_id':book,
+        'original':original,'source_hash':source_hash})
+    assert receipt['status']=='success'
+    statement=parse_statement('sep=;\ndate;description;amount;event_ref\n10.08.2026;Ayakkabı;-1.250,50;s-1\n','TRY')
+    assert [(r['date'],r['amount']) for r in statement]==[('2026-08-10','-1250.50')]
+
+
 async def test_reconciliation_requires_every_match_and_detects_basis_change(ledger):
     from hashlib import sha256
     from app.models.solus_ledger import SolusBook
