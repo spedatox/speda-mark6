@@ -95,15 +95,15 @@ async def preview(db, user_id, book_id, payload):
     rows=parse_statement(payload['original'],view['currency'])
     return {**view,'source_hash':sha256(payload['original'].encode()).hexdigest(),
         'rows':[{**r,'candidates':[e for e in view['entries'] if e['minor']==r['minor']]} for r in rows],
-        'scope':'Candidates are suggestions only. Explicitly review every match. Positive amounts increase this account balance; negative amounts decrease it.'}
+        'scope':'Candidates share the row amount; Solus pairs each row with one unused movement, preferring the same booking date. Positive amounts increase this account balance; negative amounts decrease it.'}
 
 
 async def validate(db, context, command):
     if sha256(command.original.encode()).hexdigest()!=command.source_hash:
-        raise SolusError("Statement source changed after preview; review it again.",409)
+        raise SolusError("Statement source changed while reconciling; try again.",409)
     view=await basis(db,context.user_id,command.book_id,command.account_id,command.opens_after,command.closes_on)
     if command.expected_revision!=view['revision']:
-        raise SolusError("Ledger changed since reconciliation preview; review again.",409)
+        raise SolusError("Ledger changed while reconciling; try again.",409)
     rows=parse_statement(command.original,view['currency'])
     opening=signed_minor(command.opening_balance,view['currency']);closing=signed_minor(command.closing_balance,view['currency'])
     if opening!=signed_minor(view['opening_balance'],view['currency']) or closing!=signed_minor(view['closing_balance'],view['currency']):
@@ -112,7 +112,7 @@ async def validate(db, context, command):
         raise SolusError("Statement rows do not explain its opening-to-closing balance.",409)
     matches={m.row_ref:m.event_id for m in command.matches}
     if len(matches)!=len(command.matches) or set(matches)!={r['row_ref'] for r in rows}:
-        raise SolusError("Every source row must have one explicitly reviewed match.",409)
+        raise SolusError("Every source row must have exactly one match.",409)
     expected={e['event_id']:e['minor'] for e in view['entries']}
     if len(set(matches.values()))!=len(matches) or set(matches.values())!=set(expected):
         raise SolusError("Every ledger movement must match exactly once; unmatched or duplicate movements remain.",409)
