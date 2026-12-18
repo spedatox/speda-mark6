@@ -41,9 +41,18 @@ async def accounts(db, user_id, book_id):
                 "history": calendars[a.id].history} if a.id in calendars else None)} for a in values]
 
 
+def brief(evidence, limit=2000):
+    """List view of one evidence item; a whole imported file stays in its import record."""
+    quote = evidence.get("quote")
+    if isinstance(quote, str) and len(quote) > limit:
+        return {**evidence, "quote": quote[:limit], "quote_truncated": len(quote)}
+    return evidence
+
+
 async def events(db, user_id, book_id, *, before=None, limit=50, event_id=None):
     await book_for(db, user_id, book_id)
-    query = select(SolusEvent).where(SolusEvent.book_id == book_id, SolusEvent.posted.is_(True))
+    from sqlalchemy.orm import undefer
+    query = select(SolusEvent).options(undefer(SolusEvent.evidence)).where(SolusEvent.book_id == book_id, SolusEvent.posted.is_(True))
     if event_id:
         query = query.where(SolusEvent.id == event_id)
     if before:
@@ -65,7 +74,7 @@ async def events(db, user_id, book_id, *, before=None, limit=50, event_id=None):
             "side": "debit" if p.amount_minor > 0 else "credit", "amount": money(abs(p.amount_minor), a.scale), "currency": a.currency})
     return {"items": [{"id": e.id, "kind": e.kind, "description": e.description, "occurred_on": e.occurred_on.isoformat(),
         "booked_on": e.details.get("booked_on", e.occurred_on.isoformat()), "reverses_id": e.reverses_id,
-        "lines": grouped[e.id], "document": e.details.get("document"), "related_event_id": e.details.get("related_event_id"), "evidence": e.evidence, "actor": e.actor} for e in selected],
+        "lines": grouped[e.id], "document": e.details.get("document"), "related_event_id": e.details.get("related_event_id"), "evidence": [brief(x) for x in e.evidence or []], "actor": e.actor} for e in selected],
         "next_cursor": selected[-1].id if len(rows) > len(selected) else None}
 
 

@@ -283,6 +283,9 @@ async def test_import_is_atomic_source_preserving_and_duplicate_safe(ledger):
     async with factory() as db:
         assert await db.scalar(select(func.count()).select_from(SolusEvent))==1
         assert await db.scalar(select(SolusImport.original))==original
+        # Rows cite the stored original instead of each carrying a copy of the file.
+        listed = await reports.events(db, 1, book)
+        assert all(len(e['evidence'][0]['quote']) < 200 for e in listed['items'])
 
 
 async def test_import_reads_turkish_spreadsheet_exports(ledger):

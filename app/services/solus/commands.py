@@ -167,8 +167,12 @@ async def apply(db, command, context, evidence):
         if await db.scalar(select(SolusImport.id).where(SolusImport.book_id == book.id, SolusImport.source_hash == source_hash)):
             raise SolusError("This original was already imported.", 409)
         results = []
+        # Each row cites the import's original (kept once in its import record),
+        # not a copy of the whole file per row.
         for row in rows:
-            result = await apply(db, row, context, evidence)
+            row_evidence = [{k: v for k, v in item.items() if k != "quote"} | {"quote": f"Imported CSV row {row.occurrence_key} of {source_hash}"}
+                            for item in evidence] if evidence else evidence
+            result = await apply(db, row, context, row_evidence)
             results.append({"event_id": result["event_id"], "occurrence_key": row.occurrence_key})
         imported = SolusImport(book_id=book.id, source_hash=source_hash, original=command.original, rows=results)
         db.add(imported)

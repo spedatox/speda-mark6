@@ -110,7 +110,8 @@ class SolusEvent(Base):
     posted: Mapped[bool] = mapped_column(Boolean, default=False)
     reverses_id: Mapped[str | None] = mapped_column(String(36))
     details: Mapped[dict] = mapped_column(JSON, default=dict)
-    evidence: Mapped[list] = mapped_column(JSON)
+    # Evidence can be large; ledger reports never need it, so it loads only on request.
+    evidence: Mapped[list] = mapped_column(JSON, deferred=True)
     actor: Mapped[str] = mapped_column(String(64))
     request_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

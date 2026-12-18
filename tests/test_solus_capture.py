@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import uuid4
 import pytest
 from sqlalchemy import select, update, func
+from sqlalchemy.orm import undefer
 from app.models.coordination import CoordinationRun, AgentStep, Room
 from app.models.memory_serving import MemoryChange
 from app.models.solus_ledger import SolusEvent, SolusScheduleItem, SolusCommand
@@ -217,7 +218,7 @@ async def test_native_sentinel_loop_records_without_a_helper_model_or_manual_jou
     assert len(bits.client.calls)==2
     assert 'solus_accounting' in {tool['name'] for tool in bits.client.calls[0]['tools']}
     async with bits.coordinator.sessions() as db:
-        events=list(await db.scalars(select(SolusEvent).where(SolusEvent.book_id==book)))
+        events=list(await db.scalars(select(SolusEvent).options(undefer(SolusEvent.evidence)).where(SolusEvent.book_id==book)))
         assert len(events)==1 and events[0].actor=='sentinel'
         assert events[0].evidence[0]['source_authority']=='owner'
         assert (await bits.coordinator.inspect_run(1,result['run_id']))['status']=='succeeded'
@@ -244,7 +245,7 @@ async def test_original_uploaded_receipt_date_and_hash_survive_reupload(accounti
     second=await capture(again,{'attachment_id':other_id,'kind':'expense','amount':'100','description':'Shoes','quote':content})
     assert second==first
     async with bits.coordinator.sessions() as db:
-        events=list(await db.scalars(select(SolusEvent)))
+        events=list(await db.scalars(select(SolusEvent).options(undefer(SolusEvent.evidence))))
         assert len(events)==1 and events[0].evidence[0]['source_authority']=='owner_uploaded_document'
 
 
