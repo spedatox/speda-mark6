@@ -121,7 +121,9 @@ Worker snapshots retain uncommitted files, exclude Git/dependency directories an
 `.env` secrets, reject links/junctions and are capped at 100 MiB / 20,000 files.
 This exclusion is not a general secret scanner; project registration must choose
 an appropriate authorized workspace. Workers have no owner-memory, peer-agent,
-nested-worker or self-provisioned worktree tools. Network access is disabled.
+nested-worker or self-provisioned worktree tools. Network access is disabled,
+except Decepticon Cells (`DECEPTICON_CELL_NETWORK`, default on) and Optimus office
+rounds (`OPTIMUS_OFFICE_CELL_NETWORK`).
 
 ## Validation and remaining release gates
 

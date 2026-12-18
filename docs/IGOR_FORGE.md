@@ -259,7 +259,7 @@ can seed a later bounded assignment through explicit dependency lineage. Full
 automatic continuation of a crashed Cell still requires independently verified
 teardown/effects and is deliberately not claimed by a saved checkpoint alone.
 
-Workers retain Docker isolation, denied networking, bounded project snapshots,
+Workers retain Docker isolation, denied networking (Decepticons excepted, see LEGION.md), bounded project snapshots,
 restricted roles and no owner credentials. Dependencies/images must be provisioned
 in the trusted Cell image (`PROJECT_CELL_IMAGE` optionally selects it); this implementation does not silently enable network
 access for package installation or external security scanning. Repository size

@@ -159,6 +159,7 @@ class Settings(BaseSettings):
     optimus_github_mirror_fetch_seconds: int = Field(default=60, description='Minimum seconds between automatic mirror fetches of one repository; a read can still ask for a refresh.')
     optimus_github_org: str = Field(default='', description="Optimus's own GitHub organization. Apps he builds from scratch get a repository there, and he pushes to those directly instead of opening pull requests. Install the Optimus GitHub App on it with Administration write.")
     optimus_office_cell_network: bool = Field(default=True, description='Office worker Cells reach the internet for package installs and documentation. No credential is ever inside a Cell; pushes go through the backend.')
+    decepticon_cell_network: bool = Field(default=True, description='Decepticon (security) Cells reach the internet for tool installs, advisories and authorized external checks. No credential is ever inside a Cell.')
     optimus_office_round_minutes: int = Field(default=60, ge=5, le=360, description='Wall-clock limit of one background office round.')
     optimus_office_round_steps: int = Field(default=80, ge=10, le=300, description='Worker steps (model turns) in one office round.')
     optimus_office_command_seconds: int = Field(default=600, ge=60, le=600, description='Longest single command an office worker may run (installs, builds, test suites).')

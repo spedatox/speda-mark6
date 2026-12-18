@@ -5,6 +5,7 @@ explicit integration step. Host configuration is trusted; a model cannot choose
 a mount, enable networking or retarget a room.
 """
 import asyncio
+import random
 from dataclasses import replace
 import hashlib
 import logging
@@ -100,11 +101,20 @@ def worker_metadata(task):
 _FINISHED = {'succeeded', 'failed', 'cancelled', 'interrupted', 'expired', 'blocked'}
 
 
+def cell_network(settings, worker, office) -> bool:
+    """Whether a worker's Cell gets outbound network. Office rounds follow their job's
+    setting; Decepticons follow DECEPTICON_CELL_NETWORK; every other Cell stays isolated."""
+    if office:
+        return bool(office['network'])
+    return worker.runtime_role == 'pentester' and bool(getattr(settings, 'decepticon_cell_network', False))
+
+
 async def assign_callsign(db, room_id, role, *, prefer=None):
     """Name a new worker so the owner can follow it through the chat.
 
-    Prefer a name nobody in this room has carried yet, so one name means one
-    worker for the whole conversation; once the roster is spent, reuse a name
+    Draw at random from the names nobody in this room has carried yet, so one
+    name means one worker for the whole conversation and a new chat does not
+    always open with the same one; once the roster is spent, draw from names
     whose worker has finished. `prefer` keeps a coding job's rounds under one name.
     """
     from app.profiles.workers import worker_spec
@@ -118,18 +128,15 @@ async def assign_callsign(db, room_id, role, *, prefer=None):
     busy = {name for name, status in rows if status not in _FINISHED}
     if prefer and prefer not in busy:
         return prefer
-    for name in roster:
-        if name not in used:
-            return name
-    for name in roster:
-        if name not in busy:
-            return name
+    for pool in ([n for n in roster if n not in used], [n for n in roster if n not in busy]):
+        if pool:
+            return random.choice(pool)
     # More of one team at work than the roster has names: Bumblebee 2.
     number = 2
     while True:
-        for name in roster:
-            if f"{name} {number}" not in busy:
-                return f"{name} {number}"
+        pool = [f"{name} {number}" for name in roster if f"{name} {number}" not in busy]
+        if pool:
+            return random.choice(pool)
         number += 1
 
 
@@ -692,7 +699,7 @@ class Projects:
                     'and any AGENTS.md files between the root and the file being changed. Preserve existing work.', workspace=target,
                 model_ref=ctx.model, max_iterations=office['steps'] if office else min(30, worker.max_iterations),
                 timeout_s=office['command_seconds'] if office else 120,
-                allow_network=bool(office and office['network']), cell_backend="docker", cell_image=image)
+                allow_network=cell_network(self.settings, worker, office), cell_backend="docker", cell_image=image)
             runtime_settings = ForgeSettings(workspace_root=self.state, cell_backend="docker", retry_attempts=0,
                 max_tokens=ctx.output_token_cap)
             async with asyncio.timeout(run_timeout(run)):

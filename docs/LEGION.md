@@ -29,12 +29,17 @@ Autobots, and workers cannot spawn more workers or transfer authority.
 Each Autobot and Decepticon gets a callsign so the owner can follow it through
 the chat: Autobots are Ultra Magnus, Bumblebee, Ratchet, Ironhide and Wheeljack;
 Decepticons are Dreadwing, Starscream, Soundwave, Shockwave and Skyquake. A new
-worker takes the first name not yet used in that chat, then the first whose
-worker has finished; past five at once it becomes "Bumblebee 2". Every round of
+worker draws a random name not yet used in that chat, then a random one whose
+worker has finished; past five at once it becomes, say, "Bumblebee 2". Every round of
 one coding job keeps its first round's name. The name is stored on the task
 (`coord_project_tasks.callsign`), sent with every worker event and returned to
 the supervisor by `project_delegate`. It is cosmetic: it grants nothing and
 is not a persona.
+
+Decepticon Cells reach the internet (`DECEPTICON_CELL_NETWORK`, on by default)
+for tool installs, advisories and checks against owner-authorized targets. No
+credential is ever inside a Cell. Autobot project Cells and reviewers stay
+network-isolated; Optimus's office rounds follow `OPTIMUS_OFFICE_CELL_NETWORK`.
 
 `profiles/workers.py` owns declarative instructions, role aliases, iteration limits
 and tool scope. `forge_coder`, `forge_pentester`, `reviewer` and `general-purpose`

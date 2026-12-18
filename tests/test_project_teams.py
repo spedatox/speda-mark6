@@ -33,7 +33,8 @@ async def admitted_context(memory, bits, *, agent="speda"):
 ])
 async def test_standalone_forge_executes_without_binding_chat(memory, tmp_path, agent, role, runtime):
     async def executor(spec, **kwargs):
-        assert spec.role == runtime and not spec.allow_network
+        # Decepticons reach the internet by default; every other Cell stays isolated.
+        assert spec.role == runtime and spec.allow_network == (role == 'decepticon')
         assert not list(spec.workspace.iterdir())
         return ExecutionResult(spec.job_id, 'succeeded', 'Standalone check completed')
 
@@ -83,7 +84,7 @@ async def test_named_teams_report_real_supervisor_and_separate_worker_role(memor
         assert task['owner_agent']==task['supervisor_agent']==agent
         assert (task['team'],task['team_lead'],task['runtime_role'],task['read_only'])==(team,lead,runtime,read_only)
         assert task['parent_step'] and task['task_id']==task['id'] and not task['cancel_requested']
-        assert seen[0].role==runtime and not seen[0].allow_network
+        assert seen[0].role==runtime and seen[0].allow_network==(role=='decepticon')
         # The worker must know the callsign it reports under; reviewers have none.
         callsign_line=f"\nYour callsign for reporting is: {task['callsign']}." if task['callsign'] else None
         assert bool(task['callsign'])==(not read_only)
@@ -138,28 +139,32 @@ async def test_workers_get_distinct_callsigns_in_a_chat_and_reviewers_none(memor
             context.tool_call_id=f'assign-{index}'
             names.append((await bits.projects.delegate(context,Delegate(role=role,task=f'Bounded work {index}',
                 acceptance=['Keep attribution'])))['callsign'])
-        assert names==['Ultra Magnus','Bumblebee','Dreadwing',None]
+        from app.profiles.workers import worker_spec
+        autobots,decepticons=worker_spec('autobot').callsigns,worker_spec('decepticon').callsigns
+        assert names[0] in autobots and names[1] in autobots and names[0]!=names[1]
+        assert names[2] in decepticons and names[3] is None
         context.tool_call_id='assign-0'
         assert (await bits.projects.delegate(context,Delegate(role='autobot',task='Bounded work 0',
-            acceptance=['Keep attribution'])))['callsign']=='Ultra Magnus'
+            acceptance=['Keep attribution'])))['callsign']==names[0]
         events=(await bits.coordinator.events(1,room['id']))['events']
         queued=[e['payload']['callsign'] for e in events if e['kind']=='project_queued']
-        assert queued==['Ultra Magnus','Bumblebee','Dreadwing',None]
+        assert queued==names
         tasks={t['callsign'] for t in (await bits.projects.inspect(1,bits.project['id']))['tasks']}
-        assert tasks=={'Ultra Magnus','Bumblebee','Dreadwing',None}
+        assert tasks==set(names)
         # Once the roster is spent, a finished worker's name comes back first.
+        rest=[n for n in autobots if n not in names[:2]]
         async with memory.sessions() as db, db.begin():
-            for name in ('Ratchet','Ironhide','Wheeljack'):
-                db.add(ProjectTask(id=name.lower().ljust(32,'0'),project_id=bits.project['id'],run_id=context.run_id,
+            for name in rest:
+                db.add(ProjectTask(id=name.lower().replace(' ','').ljust(32,'0'),project_id=bits.project['id'],run_id=context.run_id,
                     operation_id=name,parent_step=context.step_id,owner_agent='speda',role='autobot',
                     task='Earlier work',acceptance=[],callsign=name,status='running'))
-            bumblebee=await db.scalar(select(ProjectTask).where(ProjectTask.callsign=='Bumblebee'))
-            bumblebee.status='succeeded'
+            finished=await db.scalar(select(ProjectTask).where(ProjectTask.callsign==names[1]))
+            finished.status='succeeded'
         from app.services.projects import assign_callsign
         async with memory.sessions() as db:
-            assert await assign_callsign(db,room['id'],'autobot')=='Bumblebee'
-            assert await assign_callsign(db,room['id'],'autobot',prefer='Ironhide')=='Bumblebee'
-            assert await assign_callsign(db,room['id'],'autobot',prefer='Bumblebee')=='Bumblebee'
+            assert await assign_callsign(db,room['id'],'autobot')==names[1]
+            assert await assign_callsign(db,room['id'],'autobot',prefer=rest[0])==names[1]
+            assert await assign_callsign(db,room['id'],'autobot',prefer=names[1])==names[1]
             assert await assign_callsign(db,room['id'],'reviewer') is None
     finally:
         await bits.coordinator.shutdown()
@@ -254,3 +259,34 @@ async def test_project_worker_model_choice_uses_admitted_snapshot(memory,tmp_pat
         assert started['thinking']=={'mode':'provider_default','value':None}
     finally:
         await bits.coordinator.shutdown()
+
+
+async def test_callsigns_are_drawn_at_random_not_roster_order(memory,tmp_path,monkeypatch):
+    """A new chat must not always open with the roster's first name."""
+    from app.profiles.workers import worker_spec
+    from app.services import projects as projects_module
+    roster=worker_spec('decepticon').callsigns
+    offered=[]
+    monkeypatch.setattr(projects_module.random,'choice',lambda pool:(offered.append(list(pool)),pool[-1])[1])
+    async def executor(*args,**kwargs): raise AssertionError('This test only admits work')
+    bits=await project_setup(memory,tmp_path,[],executor)
+    context,_=await admitted_context(memory,bits)
+    try:
+        context.tool_call_id='random-0'
+        first=(await bits.projects.delegate(context,Delegate(role='decepticon',task='Assess',
+            acceptance=['Evidence'])))['callsign']
+        assert offered[0]==list(roster) and first==roster[-1]
+    finally:
+        await bits.coordinator.shutdown()
+
+
+def test_only_decepticon_and_office_cells_get_network():
+    from app.profiles.workers import worker_spec
+    from app.services.projects import cell_network
+    on,off=SimpleNamespace(decepticon_cell_network=True),SimpleNamespace(decepticon_cell_network=False)
+    assert cell_network(on,worker_spec('decepticon'),None)
+    assert not cell_network(off,worker_spec('decepticon'),None)
+    assert not cell_network(on,worker_spec('autobot'),None)
+    assert not cell_network(on,worker_spec('forge_reviewer'),None)
+    assert cell_network(off,worker_spec('autobot'),{'network':True})
+    assert not cell_network(on,worker_spec('decepticon'),{'network':False})

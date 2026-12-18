@@ -50,7 +50,7 @@ WORKER_SPECS = MappingProxyType({
         backend='forge', read_only=False, team='autobots', team_lead='optimus', runtime_role='coder',
         callsigns=('Ultra Magnus', 'Bumblebee', 'Ratchet', 'Ironhide', 'Wheeljack')),
     'decepticon': WorkerSpec('decepticon', 'Authorized local code and dependency security assessment', 'high', 30,
-        _CONTRACT + 'Assess only the authorized local project scope and produce evidence-backed findings. Tool permissions and network isolation remain enforced by Forge; the role name grants no additional access.',
+        _CONTRACT + 'Assess only the authorized local project scope and produce evidence-backed findings. Your Cell may reach the internet for tool installs, advisories and checks against targets the owner authorized; never test anything outside that scope. Tool permissions remain enforced by Forge; the role name grants no additional access.',
         backend='forge', read_only=False, team='decepticons', team_lead='scourge', runtime_role='pentester',
         callsigns=('Dreadwing', 'Starscream', 'Soundwave', 'Shockwave', 'Skyquake')),
     'forge_reviewer': WorkerSpec('forge_reviewer', 'Read-only code review of an exact project artifact revision', 'high', 30,
