@@ -99,7 +99,9 @@ fun Composer(
      *  setting, not a per-turn flag, so every agent on that model follows it. */
     onModelThinking: (String, String) -> Unit,
     onModelDaybreak: suspend (String, Boolean) -> Boolean,
-    onSend: (String, List<ImageBlock>, List<DocBlock>) -> Boolean,
+    /** The last argument is called if the backend refuses the turn before
+     *  accepting it; the composer then gets its text and files back. */
+    onSend: (String, List<ImageBlock>, List<DocBlock>, (() -> Unit)?) -> Boolean,
     onStop: () -> Unit,
     /** Null until the backend has answered — the row shows as unknown, not as
      *  "full power", so the owner is never told the wrong spend state. */
@@ -224,7 +226,21 @@ fun Composer(
 
     fun submit() {
         if (!canSend || isStreaming) return
-        if (!onSend(text.trim(), images.toList(), docs.toList())) return
+        val sentText = text.trim()
+        val sentImages = images.toList()
+        val sentDocs = docs.toList()
+        val origin = draftScope
+        val restore = {
+            // Only in the conversation it was written for, ahead of anything
+            // typed since.
+            if (currentDraftScope == origin) {
+                draftRevision++
+                text = if (text.isBlank()) sentText else "$sentText\n$text"
+                images.addAll(0, sentImages)
+                docs.addAll(0, sentDocs)
+            }
+        }
+        if (!onSend(sentText, sentImages, sentDocs, restore)) return
         text = ""
         draftRevision++
         images.clear()

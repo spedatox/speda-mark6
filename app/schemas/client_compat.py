@@ -6,7 +6,9 @@ from app.core.surface import ClientContext
 from typing import Literal
 
 MAX_CHAT_IMAGE_BYTES = 2 * 1024**2
-MAX_CHAT_DOCUMENT_BYTES = 10 * 1024**2
+MAX_CHAT_DOCUMENT_BYTES = 25 * 1024**2
+# Matches the clients' pickers (SPEDA Go allows 10 per message).
+MAX_CHAT_FILES = 10
 
 
 class ImageAttachment(BaseModel):
@@ -29,8 +31,8 @@ class ClientChat(BaseModel):
     thinking: ThinkingRequest | None = None
     system_prompt: str | None = Field(default=None, max_length=6000)
     temperature: float | None = None
-    attachments: list[ImageAttachment] = Field(default_factory=list, max_length=4)
-    documents: list[DocumentAttachment] = Field(default_factory=list, max_length=4)
+    attachments: list[ImageAttachment] = Field(default_factory=list, max_length=MAX_CHAT_FILES)
+    documents: list[DocumentAttachment] = Field(default_factory=list, max_length=MAX_CHAT_FILES)
     client_context: ClientContext | None = None
     project_id: int | None = None
     workshop_project_id: str | None = Field(default=None,max_length=128)

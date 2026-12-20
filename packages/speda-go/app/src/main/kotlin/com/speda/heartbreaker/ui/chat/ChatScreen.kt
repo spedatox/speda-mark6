@@ -325,7 +325,7 @@ fun ChatScreen(
     }
 
     /** One turn, from the composer or from the hands-free mic. */
-    val sendTurn: (String, List<ImageBlock>, List<DocBlock>) -> Boolean = { text, images, docs ->
+    val sendTurn: (String, List<ImageBlock>, List<DocBlock>, (() -> Unit)?) -> Boolean = { text, images, docs, onUnsent ->
         val contextualText = if (replyQuotes.isEmpty()) text else
             "Reply context (selected chat excerpts):\n" + replyQuotes.joinToString("\n\n") { quote -> quote.lines().joinToString("\n") { "> $it" } } + "\n\n" + text
         val accepted = vm.send(
@@ -338,6 +338,11 @@ fun ChatScreen(
                 addressedAgentId = addressedAgent ?: replyTarget?.speaker,
                 replyTo = replyTarget?.roomSequence,
             ),
+            onUnsent = onUnsent?.let { restore ->
+                // The reply context goes back with the draft it belonged to.
+                val quotes = replyQuotes; val target = replyTarget
+                ({ replyQuotes = quotes; replyTarget = target; restore() })
+            },
         )
         if (accepted) { replyQuotes = emptyList(); replyTarget = null }
         accepted
@@ -361,7 +366,7 @@ fun ChatScreen(
         if (!voiceOn) { heard = null; return@LaunchedEffect }
         if (state.isStreaming) return@LaunchedEffect
         heard = null
-        sendTurn(said, emptyList(), emptyList())
+        sendTurn(said, emptyList(), emptyList(), null)
     }
 
     // Real backdrop blur, off unless the owner turns Reduce effects off. One

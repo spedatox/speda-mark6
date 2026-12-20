@@ -32,7 +32,9 @@ interface AttachedFile {
 
 interface Props {
   onValidateMessage?: (message: string) => string | null
-  onSend: (message: string, opts?: { images?: ImageBlock[]; documents?: DocBlock[]; uploads?: UploadedFile[] }) => void
+  /** Resolves `{ unsent: true }` when the backend refused the turn before
+   *  accepting it; the composer then gets the draft and its files back. */
+  onSend: (message: string, opts?: { images?: ImageBlock[]; documents?: DocBlock[]; uploads?: UploadedFile[] }) => void | Promise<{ unsent: true } | undefined | void>
   onStop?: () => void
   /** Inject `message` into the turn that is CURRENTLY streaming, instead of
    *  waiting for it to finish. Resolves to whether it landed — false means the
@@ -946,16 +948,17 @@ export default function InputBar({
   useEffect(() => { resize() }, [value, resize])
 
   /* ── Attachments ──────────────────────────────────────────────────────── */
-  const addFiles = useCallback((files: File[]) => {
+  const addFiles = useCallback((files: File[], { first = false } = {}) => {
     if (!files.length) return
-    setAttachments(prev => [...prev, ...files.map(f => ({
+    const added = files.map(f => ({
       id: `${f.name}-${f.size}-${Math.random().toString(36).slice(2, 7)}`,
       file: f,
       name: f.name || (f.type.startsWith('image/') ? 'pasted-image.png' : 'file'),
       url: URL.createObjectURL(f),
       isImage: f.type.startsWith('image/'),
       size: f.size,
-    }))])
+    }))
+    setAttachments(prev => first ? [...added, ...prev] : [...prev, ...added])
   }, [])
 
   const removeAttachment = (id: string) => {
@@ -1045,22 +1048,41 @@ export default function InputBar({
     if (validationError) { setSteeringNotice(validationError); return }
     const imageFiles = attachments.filter(a => a.isImage).map(a => a.file)
     const docFiles   = attachments.filter(a => !a.isImage).map(a => a.file)
+    const sentFiles  = attachments.map(a => a.file)
+    const wasBackground = bgMode
+    const scope = draftScope.current
     selectionContext.clear(); setValue(''); setBgMode(false); clearAttachments(); setTimeout(resize, 0)
 
-    let images: ImageBlock[] = []
-    if (imageFiles.length) {
-      try { images = await Promise.all(imageFiles.map(fileToImageBlock)) } catch { images = [] }
+    // Hand a draft that did not land back to the composer, ahead of anything
+    // typed meanwhile. Only in the conversation it was written for.
+    const restoreDraft = (notice?: string) => {
+      const current = draftScope.current
+      if (current.sessionId !== scope.sessionId || current.agentId !== scope.agentId) return
+      const restored = contextualTask
+      setValue(prev => prev.trim() ? `${restored}\n${prev}` : restored)
+      if (wasBackground) setBgMode(true)
+      addFiles(sentFiles, { first: true })
+      if (notice) setSteeringNotice(notice)
+      setTimeout(resize, 0)
     }
+
+    let images: ImageBlock[] = []
     let documents: DocBlock[] = []
-    if (docFiles.length) {
-      try { documents = await Promise.all(docFiles.map(fileToDocBlock)) } catch { documents = [] }
+    try {
+      if (imageFiles.length) images = await Promise.all(imageFiles.map(fileToImageBlock))
+      if (docFiles.length) documents = await Promise.all(docFiles.map(fileToDocBlock))
+    } catch (cause) {
+      // Never send the text while silently leaving its files behind.
+      restoreDraft(`Could not read an attached file: ${cause instanceof Error ? cause.message : String(cause)}`)
+      return
     }
     const uploads: UploadedFile[] = docFiles.map(f => ({ name: f.name || 'file', size: f.size }))
 
     const opts: { images?: ImageBlock[]; documents?: DocBlock[]; uploads?: UploadedFile[] } = {}
     if (images.length) opts.images = images
     if (documents.length) { opts.documents = documents; opts.uploads = uploads }
-    onSend(msg, Object.keys(opts).length ? opts : undefined)
+    const outcome = await onSend(msg, Object.keys(opts).length ? opts : undefined)
+    if (outcome && outcome.unsent) restoreDraft()
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

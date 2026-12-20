@@ -578,7 +578,12 @@ class ChatViewModel(
 
     // ── Send / stop ────────────────────────────────────────────────────────────
 
-    fun send(text: String, opts: IgorApi.StreamOpts = IgorApi.StreamOpts()): Boolean {
+    /**
+     * [onUnsent] is for composer sends: when the backend refuses the turn
+     * before accepting it (no `start`), nothing was stored, so the local pair is
+     * dropped, the reason shown above the composer, and the draft handed back.
+     */
+    fun send(text: String, opts: IgorApi.StreamOpts = IgorApi.StreamOpts(), onUnsent: (() -> Unit)? = null): Boolean {
         val cfg = state.value.config ?: return false
         if (state.value.isStreaming) return false
         val targets = Regex("(?<![\\p{L}\\p{N}_])@([\\p{L}]+)").findAll(text).map { canonicalRoomAgent(it.groupValues[1].lowercase()) }
@@ -592,6 +597,7 @@ class ChatViewModel(
         val projectAtSend = state.value.activeProjectId
         userStopped = false
 
+        val userMessageId = makeId()
         if (!opts.regenerate) {
             // The bubble carries what the owner attached: images as data: URLs for
             // display, non-images as chips (the web does exactly this).
@@ -600,7 +606,7 @@ class ChatViewModel(
             dispatch(
                 ChatAction.AddUserMessage(
                     ChatMessage(
-                        id = makeId(),
+                        id = userMessageId,
                         role = Role.User,
                         content = text,
                         images = displayImages.takeIf { it.isNotEmpty() },
@@ -654,6 +660,11 @@ class ChatViewModel(
                     watchdogModel = opts.model ?: "",
                     // Always available now, from the first millisecond of the turn.
                     reattach = { api.attachStream(cfg, requestId) },
+                    onUnsent = if (onUnsent == null || opts.regenerate) null else ({ reason: String ->
+                        dispatch(ChatAction.TruncateFrom(userMessageId))
+                        _roomError.value = reason
+                        onUnsent.invoke()
+                    }),
                 ) { doneSessionId ->
                     refreshSessions()
                     pollTitle(doneSessionId, cfg)
@@ -961,6 +972,7 @@ class ChatViewModel(
         watchdogModel: String?,
         reattach: (suspend () -> Flow<SseEvent>?)? = null,
         softLanding: Boolean = false,
+        onUnsent: ((String) -> Unit)? = null,
         onDone: suspend (Int) -> Unit,
     ) = coroutineScope {
         val scope = this
@@ -989,7 +1001,14 @@ class ChatViewModel(
         fun failTurn(message: String) {
             if (!visible()) return
             stopSpeaking()
-            dispatch(ChatAction.ErrorMessage(assistantId, message, unsent = !gotStart && !softLanding))
+            val unsent = !gotStart && !softLanding
+            if (unsent && onUnsent != null) {
+                // The turn never landed: hand it back instead of a dead bubble.
+                if (roomFormat) dispatch(ChatAction.FinishRoomTurn(turnSessionId ?: fallbackSessionId, message))
+                onUnsent(message)
+                return
+            }
+            dispatch(ChatAction.ErrorMessage(assistantId, message, unsent = unsent))
             if (roomFormat) dispatch(ChatAction.FinishRoomTurn(turnSessionId ?: fallbackSessionId, message))
         }
 

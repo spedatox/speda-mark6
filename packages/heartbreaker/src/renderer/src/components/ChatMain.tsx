@@ -531,7 +531,11 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
     uploads?: UploadedFile[]  // display chips for the attached documents
     keepMessages?: number   // regenerate/edit: keep the first N stored messages
     regenerate?: boolean    // re-run without adding a new user message
+    // Sent from the composer: a turn the backend never accepted is handed
+    // back to the composer (text and files) instead of left as a dead bubble.
+    fromComposer?: boolean
   }
+  type SendOutcome = { unsent: true } | undefined
 
   // Always-current mirrors of state and send, so the row action handlers
   // (delete/regenerate/edit) can be given STABLE identities — they read the
@@ -543,16 +547,21 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
   const configRef = useRef(config)
   configRef.current = config
   const userCancelledRef = useRef(false)
-  const sendRef = useRef<((text: string, opts?: SendOpts) => Promise<void>) | null>(null)
+  const sendRef = useRef<((text: string, opts?: SendOpts) => Promise<SendOutcome>) | null>(null)
 
-  const send = useCallback(async (text: string, opts: SendOpts = {}) => {
+  const send = useCallback(async (text: string, opts: SendOpts = {}): Promise<SendOutcome> => {
     if (state.isStreaming) return
     let target: string | undefined
     try { target = addressedAgent(text, state.room?.members) }
-    catch (cause) { setSendError(cause instanceof Error ? cause.message : String(cause)); return }
+    catch (cause) { setSendError(cause instanceof Error ? cause.message : String(cause)); return { unsent: true } }
     setSendError('')
     userCancelledRef.current = false
     const sendEpoch = state.viewEpoch
+
+    // Set when the backend refused the turn before accepting it (no START):
+    // nothing was stored, so a composer send gets its draft back.
+    let unsentError: string | null = null
+    const userMessageId = makeId()
 
     // Regenerate re-runs the existing last user turn — no new user bubble.
     if (!opts.regenerate) {
@@ -560,7 +569,7 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
       dispatch({
         type: 'ADD_USER_MESSAGE',
         payload: {
-          id: makeId(), role: 'user', content: text, tools: [],
+          id: userMessageId, role: 'user', content: text, tools: [],
           isStreaming: false, isError: false,
           ...(displayImages.length ? { images: displayImages } : {}),
           ...(opts.uploads && opts.uploads.length ? { uploads: opts.uploads } : {}),
@@ -923,7 +932,9 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
           // is still queued belongs to an answer that is not coming.
           stopSpeaking()
           settled = true
-          dispatch({ type: 'ERROR_MESSAGE', payload: { id: assistantId, error: errorText(event.data), unsent: !gotStart } })
+          const error = errorText(event.data)
+          if (!gotStart) unsentError = error
+          dispatch({ type: 'ERROR_MESSAGE', payload: { id: assistantId, error, unsent: !gotStart } })
         }
       }
     } catch (err: unknown) {
@@ -932,7 +943,9 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
       if (abortRef.current === ctrl) stopSpeaking()
       if (timedOut) {
         // Precise, phase-specific reason built by the watchdog — never filler.
-        dispatch({ type: 'ERROR_MESSAGE', payload: { id: assistantId, error: timeoutReason || t.chatMain.timedOutFallback, unsent: !gotStart } })
+        const error = timeoutReason || t.chatMain.timedOutFallback
+        if (!gotStart) unsentError = error
+        dispatch({ type: 'ERROR_MESSAGE', payload: { id: assistantId, error, unsent: !gotStart } })
       } else if (err instanceof Error && err.name === 'AbortError') {
         if (userCancelledRef.current) {
           // User-initiated stop — keep whatever streamed so far.
@@ -966,10 +979,10 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
           dispatch({ type: 'SET_STATUS', payload: { id: assistantId, status: t.chatMain.statusReconnecting } })
           dispatch({ type: 'FINISH_MESSAGE', payload: { id: assistantId, sessionId: turnSessionRef.current ?? sendSessionId ?? 0 } })
         } else {
+          const error = net ? t.chatMain.networkError : err.message
+          if (!gotStart) unsentError = error
           dispatch({ type: 'ERROR_MESSAGE', payload: { id: assistantId,
-            error: net
-              ? t.chatMain.networkError
-              : err.message,
+            error,
             // No START event means the turn never landed: whatever the reason, the
             // prompt was not stored and Try again has to send it again.
             unsent: !gotStart } })
@@ -989,6 +1002,15 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
       }
       forceUpdate(n => n + 1)
     }
+    // The backend never took this turn. From the composer, put the draft back
+    // there (InputBar restores text and files) and drop the dead local pair;
+    // the reason stays visible above the composer.
+    if (unsentError !== null && opts.fromComposer && !opts.regenerate && stateRef.current.viewEpoch === sendEpoch) {
+      dispatch({ type: 'TRUNCATE_FROM', payload: { id: userMessageId } })
+      setSendError(unsentError)
+      return { unsent: true }
+    }
+    return undefined
   }, [state.activeSessionId, state.activeProjectId, state.isStreaming, config, settings.model, settings.systemPrompt,
       settings.streamReconnectAttempts, settings.streamReconnectDelayMs, settings.streamStallSeconds, settings.streamDeadSeconds,
       dispatch, t, rememberVoice, reply, state.room?.members, state.viewEpoch, stopSpeaking])
@@ -1449,7 +1471,7 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
           try { addressedAgent(text, state.room?.members); return null }
           catch (cause) { return cause instanceof Error ? cause.message : String(cause) }
         }}
-        onSend={send}
+        onSend={(text, opts) => send(text, { ...opts, fromComposer: true })}
         onStop={stop}
         onSteer={steer}
         config={config}

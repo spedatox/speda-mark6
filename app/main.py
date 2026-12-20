@@ -492,10 +492,13 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
-        from app.schemas.client_compat import MAX_CHAT_DOCUMENT_BYTES, MAX_CHAT_IMAGE_BYTES
+        from app.schemas.client_compat import MAX_CHAT_DOCUMENT_BYTES, MAX_CHAT_FILES, MAX_CHAT_IMAGE_BYTES
         errors = []
         for error in exc.errors()[:20]:
             loc, kind = error["loc"], error["type"]
+            if kind == "too_long" and len(loc) == 2 and loc[0] == "body" and loc[1] in {"documents", "attachments"}:
+                return JSONResponse(status_code=422, content={"code": "attachment_count",
+                    "detail": f"Attach at most {MAX_CHAT_FILES} {'files' if loc[1] == 'documents' else 'images'} per message"})
             if kind in {"string_too_long", "less_than_equal"} and len(loc) == 4 and loc[0] == "body":
                 limit = {"documents": MAX_CHAT_DOCUMENT_BYTES, "attachments": MAX_CHAT_IMAGE_BYTES}.get(loc[1])
                 if limit is not None and loc[-1] in {"size", "data"}:

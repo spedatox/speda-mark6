@@ -134,14 +134,20 @@ async def test_chat_accepts_large_powerpoint_and_redacts_invalid_attachment_inpu
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                headers={"X-API-Key": "test-only-key", "X-Chat-Format": "room-v1"}) as http:
-            ok = await http.post("/chat/ultron", json=body)
+            ok = await http.post("/chat/ultron", json={**body, "documents": body["documents"] * 5})
             assert ok.status_code == 200 and "I read the lecture." in ok.text
             assert "Chapter 4 lecture" in json.dumps(bits.client.calls[0]["messages"])
 
-            body["documents"][0]["size"] = 10 * 1024**2 + 1
+            body["documents"][0]["size"] = 25 * 1024**2 + 1
             rejected = await http.post("/chat/ultron", json=body)
             assert rejected.status_code == 422
-            assert rejected.json() == {"code": "attachment_size", "detail": "Attachment exceeds 10 MiB"}
+            assert rejected.json() == {"code": "attachment_size", "detail": "Attachment exceeds 25 MiB"}
+
+            body["documents"][0]["size"] = output.tell()
+            crowded = {**body, "documents": body["documents"] * 11}
+            too_many = await http.post("/chat/ultron", json=crowded)
+            assert too_many.status_code == 422
+            assert too_many.json() == {"code": "attachment_count", "detail": "Attach at most 10 files per message"}
 
             body["documents"][0]["size"] = 1
             body["documents"][0]["data"] = {"private": "attachment data"}
