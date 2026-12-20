@@ -123,27 +123,28 @@ class HQOverviewSkill(_HQSkill):
     name = "hq_overview"
     read_only = True
     description = (
-        "Open Ultron HQ in Notion and return its current state in one call: the current term, this term's courses "
-        "(code, name, instructors, page IDs), unread Left For You items, open loops, unsorted inbox items and the "
-        "most recent lectures. Use it at the start of any academic work in Notion — studying, note-taking, preparing "
+        "Open Ultron HQ in Notion and return its current state in one call: the filing protocol, the current term, "
+        "this term's courses (code, name, instructors, page IDs), unread Left For You items, open loops, active "
+        "observations, unsorted inbox items and the most recent lectures. Use it at the start of any academic work in Notion — studying, note-taking, preparing "
         "a pack, or when the owner asks what is in the workspace — so you know the page IDs before reading or writing. "
         "Do not use it to read note contents (use hq_read) or to search a whole database (use hq_list); grades, "
-        "attendance and dates are not here. Returns JSON with term, courses, left_for_you, open_loops, inbox and "
-        "recent_lectures, each row carrying its page id, title, summary and key properties."
+        "attendance and dates are not here. Returns JSON with filing_protocol, term, courses, left_for_you, "
+        "open_loops, observations, inbox and recent_lectures, each row carrying its page id, title, summary and key properties."
     )
     input_schema = {"type": "object", "properties": {}, "additionalProperties": False}
 
     async def run(self, args, context):
         await self.hq.map()
         newest = [{"property": "Date", "direction": "descending"}]
-        term, courses, instructors, unread, loops, inbox, lectures = await asyncio.gather(
+        term, courses, instructors, unread, loops, inbox, lectures, observations = await asyncio.gather(
             self.hq.query("terms", [{"property": "Status", "select": {"equals": "Current"}}], limit=2),
             self.hq.query("courses", [{"property": "Status", "select": {"equals": "Active"}}], limit=40),
             self.hq.query("instructors", limit=100),
             self.hq.query("left_for_you", [{"property": "Status", "select": {"equals": "Unread"}}], limit=15),
             self.hq.query("open_loops", [{"property": "Status", "select": {"equals": "Open"}}], limit=15),
             self.hq.query("inbox", [{"property": "Status", "select": {"equals": "Unsorted"}}], limit=15),
-            self.hq.query("lectures", sorts=newest, limit=8))
+            self.hq.query("lectures", sorts=newest, limit=8),
+            self.hq.query("observations", [{"property": "Status", "select": {"equals": "Active"}}], limit=30))
         names = {item["id"]: item["title"] for item in instructors[0]}
         active = []
         for course in courses[0]:
@@ -152,9 +153,9 @@ class HQOverviewSkill(_HQSkill):
                            "instructors": [names.get(i, i) for i in props.get("Instructor", [])],
                            "summary": props.get("Summary"), "lectures": len(props.get("Lectures", [])),
                            "materials": len(props.get("Materials", []))})
-        return _result(status="ok", term=_brief(term[0]), courses=sorted(active, key=lambda c: c["code"] or ""),
+        return _result(status="ok", filing_protocol=self.hq.protocol, term=_brief(term[0]), courses=sorted(active, key=lambda c: c["code"] or ""),
                        left_for_you=_brief(unread[0]), open_loops=_brief(loops[0]), inbox=_brief(inbox[0]),
-                       recent_lectures=_brief(lectures[0]))
+                       recent_lectures=_brief(lectures[0]), observations=_brief(observations[0]))
 
 
 class HQListSkill(_HQSkill):
@@ -315,5 +316,60 @@ class HQUpdateSkill(_HQSkill):
         return _result(status="updated", database=key, page=updated)
 
 
+class HQFileSkill(_HQSkill):
+    name = "hq_file"
+    description = (
+        "File a whole working session into Ultron HQ in one call: a batch of entries, each creating a row "
+        "(give database and its fields, as hq_create takes them) or changing one (give page_id and its fields, as "
+        "hq_update takes them). Use it whenever the owner asks you to note or file something, and at the end of "
+        "any session that produced or decided something: the journal entry, every observation about the owner or an "
+        "instructor, every open loop to open or close, every study note, quiz or plan for left_for_you, the lecture "
+        "or material rows and the course summary, together. Do not use it for reading (hq_overview, hq_list, "
+        "hq_read). Each entry succeeds or fails on its own and nothing is deleted. Returns JSON with one result per "
+        "entry, in order, and counts of what was created, updated and failed."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {"entries": {
+            "type": "array", "minItems": 1, "maxItems": 25,
+            "description": "Rows to create (with database) or change (with page_id), in the order to apply them.",
+            "items": {"type": "object", "additionalProperties": False, "properties": {
+                "database": {"type": "string", "enum": list(WRITABLE), "description": "Create a row here."},
+                "page_id": {"type": "string", "maxLength": 64, "description": "Change this existing row instead."},
+                **HQUpdateSkill.input_schema["properties"],
+            }},
+        }},
+        "required": ["entries"],
+        "additionalProperties": False,
+    }
+
+    def __init__(self, hq):
+        super().__init__(hq)
+        self.creator, self.updater = HQCreateSkill(hq), HQUpdateSkill(hq)
+
+    async def run(self, args, context):
+        results = []
+        for entry in args["entries"]:
+            if ("database" in entry) == ("page_id" in entry):
+                results.append({"status": "invalid_arguments",
+                                "reason": "Give database to create a row or page_id to change one, not both."})
+                continue
+            if "database" in entry and not entry.get("title"):
+                results.append({"status": "invalid_arguments", "reason": "A new row needs a title."})
+                continue
+            if "database" in entry and "body_mode" in entry:
+                results.append({"status": "invalid_arguments", "reason": "body_mode applies only to page_id entries."})
+                continue
+            target = self.creator if "database" in entry else self.updater
+            try:
+                results.append(json.loads(await target.run(entry, context)))
+            except NotionHQError as error:
+                results.append({"status": "error", "code": error.code, "message": error.message})
+        counts = {state: sum(r["status"] == state for r in results) for state in ("created", "updated", "exists")}
+        failed = len(results) - sum(counts.values())
+        return _result(status="ok" if not failed else "partial", **counts, failed=failed, results=results)
+
+
 def hq_skills(hq):
-    return [HQOverviewSkill(hq), HQListSkill(hq), HQReadSkill(hq), HQCreateSkill(hq), HQUpdateSkill(hq)]
+    return [HQOverviewSkill(hq), HQListSkill(hq), HQReadSkill(hq), HQCreateSkill(hq), HQUpdateSkill(hq),
+            HQFileSkill(hq)]

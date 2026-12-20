@@ -24,9 +24,12 @@ SCHEMAS = {
                      "Summary": "rich_text"},
     "open_loops": {"Title": "title", "Course": "relation", "Due": "date", "Status": "select", "Next Step": "rich_text"},
     "inbox": {"Title": "title", "Link": "url", "Course": "relation", "Status": "select", "Note": "rich_text"},
+    "observations": {"Title": "title", "Area": "select", "Evidence": "rich_text", "Status": "select",
+                     "Last Confirmed": "date", "Course": "relation"},
 }
 INDEX_MD = "The map.\n## Map\n```json\n" + json.dumps({"version": 1, "databases": {
-    key: {"database_id": f"db-{key}", "data_source_id": source} for key, source in DS.items()}}) + "\n```\n"
+    key: {"database_id": f"db-{key}", "data_source_id": source} for key, source in DS.items()}}) + "\n```\n" + (
+    "## Filing protocol\n\nFile every turn unasked.\n\n1. **Courses**: rewrite the summary.\n\n## New term\n\n1. Add it.\n")
 
 
 def text(value):
@@ -176,9 +179,13 @@ async def test_index_is_discovered_through_search_when_not_configured(notion):
     assert hq.index_page_id == INDEX
 
 
-async def test_overview_returns_term_courses_and_instructor_names(tools):
+async def test_overview_returns_term_courses_and_instructor_names(notion, tools):
+    notion.add("observations", "obs-1", Title="Prefers one topic at a time", Status="Active", Area="Habit")
+    notion.add("observations", "obs-2", Title="Old claim", Status="Resolved", Area="Habit")
     result = await call(tools, "hq_overview", {})
     assert result["status"] == "ok"
+    assert result["filing_protocol"] == "File every turn unasked.\n\n1. **Courses**: rewrite the summary."
+    assert [o["title"] for o in result["observations"]] == ["Prefers one topic at a time"]
     assert result["term"][0]["title"] == "2026-27 Fall"
     assert result["courses"] == [{"id": "course-243", "code": "MIS243", "name": "General Accounting",
                                   "instructors": ["Dr. Bozkurt"], "summary": None, "lectures": 0, "materials": 0}]
@@ -277,6 +284,49 @@ def test_ultron_holds_the_hq_tools_and_knows_them():
     from app.profiles.registry import ProfileRegistry
 
     ultron = ProfileRegistry().require("ultron")
-    assert {"hq_overview", "hq_list", "hq_read", "hq_create", "hq_update"} <= ultron.tools
-    assert "hq_overview" in ultron.character
+    assert {"hq_overview", "hq_list", "hq_read", "hq_create", "hq_update", "hq_file"} <= ultron.tools
+    assert "hq_overview" in ultron.character and "hq_file" in ultron.character
+    assert "never has to ask" in ultron.character
     assert "hq_create" not in ProfileRegistry().require("speda").tools
+
+
+async def test_file_writes_a_whole_session_in_one_call(notion, tools):
+    notion.add("open_loops", "loop-1", Title="Find the post-midterm chapters", Status="Open")
+    result = await call(tools, "hq_file", {"entries": [
+        {"database": "materials", "title": "Post-midterm chapters", "course_code": "MIS243", "kind": "Slides",
+         "summary": "Ch 4, 5, 6, 10."},
+        {"database": "left_for_you", "title": "Ch 4 warm-up", "course_code": "MIS243", "kind": "Quiz",
+         "body": "1. Which flows into owner's equity?"},
+        {"database": "observations", "title": "Catches up late after midterms", "area": "Habit",
+         "evidence": "A month without notes after the midterm.", "date": "2026-12-20"},
+        {"database": "open_loops", "title": "Work through Ch 5, 6, 10", "course_code": "MIS243",
+         "next_step": "Ch 5 after Ch 4 is done.", "due": "2026-12-27"},
+        {"page_id": "loop-1", "status": "Done", "body": "Owner shared them on 2026-12-20."},
+        {"database": "journal", "title": "Accounting catch-up planned", "kind": "Session",
+         "summary": "Chapters identified, sessions booked, office filed."},
+    ]})
+    assert result["status"] == "ok" and result["created"] == 5 and result["updated"] == 1
+    assert [r["status"] for r in result["results"]] == ["created"] * 4 + ["updated", "created"]
+    assert notion.pages["loop-1"]["properties"]["Status"]["select"] == {"name": "Done"}
+    created = {notion.key_of(p["parent"]["data_source_id"]) for p in notion.pages.values()
+               if p["id"].startswith("new-")}
+    assert created == {"materials", "left_for_you", "observations", "open_loops", "journal"}
+    observation = next(p for p in notion.pages.values() if p["id"].startswith("new-")
+                       and p["parent"]["data_source_id"] == DS["observations"])
+    assert observation["properties"]["Status"]["select"] == {"name": "Active"}
+    assert observation["properties"]["Last Confirmed"]["date"] == {"start": "2026-12-20"}
+
+
+async def test_file_reports_each_entry_on_its_own(notion, tools):
+    result = await call(tools, "hq_file", {"entries": [
+        {"database": "materials", "title": "Slides", "date": "2026-12-20"},
+        {"database": "journal", "page_id": "x", "title": "Both"},
+        {"database": "journal", "summary": "No title"},
+        {"page_id": "outside", "summary": "x"},
+        {"database": "journal", "title": "Still filed", "course_code": "NOPE999"},
+        {"database": "journal", "title": "Filed anyway"},
+    ]})
+    assert result["status"] == "partial" and result["created"] == 1 and result["failed"] == 5
+    statuses = [r["status"] for r in result["results"]]
+    assert statuses == ["invalid_arguments", "invalid_arguments", "invalid_arguments", "refused", "error", "created"]
+    assert "date" in result["results"][0]["reason"]

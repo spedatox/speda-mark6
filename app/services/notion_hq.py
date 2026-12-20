@@ -18,6 +18,7 @@ API = "https://api.notion.com/v1"
 # Page-markdown endpoints require 2026-03-11 or later; data source endpoints accept it too.
 VERSION = "2026-03-11"
 MAP_TTL = 600
+PROTOCOL_HEADING = "Filing protocol"
 DATABASES = ("terms", "courses", "instructors", "lectures", "materials", "left_for_you",
              "journal", "observations", "open_loops", "inbox")
 _JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
@@ -110,6 +111,7 @@ class NotionHQ:
         self.transport = transport
         self._map = None
         self._map_at = 0.0
+        self.protocol = ""
         self._schemas = {}
         self._lock = asyncio.Lock()
 
@@ -141,12 +143,28 @@ class NotionHQ:
             if self._map and not refresh and time.monotonic() - self._map_at < MAP_TTL:
                 return self._map
             page_id = self.index_page_id or await self._discover_index()
-            parsed = self._parse_index((await self.markdown(page_id))[0])
+            text = (await self.markdown(page_id))[0]
+            parsed = self._parse_index(text)
             if parsed is None:
                 raise NotionHQError("index_unreadable", "The HQ Index page has no readable JSON map.")
             self.index_page_id = page_id
             self._map, self._map_at = parsed, time.monotonic()
+            self.protocol = self._section(text, PROTOCOL_HEADING)
             return parsed
+
+    @staticmethod
+    def _section(text, heading):
+        """Body of one level-2 section of the Index, so the owner can edit the protocol in Notion."""
+        lines, out, inside = (text or "").splitlines(), [], False
+        for line in lines:
+            if line.startswith("## "):
+                if inside:
+                    break
+                inside = line[3:].strip().lower() == heading.lower()
+                continue
+            if inside:
+                out.append(line)
+        return "\n".join(out).strip()
 
     @staticmethod
     def _parse_index(text):
