@@ -287,6 +287,7 @@ def test_ultron_holds_the_hq_tools_and_knows_them():
     assert {"hq_overview", "hq_list", "hq_read", "hq_create", "hq_update", "hq_file"} <= ultron.tools
     assert "hq_overview" in ultron.character and "hq_file" in ultron.character
     assert "never has to ask" in ultron.character
+    assert "read_chat_attachment" in ultron.character and "only a preview" in ultron.character
     assert "hq_create" not in ProfileRegistry().require("speda").tools
 
 
