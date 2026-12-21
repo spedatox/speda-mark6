@@ -69,6 +69,19 @@ installments are not marked paid. Any excess remains disclosed as unallocated.
 Bill/invoice payments with an exact original document number settle the unique
 unreversed obligation in that book and verify the original principal account.
 
+`search` finds transactions across the whole posted history (`services/solus/search.py`,
+also `GET /solus/api/v1/books/{id}/search`). It matches every given name against the
+description, counterparty, document reference and account/category names, ignoring
+Turkish letters, case and case endings, and filters by date, direction, account,
+category and amount. Totals cover all confident matches; an undone transaction is
+listed as reversed and not counted. Masked, shortened or misspelt names, a shared
+first name, and names found only beside the line in its source are returned as
+`possible` with the reason, outside the totals. Matches removed by a filter are
+counted in `excluded_by_filters`. Relations such as "my sister" are resolved to
+names by Sentinel from Iacon before searching; Solus stores no family list.
+`capture` accepts `counterparty`, kept in the event's document details; a retry
+keeps the counterparty first recorded. `events` remains a newest-first feed.
+
 `summary` reports actual occurrence-date totals. `forecast` separates confirmed
 unpaid obligations from recurring estimates. `statement` uses the card's real
 calendar/statement edition. No estimate automatically creates an actual journal.

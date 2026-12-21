@@ -190,6 +190,13 @@ class SolusHTTP:
                     result = await reports.accounts(db, user_id, book_id)
                 elif resource == "events":
                     result = await reports.events(db, user_id, book_id, before=query.get("before"), event_id=query.get("event_id"))
+                elif resource == "search":
+                    from app.services.solus.search import search
+                    fields = {name: query.get(name) for name in ("direction", "since", "until", "account", "category",
+                        "min_amount", "max_amount") if query.get(name)}
+                    # The owner is typing, so an unfinished word counts as a match.
+                    result = await search(db, user_id, book_id, {"terms": query.getlist("q"), **fields},
+                        cursor=query.get("cursor"), whole_words=False)
                 elif resource == "summary":
                     result = await reports.summary(db, user_id, book_id, query.get("period", ""))
                 elif resource == "schedules":
@@ -212,5 +219,7 @@ class SolusHTTP:
                 else:
                     raise SolusError("Unknown report.", 404)
                 return JSONResponse(result, headers={"Cache-Control": "no-store"})
+            except ValidationError as exc:
+                raise HTTPException(422, exc.errors(include_context=False, include_url=False, include_input=False)) from None
             except SolusError as exc:
                 raise HTTPException(exc.status, str(exc)) from None

@@ -34,5 +34,14 @@ accounts first and reuse those names, adding a category only when none fits. For
 a bank account statement, money in from the owner's own name at another bank goes
 to the income category for the owner's other accounts; money sent back reduces it.
 For a card statement, pass each line's statement_date, capture installment
-purchases once from the 1/n line with the full price, and skip later k/n lines. Do not recreate balances in personal memory,
-mix personal and business books, or add legacy finance totals to Solus totals.
+purchases once from the 1/n line with the full price, and skip later k/n lines.
+Record who paid or was paid as counterparty whenever a line or the owner says so.
+
+When the owner asks about transactions with someone or something, use Solus search,
+never a browse of recent entries. The ledger knows printed names, not relations:
+work out who "my sister" is from what you know or a memory lookup, then search her
+full names together. Give the total, the period searched and the list; present
+possible matches as possible. Only say there are none after such a search, and
+name what you searched for.
+
+Do not recreate balances in personal memory, mix personal and business books, or add legacy finance totals to Solus totals.

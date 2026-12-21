@@ -292,15 +292,46 @@ function simple(e) {
   }
   return {direction: 'transfer', amount: (to || lines[0])?.amount, currency: (to || lines[0])?.currency, category: to?.account || '', account: from?.account || ''}
 }
-const txSearch = ref(''), txFilter = ref('all')
-const visibleEntries = computed(() => {
-  const query = txSearch.value.trim().toLocaleLowerCase(language.value)
-  return entries.value.map(e => ({...e, view: simple(e)})).filter(e => {
-    if (txFilter.value !== 'all' && e.view.direction !== txFilter.value) return false
-    if (!query) return true
-    return [e.description, e.view.category, e.view.account].some(v => (v || '').toLocaleLowerCase(language.value).includes(query))
-  }).sort((a, b) => b.occurred_on.localeCompare(a.occurred_on))
+// Searching and filtering read the whole ledger on the server, not the loaded page.
+const txSearch = ref(''), txFilter = ref('all'), txSince = ref(''), txUntil = ref('')
+const found = ref(null), searching = ref(false)
+const txActive = computed(() => !!(txSearch.value.trim() || txFilter.value !== 'all' || txSince.value || txUntil.value))
+let searchRun = 0, searchTimer
+async function runSearch(cursor = '') {
+  const run = ++searchRun
+  if (!txActive.value || !bookId.value) { found.value = null; searching.value = false; return }
+  const query = new URLSearchParams()
+  if (txSearch.value.trim()) query.set('q', txSearch.value.trim())
+  if (txFilter.value !== 'all') query.set('direction', txFilter.value)
+  if (txSince.value) query.set('since', txSince.value)
+  if (txUntil.value) query.set('until', txUntil.value)
+  if (cursor) query.set('cursor', cursor)
+  searching.value = true
+  try {
+    const result = await api.read(`/books/${bookId.value}/search?${query}`)
+    // A slower answer to an earlier question must not replace the current one.
+    if (run !== searchRun) return
+    found.value = cursor ? {...result, items: [...found.value.items, ...result.items], possible: found.value.possible} : result
+    error.value = ''
+  } catch (e) {
+    if (run !== searchRun) return
+    found.value = null; error.value = e.message
+    if (e.status === 401) authenticated.value = false
+  } finally { if (run === searchRun) searching.value = false }
+}
+watch([txSearch, txFilter, txSince, txUntil], () => {
+  clearTimeout(searchTimer); searchRun++
+  found.value = null; searching.value = txActive.value
+  searchTimer = setTimeout(runSearch, 250)
 })
+watch(entries, () => { if (txActive.value) runSearch() })
+const viewed = list => list.map(e => ({...e, view: simple(e)}))
+const visibleEntries = computed(() => txActive.value ? viewed(found.value?.items || [])
+  : viewed(entries.value).sort((a, b) => b.occurred_on.localeCompare(a.occurred_on)))
+const visibleGroups = computed(() => [
+  ...groupByDay(visibleEntries.value),
+  ...(txActive.value ? groupByDay(viewed(found.value?.possible || [])).map((g, i) => ({...g, possible: true, first: !i})) : []),
+])
 function groupByDay(list) {
   const groups = []
   for (const e of list) {
@@ -500,20 +531,24 @@ onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).config
             </form>
           </section>
           <section class="panel">
-            <div class="list-tools"><input v-model="txSearch" type="search" :placeholder="t('Search transactions')" :aria-label="t('Search transactions')"><div class="chips"><button v-for="f in [['all','All'],['out','Money out'],['in','Money in'],['transfer','Transfers']]" :key="f[0]" type="button" class="chip" :class="{active:txFilter===f[0]}" @click="txFilter=f[0]">{{ t(f[1]) }}</button></div></div>
-            <div v-for="g in groupByDay(visibleEntries)" :key="g.date" class="day-group">
+            <div class="list-tools"><input v-model="txSearch" type="search" :placeholder="t('Search transactions')" :aria-label="t('Search transactions')"><div class="chips"><button v-for="f in [['all','All'],['out','Money out'],['in','Money in'],['transfer','Transfers']]" :key="f[0]" type="button" class="chip" :class="{active:txFilter===f[0]}" @click="txFilter=f[0]">{{ t(f[1]) }}</button></div><label class="tx-date">{{ t("From date") }}<input v-model="txSince" type="date" :max="txUntil || undefined"></label><label class="tx-date">{{ t("To date") }}<input v-model="txUntil" type="date" :min="txSince || undefined"></label></div>
+            <p v-if="txActive && found" class="muted tx-found" role="status">{{ found.count }} {{ t("found in") }} {{ found.searched.transactions }} {{ t("transactions") }}<template v-for="(sums,code) in found.totals" :key="code"><span v-if="!/^0(\.0+)?$/.test(sums.in)"> · {{ t("Money in") }} {{ fmt(sums.in) }} {{code}}</span><span v-if="!/^0(\.0+)?$/.test(sums.out)"> · {{ t("Money out") }} {{ fmt(sums.out) }} {{code}}</span><span v-if="!/^0(\.0+)?$/.test(sums.transfer)"> · {{ t("Transfers") }} {{ fmt(sums.transfer) }} {{code}}</span></template></p>
+            <div v-for="g in visibleGroups" :key="(g.possible?'possible:':'')+g.date" class="day-group">
+              <h3 v-if="g.first">{{ t("Possible matches, not in the totals") }}</h3>
               <span class="day-label">{{ dayLabel(g.date) }}</span>
               <div v-for="e in g.items" :key="e.id" class="tx-item">
-                <button type="button" class="tx-row clickable" :aria-expanded="expanded===e.id" @click="expanded = expanded===e.id ? '' : e.id"><span class="avatar" :style="{background:e.view.direction==='transfer'?'#64748b':tint(e.view.category)}">{{ e.view.direction==='transfer' ? '⇄' : initials(e.view.category) }}</span><span class="tx-main">{{e.description}}<small>{{ e.view.direction==='transfer' ? e.view.account+' → '+e.view.category : t(e.view.category)+(e.view.account?' · '+e.view.account:'') }}<template v-if="e.reverses_id"> · {{ t("Correction") }}</template></small></span><strong :class="e.view.direction">{{ signed(e.view) }}{{ fmt(e.view.amount) }} <small>{{e.view.currency}}</small></strong></button>
+                <button type="button" class="tx-row clickable" :aria-expanded="expanded===e.id" @click="expanded = expanded===e.id ? '' : e.id"><span class="avatar" :style="{background:e.view.direction==='transfer'?'#64748b':tint(e.view.category)}">{{ e.view.direction==='transfer' ? '⇄' : initials(e.view.category) }}</span><span class="tx-main">{{e.description}}<small>{{ e.view.direction==='transfer' ? e.view.account+' → '+e.view.category : t(e.view.category)+(e.view.account?' · '+e.view.account:'') }}<template v-if="e.reverses_id"> · {{ t("Correction") }}</template><template v-if="e.reversed"> · {{ t("Undone") }}</template></small></span><strong :class="e.view.direction">{{ signed(e.view) }}{{ fmt(e.view.amount) }} <small>{{e.view.currency}}</small></strong></button>
                 <div v-if="expanded===e.id" class="tx-detail">
-                  <span>{{ t("Recorded by") }} {{e.actor}}<template v-if="e.booked_on!==e.occurred_on"> · {{ t("Bank date") }} {{e.booked_on}}</template></span>
-                  <form v-if="!e.reverses_id && reversal.id===e.id" @submit.prevent="reverse" class="form-grid"><label>{{ t("Reason") }}<input :disabled="busy" v-model="reversal.reason" required></label><label>{{ t("Correction date") }}<input :disabled="busy" v-model="reversal.occurred_on" type="date" required></label><button :disabled="busy">{{ t("Undo transaction") }}</button><button type="button" class="quiet" @click="reversal.id=''">{{ t("Cancel") }}</button></form>
-                  <button v-else-if="!e.reverses_id" class="secondary small" @click="reversal.id=e.id">{{ t("Undo…") }}</button>
+                  <span>{{ t("Recorded by") }} {{e.actor}}<template v-if="e.booked_on!==e.occurred_on"> · {{ t("Bank date") }} {{e.booked_on}}</template><template v-if="e.counterparty || e.document?.party"> · {{ t("With") }} {{e.counterparty || e.document.party}}</template></span>
+                  <form v-if="!e.reverses_id && !e.reversed && reversal.id===e.id" @submit.prevent="reverse" class="form-grid"><label>{{ t("Reason") }}<input :disabled="busy" v-model="reversal.reason" required></label><label>{{ t("Correction date") }}<input :disabled="busy" v-model="reversal.occurred_on" type="date" required></label><button :disabled="busy">{{ t("Undo transaction") }}</button><button type="button" class="quiet" @click="reversal.id=''">{{ t("Cancel") }}</button></form>
+                  <button v-else-if="!e.reverses_id && !e.reversed" class="secondary small" @click="reversal.id=e.id">{{ t("Undo…") }}</button>
                 </div>
               </div>
             </div>
-            <p v-if="!visibleEntries.length" class="muted">{{ t(entries.length ? 'No matching transactions.' : 'No transactions yet.') }}</p>
-            <button v-if="eventCursor" class="secondary" @click="moreEvents" :disabled="busy">{{ t("Load more") }}</button>
+            <p v-if="searching" class="muted">{{ t("Searching…") }}</p>
+            <p v-else-if="!visibleEntries.length" class="muted">{{ t(txActive ? 'No matching transactions.' : 'No transactions yet.') }}</p>
+            <button v-if="txActive && found?.next_cursor" class="secondary" @click="runSearch(found.next_cursor)" :disabled="searching">{{ t("Load more") }}</button>
+            <button v-if="!txActive && eventCursor" class="secondary" @click="moreEvents" :disabled="busy">{{ t("Load more") }}</button>
           </section>
         </div>
         <div v-if="page==='Journal'"><section class="panel"><h2>{{ t("Record an occurrence") }}</h2><p>{{ t("Card purchases recognise the full expense once. Installments appear on the statement; payments reduce debt.") }}</p><form @submit.prevent="post"><div class="form-grid"><label>{{ t("Operation") }}<select :disabled="busy" :aria-label="t('Operation')" v-model="tx.kind"><option v-for="k in ['expense','income','card_purchase','transfer','debt_payment','refund','invoice','bill','invoice_payment','bill_payment','credit_note','loan_disbursement','opening','journal','fx','reimbursement']" :value="k" :key="k">{{ t(k.replaceAll('_',' ')) }}</option></select></label><label>{{ t("Description") }}<input :disabled="busy" v-model="tx.description" required maxlength="500"></label><label>{{ t("Occurrence date") }}<input :disabled="busy" v-model="tx.occurred_on" type="date" :max="localDate()" required></label><label>{{ t("Bank booking date (optional)") }}<input :disabled="busy" v-model="tx.booked_on" type="date" :max="localDate()"></label><label v-if="advanced && tx.kind!=='card_purchase'">{{ t("Printed statement date (optional)") }}<input :disabled="busy" v-model="tx.billed_on" type="date"></label></div>

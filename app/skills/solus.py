@@ -10,6 +10,7 @@ from app.skills.base import Skill
 from app.models.solus_ledger import SolusBook, SolusCommand
 from app.schemas.solus_capture import Capture
 from app.services.solus import reports
+from app.services.solus.search import Search, search
 from app.services.solus.capture import capture, configure_routing
 from app.services.solus.store import run_financial_command, source_for
 from app.services.solus.commands import SolusError
@@ -18,16 +19,31 @@ ROUTING_FIELDS = {'book_id','expected_version','payment_account','income_account
     'expense_category','income_category','card_payment_allocation'}
 
 
+def compact(result):
+    """Search rows small enough that a full page always fits the tool preview."""
+    def row(item):
+        account = {side:' + '.join(l['account'] for l in item['lines'] if l['side']==side)[:120] for side in ('credit','debit')}
+        return {'id':item['id'],'date':item['occurred_on'],'description':item['description'][:160],'kind':item['kind'],
+            'direction':item['direction'],'amount':item['amount'],'currency':item['currency'],
+            'from':account['credit'],'to':account['debit'],
+            **{key:item[key] for key in ('counterparty','reversed','possible_because') if item.get(key)}}
+    return {**result,'items':[row(i) for i in result['items']],'possible':[row(i) for i in result['possible'][:10]]}
+
+
 class SolusAccountingSkill(Skill):
     name = 'solus_accounting'
     read_only = False
     memoize = False
     deferred = False
     restricted_to = frozenset({'sentinel'})
-    search_keywords = 'solus accounting finance expense income transfer card installment debt ledger budget receipt'
+    search_keywords = 'solus accounting finance expense income transfer card installment debt ledger budget receipt search find person merchant'
     description = (
         'Record owner financial occurrences in Solus or read its exact ledger reports. '
         'Use capture with the transaction facts (kind, amount in any common format such as 1.166,33, date in any common format, accounts by name or id, optional quote of the source line); it posts immediately and the server builds balanced postings, installments and duplicate identities, so the same line captured twice records once. '
+        'To find transactions by person, merchant, subject, category, account, amount or date use search: it reads the whole history at once. events only pages through the latest entries, so never conclude from it that something is absent. '
+        'Ledger lines carry printed names, not relations: for my sister, kardeşim or my landlord take the name from context or memory_lookup, then pass its full forms together in search.terms (e.g. maiden and married name). '
+        'Report count and totals from the result, follow next_cursor for the rest, and mention possible matches separately; when those are plainly the same person, search once more with the form they use for an exact total. If nothing is found, say which names were searched. '
+        'Set counterparty on capture whenever the person or merchant is known. '
         'Use books/accounts to see names, configure for book/account/card-calendar setup or to set default accounts (payment_account, card_account, expense_category, income_account, income_category), and receipt to read a saved result. '
         'Record a card payment as card_payment, not new spending, and do not invent exchange rates. '
         'Before capturing, read accounts once and use the existing category names; create a new category (configure account_create) only when none fits. '
@@ -36,10 +52,10 @@ class SolusAccountingSkill(Skill):
         'A needs_information result means only that an account or book could not be resolved; pick from the returned candidates and retry once. '
         'A date_note means a date was assumed; tell the owner or record the correction. This records bookkeeping only and never moves money.')
     input_schema = {'type':'object','properties':{
-        'operation':{'type':'string','enum':['books','accounts','events','summary','schedules','plans','statement','forecast','business','positions','reconciliations','capture','configure','receipt']},
+        'operation':{'type':'string','enum':['books','accounts','search','events','summary','schedules','plans','statement','forecast','business','positions','reconciliations','capture','configure','receipt']},
         'book_id':{'type':'string','maxLength':120}, 'period':{'type':'string','pattern':r'^\d{4}-\d{2}$'},
         'account_id':{'type':'string','maxLength':36},'cursor':{'type':'string','maxLength':200},
-        'command_key':{'type':'string','maxLength':200}, 'facts':Capture.model_json_schema(),
+        'command_key':{'type':'string','maxLength':200}, 'facts':Capture.model_json_schema(),'search':Search.model_json_schema(),
         'configuration':{'type':'object','description':'book_create, account_create or card_calendar_put fields with that operation; or default accounts (operation routing_put, or no operation) given as account names or ids for payment_account, income_account, card_account, expense_category, income_category, plus optional card_payment_allocation unallocated|oldest_billed. book_id may be given here or at the top level. No journal commands.'},
         'quote':{'type':'string','maxLength':12000}},
         'required':['operation'],'additionalProperties':False}
@@ -96,7 +112,13 @@ class SolusAccountingSkill(Skill):
                 saved = await db.scalar(select(SolusCommand).where(SolusCommand.user_id==context.user_id,
                     SolusCommand.command_key==args['command_key']))
                 return dict(saved.receipt) if saved else {'status':'not_found','meaning':'No committed receipt; this does not authorize a new occurrence.'}
-            book = await db.get(SolusBook,args['book_id'])
+            book_id = args.get('book_id')
+            if not book_id:
+                owned = await reports.books(db,context.user_id)
+                owned = [b for b in owned if b['kind']=='personal'] or owned
+                if len(owned)!=1: raise SolusError('Choose a book_id: '+', '.join(f"{b['name']} ({b['id']})" for b in owned))
+                book_id = owned[0]['id']
+            book = await db.get(SolusBook,book_id)
             if not book or book.user_id!=context.user_id: raise SolusError('Book not found.',404)
             # Current-period reads use the admitted turn's clock, not a later
             # provider/tool execution time across midnight.
@@ -108,6 +130,11 @@ class SolusAccountingSkill(Skill):
                 routing = await db.get(SolusRouting,book.id)
                 return {'accounts':await reports.accounts(db,context.user_id,book.id),
                     'routing':{'version':routing.version,'settings':routing.settings} if routing else {'version':0,'settings':{}}}
+            if op=='search':
+                query = dict(args.get('search') or {})
+                if args.get('period') and not {'since','until'} & set(query):
+                    query['since'],query['until'] = reports.period_bounds(args['period'])
+                return compact(await search(db,context.user_id,book.id,query,cursor=args.get('cursor'),limit=40))
             if op=='events': return await reports.events(db,context.user_id,book.id,before=args.get('cursor'))
             if op=='schedules': return await reports.schedules(db,context.user_id,book.id,period=period,after=args.get('cursor'))
             if op=='plans': return await reports.plans(db,context.user_id,book.id)
