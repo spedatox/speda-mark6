@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import settings
+from app.services.solus.transport import APP_FILE_PATHS as SOLUS_APP_FILES
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         if not api_key or not hmac.compare_digest(api_key, settings.speda_api_key):
             service = getattr(request.app.state,'solus_http',None)
             if service:
-                if request.method in {'GET','HEAD'} and (path in {'/solus','/solus/'} or path.startswith('/solus/assets/')):
+                if request.method in {'GET','HEAD'} and (path in {'/solus','/solus/'} or path in SOLUS_APP_FILES or path.startswith('/solus/assets/')):
                     return await call_next(request)
                 if (path,request.method) in {('/solus/api/v1/login','POST'),('/solus/api/v1/setup','POST'),('/solus/api/v1/auth-status','GET')}:
                     return await call_next(request)

@@ -107,6 +107,39 @@ the file, so re-importing a file records nothing twice. The detailed format
 (`kind, debit_account, credit_account, event_ref`) is still accepted. Files may
 be comma, semicolon or tab separated, with Turkish or English amounts and dates.
 
+## Installed app (PWA)
+
+Solus installs from Chrome, Edge or Safari on phones and computers. Sources are in
+`packages/solus/pwa` (service worker, manifests, icons, build plugin) and
+`packages/solus/src/pwa.js`; every production build emits them, so deployment does
+not change. Installing needs HTTPS or loopback.
+
+- The service worker stores only the public shell: page, script, styles and logo.
+  It never handles `/solus/api`, so no balance, transaction or credential enters
+  Cache Storage, IndexedDB or web storage. Without a connection Solus opens to a
+  plain "can't connect" screen and continues by itself when the connection returns.
+  There is deliberately no offline ledger and no offline entry queue.
+- If the connection drops while Solus is open, loaded figures stay visible with
+  their load time and saving is refused before anything is sent. A save whose
+  answer was lost keeps its opaque retry key on the device, even after the app is
+  closed, until its receipt is checked or resolved.
+- Locking offline hides the books at once and ends the server session at the next
+  contact. Figures also leave the screen after 30 minutes without server contact.
+- A new version downloads in the background and waits for the owner to press
+  Update. It applies by itself only on the login screen of a fresh start.
+- Shortcuts open spending, income and transactions. A CSV opened with Solus on a
+  computer, or shared to it on Android, lands on the import screen; it is held in
+  memory only and nothing is imported until the owner confirms. iOS supports
+  neither file opening nor sharing into web apps.
+- `sw.js` and both manifests are public, sent with `no-cache`, and limited to those
+  exact names. Do not add long-lived caching for them at the proxy.
+
+`npm test` covers the logic. `npm run test:pwa` drives a real browser against a
+disposable server (see the header of `tests/pwa.browser.mjs`). After a logo change
+run `node pwa/render-icons.mjs`; after a visible redesign run
+`node pwa/capture-screenshots.mjs`, which writes invented books into the server it
+is pointed at.
+
 ## Browser and deployment
 
 Original `/solus/api/v1` reports, native commands, receipts, previews and browser

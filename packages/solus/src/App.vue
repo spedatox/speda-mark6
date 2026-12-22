@@ -1,19 +1,26 @@
 <script setup>
 import BookPosition from './BookPosition.vue'
 import solusLogo from './assets/solus-logo.svg'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { createAPI } from './api'
 import { formatAmount, initialLanguage, normalizeAmounts, translate } from './i18n'
+import { applyUpdate, checkForUpdate, install, onLaunch, pwa, takeSharedFile } from './pwa'
+import { launchAction } from './launch'
 const language = ref(initialLanguage())
 const t = text => translate(text, language.value)
 const fmt = value => formatAmount(value, language.value)
 watch(language, value => {
   document.documentElement.lang = value
   try { localStorage.setItem('solus_language', value) } catch {}
+  const manifest = document.querySelector('link[rel=manifest]')
+  if (manifest) manifest.href = value === 'tr' ? '/solus/manifest.tr.webmanifest' : '/solus/manifest.webmanifest'
 }, { immediate: true })
 const pendingReads = ref(0)
 const loadingData = computed(() => pendingReads.value > 0)
-const api = createAPI()
+// Whether Solus last answered, and when. The browser's own online flag is only a hint.
+const connected = ref(navigator.onLine !== false)
+let lastContact = Date.now()
+const api = createAPI({onConnection: ok => { connected.value = ok; if (ok) lastContact = Date.now() }})
 const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
 const authenticated = ref(false), key = ref(''), busy = ref(false), error = ref(''), notice = ref('')
 const password = ref(''), newPassword = ref(''), confirmPassword = ref(''), configured = ref(true)
@@ -45,20 +52,51 @@ const investment=reactive({holding_account_id:'',cash_account_id:'',instrument:'
 const sale=reactive({lot_id:'',cash_account_id:'',gain_account_id:'',loss_account_id:'',quantity:'',proceeds:'',fee:'0.00',fee_account_id:'',occurred_on:localDate()})
 const valuation=reactive({account_id:'',instrument:'',as_of:localDate(),value:''})
 
+// 'starting' until the first answer; 'offline' when Solus opened without a connection.
+const stage = ref('starting'), loadedAt = ref('')
+let openedOnce = false
+function fail(e) {
+  if (e.status === 401) authenticated.value = false
+  error.value = !e.unreachable ? e.message
+    : api.hasPending() ? 'The connection dropped while saving. Check the earlier save below before entering it again.'
+    : navigator.onLine === false ? 'No internet connection.' : 'Solus is not answering right now. Try again shortly.'
+}
+function clearFigures() {
+  authenticated.value = false; sheetOpen.value = false
+  accounts.value = []; entries.value = []; summary.value = null; schedules.value = []; plans.value = []; forecast.value = null
+  business.value = null; statement.value = null; reconciliations.value = []; positions.value = {lots:[],valuations:[]}; legacy.value = []
+}
+async function start() {
+  try {
+    await api.finishLock()
+    configured.value = (await api.read('/auth-status')).configured
+    await api.resume()
+  } catch (e) { stage.value = e.unreachable ? 'offline' : 'ready'; authenticated.value = false; return }
+  stage.value = 'ready'; authenticated.value = true
+  await act(loadBooks)
+}
+const retrying = ref(false)
+async function retry() {
+  if (retrying.value) return
+  retrying.value = true
+  try { if (stage.value === 'offline') await start(); else await api.read('/auth-status') } catch {} finally { retrying.value = false }
+}
 async function act(fn) {
   if (busy.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  try { await fn() } catch (e) { error.value = e.message; if (e.status === 401) authenticated.value = false }
+  try { await fn() } catch (e) { fail(e) }
   finally { busy.value = false }
 }
 async function login() { await act(async () => { await api.login(password.value); password.value=''; authenticated.value = true; await loadBooks() }) }
 async function setup() { await act(async()=>{if(newPassword.value!==confirmPassword.value) throw new Error('Passwords do not match.');await api.setup(key.value,newPassword.value,setupToken.value);key.value='';setupToken.value='';password.value=newPassword.value;newPassword.value='';confirmPassword.value='';configured.value=true;await api.login(password.value);password.value='';authenticated.value=true;await loadBooks()}) }
 async function changePassword() { await act(async()=>{if(newPassword.value!==confirmPassword.value) throw new Error('Passwords do not match.');await api.changePassword(password.value,newPassword.value);password.value='';newPassword.value='';confirmPassword.value='';authenticated.value=false;notice.value='Password changed. All sessions were revoked; sign in again.'}) }
-async function logout() { await act(async () => { await api.logout(); authenticated.value = false; accounts.value = []; entries.value = []; summary.value = null }) }
+async function logout() { await act(async () => { try { await api.logout() } catch (e) { if (!e.unreachable) throw e; api.lockLater(); stage.value = 'offline' } clearFigures() }) }
 async function loadBooks() {
   books.value = await api.read('/books')
   if (!bookId.value && books.value.length) bookId.value = (books.value.find(b=>b.revision>0) || books.value[0]).id
   if (bookId.value) await loadBook()
+  openedOnce = true
+  await openLaunch()
 }
 // Each screen loads only the reports it shows; the rest load when it is opened.
 const pageNeeds = {
@@ -95,6 +133,7 @@ async function loadBook() {
   const [a,s,e] = await Promise.all([
     api.read(prefix+'/accounts'), api.read(prefix+`/summary?period=${period.value}`), api.read(prefix+'/events'),
   ])
+  loadedAt.value = new Intl.DateTimeFormat(language.value === 'tr' ? 'tr-TR' : 'en-GB', {hour:'2-digit', minute:'2-digit'}).format(new Date())
   accounts.value = a; summary.value = s; entries.value = e.items; eventCursor.value = e.next_cursor
   loadedReports = new Set()
   if (!cards.value.some(c => c.id === cardId.value)) cardId.value = configuredCards.value[0]?.id || cards.value[0]?.id || ''
@@ -196,7 +235,9 @@ function autoMatch(view) {
 async function reconcile() { await act(async()=>{const statementInput=normalizeAmounts(recon, language.value);const view=await api.read(`/books/${bookId.value}/reconciliation-preview`,{method:'POST',body:JSON.stringify(statementInput)});await save({operation:'reconcile',book_id:bookId.value,...recon,expected_revision:view.revision,source_hash:view.source_hash,matches:autoMatch(view)},'Statement reconciled: source rows, balances and ledger movements all match.');recon.original='';statementFileName.value=''}) }
 async function readCsvFile(event) {
   const file=event.target.files?.[0]; event.target.value=''
-  if(!file) return null
+  return file ? await readCsv(file) : null
+}
+async function readCsv(file) {
   if(file.size>1_000_000) { error.value='CSV must be text under 1 MB.'; return null }
   const bytes=await file.arrayBuffer()
   // Spreadsheet exports are UTF-8 or, from Turkish Excel, Windows-1254.
@@ -239,9 +280,12 @@ function downloadStatementTemplate() {
 }
 // ---- Personal-finance view over the ledger: money in, money out, between accounts.
 const mainNav = ['Overview', 'Transactions', 'Accounts', 'Plans', 'Import & history']
+const tabNav = mainNav.slice(0, 4), sheetNav = mainNav.slice(4)
+const sheetOpen = ref(false)
 const advancedNav = ['Journal', 'Cards & statements', 'Obligations', 'Investments', 'Reports', 'Period controls']
 const showAdvanced = ref(advancedNav.includes(page.value))
-function go(target) { page.value = target; notice.value = ''; error.value = ''; if (advancedNav.includes(target)) showAdvanced.value = true; window.scrollTo?.({top:0}); loadPageData().catch(e => { error.value = e.message; if (e.status === 401) authenticated.value = false }) }
+function go(target) { if (target !== page.value) history.pushState({page:target}, ''); show(target) }
+function show(target) { page.value = target; sheetOpen.value = false; notice.value = ''; error.value = ''; if (advancedNav.includes(target)) showAdvanced.value = true; window.scrollTo?.({top:0}); if (authenticated.value) loadPageData().catch(fail) }
 const scaleOf = text => (String(text).split('.')[1] || '').length
 function toMinor(text, scale) {
   const [whole, fraction=''] = String(text).replace('-','').split('.')
@@ -370,11 +414,72 @@ function exportJournal() {
 watch(bookId,()=>{ tx.debit='';tx.credit='';cardId.value='';act(loadBook) })
 watch(period,()=>act(loadBook))
 watch(cardId,()=>{fillCalendar();loadedReports.delete('statement');if((pageNeeds[page.value]||[]).includes('statement'))act(loadStatement)})
-onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).configured;await api.resume();authenticated.value=true;await act(loadBooks)}catch{authenticated.value=false}})
+// ---- Installed app: what Solus was opened with, idle lock, connection and updates.
+let launch = null, launchFile = null
+async function openLaunch() {
+  if (!launch || !bookId.value) return
+  const {page: target, mode} = launch, file = launchFile
+  const missing = launch.shared && !file
+  launch = null; launchFile = null
+  go(target)
+  if (mode) quick.mode = mode
+  if (missing) error.value = 'The shared file could not be read. Choose it here instead.'
+  if (file) {
+    const csv = await readCsv(file)
+    if (csv) { csvText.value = csv.text; csvFileName.value = csv.name; notice.value = 'File ready. Check the book, then import it.' }
+  }
+}
+async function receiveLaunch(url, file) {
+  const next = file ? launchAction('/solus/?action=import') : launchAction(url)
+  if (!next) return
+  launchFile = file || (next.shared ? await takeSharedFile() : null)
+  launch = next
+  if (authenticated.value && !busy.value) await openLaunch()
+}
+const idleLimit = 30 * 60 * 1000
+async function checkIdle() {
+  // The server ends an idle session at the same limit; this also takes the figures off the screen.
+  if (!authenticated.value || busy.value || Date.now() - lastContact < idleLimit) return
+  clearFigures(); stage.value = 'starting'
+  await start()
+}
+const typing = computed(() => !!(password.value || newPassword.value || key.value || setupToken.value))
+// Before anything was opened there is nothing to lose, so a new version applies by itself.
+watchEffect(() => { if (pwa.updateReady && stage.value !== 'starting' && !authenticated.value && !openedOnce && !typing.value && !busy.value && !launch) applyUpdate() })
+watchEffect(() => { document.title = authenticated.value ? `${t(page.value)} · Solus` : 'Solus' })
+const updateCheck = ref('')
+async function lookForUpdate() {
+  updateCheck.value = 'Checking…'
+  updateCheck.value = {failed:'Could not check. Try again when you are connected.', found:'Downloading the new version…', latest:'You have the latest version.'}[await checkForUpdate()]
+}
+const installHidden = ref(false)
+try { installHidden.value = localStorage.getItem('solus_install_hidden') === '1' } catch {}
+const offerInstall = computed(() => !pwa.installed && !installHidden.value && (pwa.canInstall || pwa.apple))
+function hideInstall() { installHidden.value = true; try { localStorage.setItem('solus_install_hidden', '1') } catch {} }
+onMounted(async () => {
+  history.replaceState({page:page.value}, '')
+  const opened = location.href
+  if (location.search) history.replaceState({page:page.value}, '', location.pathname)
+  addEventListener('popstate', event => show(event.state?.page || 'Overview'))
+  addEventListener('offline', () => { connected.value = false })
+  addEventListener('online', retry)
+  addEventListener('keydown', event => { if (event.key === 'Escape') sheetOpen.value = false })
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkIdle(); if (!connected.value) retry() } })
+  setInterval(() => { if (document.visibilityState === 'visible') { checkIdle(); if (!connected.value) retry() } }, 20_000)
+  onLaunch(receiveLaunch)
+  await receiveLaunch(opened, null)
+  await start()
+})
 </script>
 
 <template>
-  <div v-if="!authenticated" class="login-shell"><label class="language-picker">{{ t('Language') }}<select v-model="language" :aria-label="t('Language')"><option value="tr">Türkçe</option><option value="en">English</option></select></label>
+  <div v-if="pwa.updateReady && (authenticated || openedOnce || typing)" class="update-toast" role="status"><span>{{ t("A new version of Solus is ready.") }}</span><button class="small" @click="applyUpdate" :disabled="busy">{{ t("Update") }}</button></div>
+  <div v-if="stage!=='ready'" class="login-shell" :aria-busy="stage==='starting'">
+    <img class="brandmark" :src="solusLogo" alt="Solus logo" width="128" height="128">
+    <span v-if="stage==='starting'" class="loading-spinner on-dark" role="status" :aria-label="t('Loading data…')"></span>
+    <section v-else class="login-card offline-card"><h2>{{ t("Solus can't connect") }}</h2><p>{{ t("Your books stay on your server and are never stored on this device, so Solus needs a connection to open them.") }}</p><button @click="retry" :disabled="retrying">{{ t(retrying ? 'Connecting…' : 'Try again') }}</button><small>{{ t("Solus opens by itself when the connection returns.") }}</small></section>
+  </div>
+  <div v-else-if="!authenticated" class="login-shell"><label class="language-picker">{{ t('Language') }}<select v-model="language" :aria-label="t('Language')"><option value="tr">Türkçe</option><option value="en">English</option></select></label>
     <img class="brandmark" :src="solusLogo" alt="Solus logo" width="128" height="128"><span class="eyebrow">{{ t("YOUR BOOKS, PRECISELY") }}</span><h1>{{ t("Solus") }}</h1>
     <p>{{ t("A clear view of your money.") }}<br>{{ t("Personal finances and business books, in one place.") }}</p>
     <form v-if="configured" class="login-card" @submit.prevent="login"><h2>{{ t("Welcome back") }}</h2><label>{{ t("Password") }}<input :disabled="busy" v-model="password" type="password" autocomplete="current-password" maxlength="256" required></label><button :disabled="busy">{{ t(busy?'Signing in…':'Open your books →') }}</button><small>{{ t("Private financial workspace. Sessions lock after 30 minutes of inactivity.") }}</small></form>
@@ -386,19 +491,34 @@ onMounted(async()=>{try{configured.value=(await api.read('/auth-status')).config
     <aside>
       <a class="brand" href="/solus/"><img class="brand-logo" :src="solusLogo" alt="" width="40" height="40"><span>{{ t("Solus") }}<small>{{ t("Personal finance") }}</small></span></a>
       <nav :aria-label="t('Main navigation')">
-        <button v-for="item in mainNav" :key="item" :class="{selected:page===item}" @click="go(item)"><span class="nav-icon" :data-icon="item" aria-hidden="true"></span>{{ t(item) }}</button>
-        <button class="nav-group" :aria-expanded="showAdvanced" @click="showAdvanced=!showAdvanced"><span class="nav-icon" data-icon="Advanced" aria-hidden="true"></span>{{ t("Advanced") }}<span class="chevron" aria-hidden="true">{{ showAdvanced ? '▾' : '▸' }}</span></button>
-        <template v-if="showAdvanced"><button v-for="item in advancedNav" :key="item" class="sub" :class="{selected:page===item}" @click="go(item)">{{ t(item) }}</button></template>
-        <button :class="{selected:page==='Settings'}" @click="go('Settings')"><span class="nav-icon" data-icon="Settings" aria-hidden="true"></span>{{ t("Settings") }}</button>
+        <button v-for="item in tabNav" :key="item" :class="{selected:page===item}" :aria-current="page===item ? 'page' : undefined" @click="go(item)"><span class="nav-icon" :data-icon="item" aria-hidden="true"></span>{{ t(item) }}</button>
+        <button class="more-tab" :class="{selected:!tabNav.includes(page)}" :aria-expanded="sheetOpen" @click="sheetOpen=!sheetOpen"><span class="nav-icon" data-icon="Advanced" aria-hidden="true"></span>{{ t("More") }}</button>
+        <div class="nav-rest" :class="{open:sheetOpen}">
+          <button v-for="item in sheetNav" :key="item" :class="{selected:page===item}" @click="go(item)"><span class="nav-icon" :data-icon="item" aria-hidden="true"></span>{{ t(item) }}</button>
+          <button class="nav-group" :aria-expanded="showAdvanced" @click="showAdvanced=!showAdvanced"><span class="nav-icon" data-icon="Advanced" aria-hidden="true"></span>{{ t("Advanced") }}<span class="chevron" aria-hidden="true">{{ showAdvanced ? '▾' : '▸' }}</span></button>
+          <template v-if="showAdvanced || sheetOpen"><button v-for="item in advancedNav" :key="item" class="sub" :class="{selected:page===item}" @click="go(item)">{{ t(item) }}</button></template>
+          <button :class="{selected:page==='Settings'}" @click="go('Settings')"><span class="nav-icon" data-icon="Settings" aria-hidden="true"></span>{{ t("Settings") }}</button>
+          <button class="sheet-lock" @click="logout" :disabled="busy"><span class="nav-icon" data-icon="Lock" aria-hidden="true"></span>{{ t("Lock workspace") }}</button>
+        </div>
       </nav>
-      <div class="aside-bottom"><span class="dot"></span> {{ t("Connected to Igor") }}<button class="quiet" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button></div>
+      <div class="aside-bottom"><span class="dot" :class="{off:!connected}"></span> {{ t(connected ? "Connected to Igor" : "No connection") }}<button class="quiet" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button></div>
     </aside>
+    <div v-if="sheetOpen" class="sheet-scrim" @click="sheetOpen=false"></div>
     <main :aria-busy="busy || loadingData"><header class="topbar"><div><span class="eyebrow">{{ book?.name || t('PERSONAL FINANCES') }}</span><h1>{{ t(page) }}</h1></div><div class="toolbar"><label class="language-picker">{{ t('Language') }}<select v-model="language" :aria-label="t('Language')"><option value="tr">Türkçe</option><option value="en">English</option></select></label><label v-if="books.length>1">{{ t("Book") }}<select :disabled="busy" :aria-label="t('Book')" v-model="bookId"><option value="" disabled>{{ t("Select a book") }}</option><option v-for="b in books" :value="b.id" :key="b.id">{{b.name}}</option></select></label><label>{{ t("Reporting month") }}<input :disabled="busy" v-model="period" type="month" required></label><button class="icon-button" @click="act(loadBook)" :disabled="busy" :aria-label="t('Refresh')" :title="t('Refresh')">↻</button></div></header>
+      <div v-if="!connected" class="offline-bar" role="status"><span><strong>{{ t("No connection") }}</strong> {{ t("Nothing new can be saved for now.") }}<template v-if="loadedAt">{{ " " + t("Figures loaded at") }} {{loadedAt}}.</template></span><button class="secondary small" @click="retry" :disabled="retrying">{{ t(retrying ? 'Connecting…' : 'Try again') }}</button></div>
       <p v-if="error" class="error" role="alert">{{ t(error) }}</p><p v-if="notice" class="notice" role="status">{{ t(notice) }}</p><div v-if="api.hasPending()"><button class="secondary" @click="recoverReceipt" :disabled="busy">{{ t("Check earlier command receipt") }}</button> <button class="secondary" @click="resolveReceipt" :disabled="busy">{{ t("Resolve earlier save") }}</button><p>{{ t("Resolve returns the saved result if it committed, or cancels the unfinished save so it cannot arrive later. Recorded transactions remain intact.") }}</p></div><div v-if="busy" class="loading-overlay" role="status" aria-live="polite" aria-atomic="true"><div class="loading-card"><span class="loading-spinner" aria-hidden="true"></span><strong>{{ t(loadingData ? 'Loading data…' : 'Working…') }}</strong><span v-if="loadingData">{{book?.name}} · {{period}}</span><small>{{ t('Please wait; the screen will update when this finishes.') }}</small></div></div>
       <section v-if="!books.length" class="panel"><h2>{{ t(books.length?'Add a book':'Start with a book') }}</h2><p>{{ t("Keep personal and business activity in separate books. You name the books and accounts.") }}</p><form @submit.prevent="createBook" class="form-grid"><label>{{ t("Name") }}<input :disabled="busy" v-model="bookForm.name" required maxlength="120" :placeholder="t('Name your book')"></label><label>{{ t("Purpose") }}<select :disabled="busy" :aria-label="t('Purpose')" v-model="bookForm.kind"><option value="personal">{{ t("Personal") }}</option><option value="business">{{ t("Freelance / business") }}</option></select></label><label>{{ t("Currency") }}<input :disabled="busy" v-model="bookForm.currency" required maxlength="3"></label><label>{{ t("Timezone") }}<input :disabled="busy" v-model="bookForm.timezone" required></label><button :disabled="busy">{{ t("Create book") }}</button></form></section>
+      <section v-if="page==='Settings'" class="panel"><h2>{{ t("Solus app") }}</h2>
+        <p v-if="pwa.installed">{{ t("Solus is installed on this device.") }}</p>
+        <template v-else-if="pwa.canInstall"><p>{{ t("Install Solus to open it from your home screen or taskbar, in its own window.") }}</p><button @click="install">{{ t("Install Solus") }}</button></template>
+        <p v-else-if="pwa.apple">{{ t("To install, tap Share, then Add to Home Screen. On a Mac, choose Add to Dock in Safari's File menu.") }}</p>
+        <p v-else>{{ t("To install, choose Install or Add to Home Screen in your browser menu. Chrome, Edge and Safari support this.") }}</p>
+        <div v-if="pwa.supported" class="app-update"><button class="secondary small" @click="lookForUpdate" :disabled="updateCheck==='Checking…'">{{ t("Check for updates") }}</button><small role="status">{{ pwa.updateReady ? '' : t(updateCheck) }}</small></div>
+      </section>
       <section v-if="page==='Settings'" class="panel"><h2>{{ t("Password & security") }}</h2><button class="secondary" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button><p>{{ t("Changing your password signs out every Solus browser session. Your accounting records remain intact.") }}</p><form @submit.prevent="changePassword" class="form-grid"><label>{{ t("Current password") }}<input :disabled="busy" v-model="password" type="password" autocomplete="current-password" required maxlength="256"></label><label>{{ t("New password") }}<input :disabled="busy" v-model="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>{{ t("Confirm new password") }}<input :disabled="busy" v-model="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><button :disabled="busy">{{ t("Change password & sign out") }}</button></form><p>{{ t("Login attempts are limited. Sessions expire after 30 minutes of inactivity or 8 hours, and authorize only the Solus API. Passwords are stored as salted, memory-hard hashes.") }}</p></section>
       <template v-if="book">
         <div v-if="page==='Overview'" class="home">
+          <section v-if="offerInstall" class="install-card"><img :src="solusLogo" alt="" width="36" height="36"><div><strong>{{ t("Keep Solus one tap away") }}</strong><span>{{ t(pwa.canInstall ? "Install Solus to open it from your home screen or taskbar, in its own window." : "To install, tap Share, then Add to Home Screen. On a Mac, choose Add to Dock in Safari's File menu.") }}</span></div><div class="install-actions"><button v-if="pwa.canInstall" class="small" @click="install">{{ t("Install") }}</button><button class="quiet" @click="hideInstall">{{ t("Not now") }}</button></div></section>
           <section class="hero">
             <div class="hero-main">
               <span class="hero-label">{{ t("Total balance") }} · {{currency}}</span>

@@ -1,5 +1,5 @@
 :root{--navy:#0b1f3a;--navy-2:#12305a;--blue:#1d5fd1;--teal:#13b3a3;--bg:#f2f4f8;--card:#fff;--ink:#0f1b2d;--muted:#6b778c;--line:#e4e8ef;--pos:#0e9f6e;--neg:#d6364a;--radius:18px;--shadow:0 1px 2px #0f1b2d0a,0 8px 24px #0f1b2d0d;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);font-synthesis:none;line-height:1.5;font-size:14px;-webkit-font-smoothing:antialiased}
-*{box-sizing:border-box}body{margin:0}
+*{box-sizing:border-box}body{margin:0}button,a,select,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit}
 button{cursor:pointer;border:1px solid transparent;border-radius:12px;padding:11px 18px;background:var(--blue);color:#fff;font-weight:600;transition:background .15s,box-shadow .15s,transform .05s}
 button:hover{background:#174fb0}button:active{transform:translateY(1px)}button:disabled{opacity:.5;cursor:wait}
@@ -149,7 +149,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:450px;overflow:auto;f
 textarea{resize:vertical;font-family:ui-monospace,monospace;font-size:12px}
 footer{font-size:11px;color:#8a94a6;margin-top:34px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 /* login */
-.login-shell{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 22px;background:radial-gradient(80% 60% at 85% 0%,#1fb5a640,transparent 60%),linear-gradient(160deg,var(--navy) 0%,var(--navy-2) 60%,#1b4f9c 100%);text-align:center;color:#fff;position:relative}
+.login-shell{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 22px;background:radial-gradient(80% 60% at 85% 0%,#1fb5a640,transparent 60%),linear-gradient(160deg,var(--navy) 0%,var(--navy-2) 60%,#1b4f9c 100%);text-align:center;color:#fff;position:relative}
 .login-shell .eyebrow{color:#9fb6da}.login-shell h1{font-size:52px;letter-spacing:-1.5px;margin-bottom:10px;color:#fff}.login-shell>p{font-size:14px;color:#c4d3ea}
 .brandmark{width:84px;height:84px;filter:brightness(0) invert(1);margin-bottom:16px}
 .login-card{text-align:left;width:min(100%,380px);margin:22px 0;padding:28px;border-radius:22px;background:#fff;color:var(--ink);box-shadow:0 24px 60px #00000040}
@@ -162,22 +162,51 @@ footer{font-size:11px;color:#8a94a6;margin-top:34px;display:flex;justify-content
 .loading-card{display:flex;flex-direction:column;align-items:center;gap:12px;padding:28px 32px;max-width:calc(100vw - 32px);text-align:center;background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:0 20px 50px #0b1f3a26}
 .loading-card>span{overflow-wrap:anywhere}
 .loading-spinner{width:34px;height:34px;border:3px solid #dde5f2;border-top-color:var(--blue);border-radius:50%;animation:solus-spin .8s linear infinite}
+/* installed app */
+button.small{padding:7px 14px;font-size:12.5px}
+.more-tab,.sheet-lock{display:none}.nav-rest{display:contents}
+.nav-icon[data-icon=Lock]::before{content:"⏻"}
+.dot.off{background:#f2b705;box-shadow:0 0 0 3px #f2b70533}
+.offline-bar{display:flex;align-items:center;justify-content:space-between;gap:14px;background:#fff8e1;border:1px solid #f3dc97;color:#6b4e00;border-radius:14px;padding:11px 16px;margin-bottom:16px;font-size:13px}
+.offline-bar button{flex-shrink:0}
+.update-toast{position:fixed;z-index:900;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:calc(100vw - 28px);display:flex;align-items:center;gap:16px;padding:11px 12px 11px 18px;border-radius:16px;background:var(--navy);color:#fff;font-weight:600;font-size:13px;box-shadow:0 16px 40px #0b1f3a55;border:1px solid #ffffff24}
+.update-toast button{background:#fff;color:var(--navy);flex-shrink:0}
+.install-card{display:flex;align-items:center;gap:16px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:14px 18px;margin-bottom:18px;box-shadow:var(--shadow)}
+.install-card img{box-sizing:content-box;padding:8px;border-radius:14px;background:#eaf4f0;flex-shrink:0}
+.install-card>div:nth-child(2){flex:1;min-width:0}.install-card strong{display:block}.install-card span{font-size:12.5px;color:var(--muted)}
+.install-actions{display:flex;align-items:center;gap:14px;flex-shrink:0}
+.panel>button+p{margin-top:12px}
+.app-update{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.offline-card p{margin-bottom:0}.loading-spinner.on-dark{border-color:#ffffff33;border-top-color:#fff;margin-top:14px}
 @keyframes solus-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.loading-spinner{animation:none;border-style:dotted}}
+@keyframes solus-rise{from{transform:translateY(16px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.loading-spinner{animation:none;border-style:dotted}.nav-rest.open{animation:none!important}}
 /* responsive: phone-style layout with a bottom tab bar */
 @media(max-width:900px){
   .shell{grid-template-columns:minmax(0,1fr)}
   .toolbar{width:100%}.toolbar>label{flex:1;min-width:120px}.toolbar select,.toolbar input{max-width:none}
   .hero-actions button{flex:1 1 auto}
   aside{position:fixed;inset:auto 0 0 0;height:auto;z-index:50;padding:6px 8px calc(6px + env(safe-area-inset-bottom));flex-direction:row;background:var(--navy);box-shadow:0 -6px 20px #0b1f3a33}
-  .brand,.aside-bottom{display:none}
-  nav{flex-direction:row;overflow-x:auto;gap:2px;width:100%}
-  nav button{flex-direction:column;gap:3px;font-size:10px;line-height:1.15;padding:6px 4px;min-width:68px;max-width:76px;justify-content:flex-start;text-align:center;white-space:normal}
-  nav button.selected{box-shadow:inset 0 -3px 0 var(--teal)}
-  nav button.sub{padding:7px 10px;min-width:auto}nav .chevron{display:none}
-  main{padding:20px 14px 110px}
+  .brand,.aside-bottom,.nav-rest,.nav-group{display:none}
+  aside{overflow:visible;padding-left:calc(8px + env(safe-area-inset-left));padding-right:calc(8px + env(safe-area-inset-right))}
+  nav{flex-direction:row;gap:2px;width:100%;max-width:560px;margin:0 auto}
+  nav>button{flex:1 1 0;flex-direction:column;gap:3px;min-width:0;min-height:50px;font-size:10.5px;line-height:1.15;padding:6px 2px;text-align:center;overflow-wrap:anywhere}
+  nav>button.selected{background:none;box-shadow:none}nav>button.selected .nav-icon{background:var(--teal);color:var(--navy)}
+  nav>button .nav-icon{width:36px;height:24px;border-radius:12px;font-size:14px}
+  .more-tab{display:flex}
+  .nav-rest.open{position:absolute;left:0;right:0;bottom:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;max-width:600px;margin:0 auto;padding:18px 14px 10px;max-height:calc(100dvh - 120px);overflow-y:auto;background:var(--navy);border-radius:22px 22px 0 0;animation:solus-rise .18s ease-out}
+  .nav-rest button,.nav-rest button.sub{padding:12px;min-height:48px;font-size:13.5px}.nav-rest .nav-icon,.nav-rest .nav-group{display:none}.nav-rest .sheet-lock{display:flex}
+  .sheet-scrim{position:fixed;inset:0;z-index:40;background:#0b1f3a80}
+  .update-toast{bottom:calc(78px + env(safe-area-inset-bottom))}
+  .install-card{flex-wrap:wrap}.install-actions{width:100%;justify-content:flex-end}
+  /* iOS zooms the page when a focused field is smaller than 16px. */
+  input,select,textarea{font-size:16px}
+  .toolbar select,.toolbar input,.toolbar .icon-button{height:48px}.toolbar .icon-button{width:48px}
+  .segmented button,.chip{min-height:40px}
+  main{padding:calc(20px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(110px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
   .hero{grid-template-columns:1fr;padding:24px 22px}
   .topbar{align-items:flex-start}.topbar h1{font-size:24px}
   .panel{padding:20px 18px}
   .tx-detail{padding-left:6px}
 }
+@media(display-mode:standalone){body{overscroll-behavior-y:contain}nav,.brand,.topbar h1,.hero-label{-webkit-user-select:none;user-select:none}}

@@ -110,6 +110,25 @@ async def test_compiled_assets_are_public_and_confined(client):
     assert (await client.get('/solus/assets/%2e%2e/%2e%2e/config.py')).status_code==404
 
 
+async def test_installed_app_files_are_public_fresh_and_exact(client, tmp_path):
+    static=tmp_path/'solus-static'
+    assert (await client.get('/solus/sw.js')).status_code==404
+    (static/'sw.js').write_text('void 0;',encoding='utf-8')
+    for name in ('manifest.webmanifest','manifest.tr.webmanifest'):
+        (static/name).write_text('{}',encoding='utf-8')
+    (static/'private.txt').write_text('not an app file',encoding='utf-8')
+    for name,media in (('sw.js','text/javascript'),('manifest.webmanifest','application/manifest+json'),('manifest.tr.webmanifest','application/manifest+json')):
+        response=await client.get('/solus/'+name)
+        assert response.status_code==200
+        assert response.headers['content-type'].startswith(media)
+        assert response.headers['cache-control']=='no-cache'
+        assert "default-src 'self'" in response.headers['content-security-policy']
+        assert (await client.head('/solus/'+name)).status_code==200
+        assert (await client.post('/solus/'+name)).status_code==401
+    assert (await client.get('/solus/private.txt')).status_code==401
+    assert (await client.post('/solus/share')).status_code==401
+
+
 async def test_receipt_resolution_requires_csrf_and_blocks_late_save(client):
     csrf=await configure(client)
     key='uncertain-browser-command'

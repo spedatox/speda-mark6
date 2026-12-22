@@ -27,6 +27,22 @@ def ui_response():
     return FileResponse(path, headers={"Cache-Control": "no-cache", **security_headers()})
 
 
+# Installed-app files that need a fixed address. They are public, like the shell.
+APP_FILES = {'sw.js': 'text/javascript', 'manifest.webmanifest': 'application/manifest+json',
+             'manifest.tr.webmanifest': 'application/manifest+json'}
+APP_FILE_PATHS = frozenset(f'/solus/{name}' for name in APP_FILES)
+
+
+def app_file_response(name):
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse
+    path = ui_root() / name
+    if name not in APP_FILES or not path.is_file():
+        raise HTTPException(404, "File not found.")
+    # Never cached by the browser: a stale worker would hold back updates.
+    return FileResponse(path, media_type=APP_FILES[name], headers={"Cache-Control": "no-cache", **security_headers()})
+
+
 def asset_response(asset_path):
     from pathlib import Path
     from fastapi import HTTPException

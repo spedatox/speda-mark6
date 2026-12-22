@@ -3,7 +3,7 @@
 """Solus transport only. The compiled UI contains no owner data or credentials."""
 from fastapi import APIRouter, Request
 from app.schemas.solus import Login, PasswordChange, PasswordSetup
-from app.services.solus.transport import SolusRoute, ui_response, asset_response
+from app.services.solus.transport import SolusRoute, ui_response, app_file_response, asset_response
 
 router = APIRouter(tags=["solus"], route_class=SolusRoute)
 
@@ -43,6 +43,21 @@ async def reconciliation_preview(request: Request, book_id: str, payload: dict):
 @router.get("/solus/")
 async def ui():
     return ui_response()
+
+
+@router.api_route("/solus/sw.js", methods=["GET", "HEAD"])
+async def service_worker():
+    return app_file_response("sw.js")
+
+
+@router.api_route("/solus/manifest.webmanifest", methods=["GET", "HEAD"])
+async def manifest():
+    return app_file_response("manifest.webmanifest")
+
+
+@router.api_route("/solus/manifest.tr.webmanifest", methods=["GET", "HEAD"])
+async def manifest_tr():
+    return app_file_response("manifest.tr.webmanifest")
 
 
 @router.api_route("/solus/assets/{asset_path:path}", methods=["GET", "HEAD"])
