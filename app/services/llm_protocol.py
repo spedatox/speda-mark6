@@ -1,6 +1,7 @@
 """Lossless provider boundary. Portable history remains text/tool content blocks."""
 import json
 
+from app.core.surface import STEP_GUIDANCE
 from app.schemas.llm import Block, LLMMessage, ProviderError
 
 
@@ -72,6 +73,9 @@ def _mark_history_breakpoints(output, budget=2):
         content = output[index]["content"]
         for position in range(len(content) - 1, -1, -1):
             block = content[position]
+            # Step guidance is gone from the next request, so a mark on it is never read back.
+            if block.get("type") == "text" and (block.get("text") or "").startswith(STEP_GUIDANCE):
+                continue
             if block.get("type") in _CACHEABLE_BLOCKS and (block.get("type") != "text" or block.get("text")):
                 output[index] = {**output[index], "content": [*content[:position],
                     {**block, "cache_control": {"type": "ephemeral"}}, *content[position + 1:]]}

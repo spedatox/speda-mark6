@@ -336,10 +336,11 @@ class AgentOrchestrator:
         """Return (system, messages) with the stable instruction prefix marked cacheable.
 
         Per-turn context travels with the current owner message when configured, so the
-        instructions and the earlier history stay byte-identical across turns.
+        instructions and the earlier history stay byte-identical across turns. Guidance that
+        changes with every tool step goes after everything else, never into the system prompt.
         """
         from app.config import settings
-        from app.core.surface import transport_messages, with_turn_context
+        from app.core.surface import transport_messages, with_step_guidance, with_turn_context
 
         wire = transport_messages(context, messages)
         boundary = context.extra.get("prompt_stable") or {}
@@ -358,6 +359,10 @@ class AgentOrchestrator:
                 wire, turn = carried, ""
         if turn.strip():
             system.append({"type": "text", "text": turn})
+        if step_extra.strip():
+            guided = with_step_guidance(wire, step_extra)
+            if guided is not None:
+                wire, step_extra = guided, ""
         if step_extra.strip():
             system.append({"type": "text", "text": step_extra})
         from app.schemas.llm import SystemPrompt
@@ -538,7 +543,7 @@ class AgentOrchestrator:
                 "needed, and when YOUR OWN tool call ends it — right after a send, reply, booking, payment record or "
                 "calendar write returns success, close the item it settles in that same turn with basis='tool_result' "
                 "and the tool's confirmation in evidence_note. If you are not sure which item it is, call "
-                "`track_state` with action='list' and use its record_id. Before you tell the owner something is still "
+                "`track_state` with action='list' and a query naming it, and use its record_id. Before you tell the owner something is still "
                 "pending, or ask whether it is, check the list and the recent conversation; never report a finished "
                 "item as open. A different agent may have opened the item: close it anyway; the list is shared.\n"
                 "- **Look Before You Ask:** Never ask the owner for anything your memory, the <now> snapshot, open loops, "

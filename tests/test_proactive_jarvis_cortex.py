@@ -677,7 +677,7 @@ async def test_room_lookup_updates_executive_decision(memory):
         room = await bits.coordinator.create(1, CreateRoom())
         run = await send(bits, room, "Which university do I attend?")
         assert run["status"] == "succeeded"
-        first, second = [json.loads(call["system"].split("<executive_decision>\n")[1]
+        first, second = [json.loads(model_input(call).split("<executive_decision>\n")[1]
                                    .split("\n</executive_decision>")[0]) for call in bits.client.calls]
         assert first["missing_cited_fields"] == ["institution"]
         assert second["sources"]["institution"] and second["missing_cited_fields"] == []

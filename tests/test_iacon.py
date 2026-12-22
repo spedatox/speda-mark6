@@ -389,6 +389,28 @@ async def test_lost_answer_retries_with_backoff_then_replay_reuses_saved_answer(
     assert len(client.calls) == 2
 
 
+async def test_open_items_list_is_a_short_index_with_detail_on_request(memory):
+    from app.skills.iacon import LISTED_IN_FULL, TrackStateSkill
+    worker = Orion(Catalogue(memory.store), await funded(memory, FakeClient()), None, lambda stage: stage)
+    ctx, ids = replace(memory.context(), agent_id="speda"), []
+    for number in range(LISTED_IN_FULL + 3):
+        opened = await worker.declare_state(ctx, {"title": f"Errand {number}", "status": "waiting",
+            "summary": f"Long background for errand {number}.", "basis": "owner_statement",
+            "ends_when": f"errand {number} is done"})
+        ids.append(opened["record_id"])
+    track = TrackStateSkill(worker)
+
+    async def listed(**args):
+        return json.loads(await track.execute({"action": "list", **args}, ctx))["open_items"]
+    index = await listed()
+    assert {item["record_id"] for item in index} == set(ids)  # nothing is hidden, only shortened
+    assert all(item["title"] and item["status"] == "waiting" and "summary" not in item for item in index)
+    one, = await listed(record_id=ids[0])
+    assert one["summary"] == "Long background for errand 0." and one["ends_when"] == "errand 0 is done"
+    found = await listed(query="errand 3")
+    assert len(found) == LISTED_IN_FULL and all(item["summary"] for item in found)
+
+
 async def test_track_state_opens_and_closes_from_a_tool_result(memory):
     catalogue = Catalogue(memory.store)
     worker = Orion(catalogue, await funded(memory, FakeClient()), None, lambda stage: stage)

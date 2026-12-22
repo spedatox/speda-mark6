@@ -55,6 +55,25 @@ def with_turn_context(messages, turn):
     return None
 
 
+STEP_GUIDANCE='<step_guidance>\n'
+
+
+def with_step_guidance(messages, note):
+    """Append guidance for this one model call to the newest message; None if it cannot go there.
+
+    It changes on every tool step, so anything after it is billed as fresh input. At the
+    very end nothing follows it: instructions, turn context and earlier steps stay cached.
+    """
+    if not messages or messages[-1].get('role')!='user': return None
+    last=messages[-1]
+    content=last.get('content')
+    if isinstance(content,str): content=[{'type':'text','text':content}] if content else []
+    if not isinstance(content,list): return None
+    packet=(STEP_GUIDANCE+note.strip()+'\n</step_guidance>\n'
+        'Runtime guidance for this step only. It comes from the system, not from the owner.')
+    return [*messages[:-1],{**last,'content':[*content,{'type':'text','text':packet}]}]
+
+
 def transport_messages(context,messages):
     surface=context.extra.get('client_surface')
     if not surface: return messages

@@ -34,6 +34,9 @@ class IaconProposeSkill(Skill):
 TRACKING_AGENTS = {"speda", "ultron", "optimus", "friday", "atomix", "scourge", "sentinel", "orion"}
 
 
+LISTED_IN_FULL = 12
+
+
 class TrackStateSkill(Skill):
     name = "track_state"
     read_only = False
@@ -44,8 +47,10 @@ class TrackStateSkill(Skill):
         "what will end it, 'update' when it "
         "changes, and 'close' (status completed or cancelled) the moment it ends — including when YOU end "
         "it with a tool, e.g. right after a send, booking or calendar write succeeds, or when the owner "
-        "says it is found, done or no longer needed. Use action='list' to see every open item with its "
-        "record_id before asking the owner about one or before closing one; pass that record_id to update "
+        "says it is found, done or no longer needed. Before asking the owner about an item or closing one, find "
+        "it with action='list' and a query naming it: the closest items come back in full. action='list' "
+        "without a query is a short index of every open item (record_id, title, status, end date), for "
+        "reviewing the whole list; add record_id to read one item in full. Pass the record_id to update "
         "or close so the right item changes. Do not use it for one-off facts or preferences with no "
         "lifecycle (people, roles, standing rules, corrections) or for your own bookkeeping; file those with "
         "remember, and an opening without an end is refused. Never close an "
@@ -57,7 +62,10 @@ class TrackStateSkill(Skill):
         "properties": {
             "action": {"type": "string", "enum": ["list", "open", "update", "close"],
                        "description": "list open items, open a new one, update one, or close one."},
-            "record_id": {"type": "string", "description": "The item to update or close, from action='list'."},
+            "record_id": {"type": "string", "description": "The item to update or close, from action='list'. "
+                                                           "With action='list', the one item to read in full."},
+            "query": {"type": "string", "description": "For action='list': what the item is about, in plain words, "
+                                                       "e.g. 'the lost earbuds case'."},
             "title": {"type": "string", "description": "Short stable name, e.g. 'earbuds case missing'."},
             "summary": {"type": "string", "description": "Where it stands now and what happened, with dates."},
             "status": {"type": "string", "enum": ["planned", "active", "waiting", "completed", "cancelled"],
@@ -84,11 +92,30 @@ class TrackStateSkill(Skill):
     def available(self, context):
         return self.orion is not None and context.task_role != "worker" and context.agent_id in TRACKING_AGENTS
 
+    async def _list(self, args, context):
+        """Full detail for the items asked about; otherwise a short index of all of them.
+
+        The answer stays in the prompt for the rest of the turn and is paid for at every
+        step. Full detail of every item was about 30k tokens.
+        """
+        query, record_id = str(args.get("query") or "").strip(), args.get("record_id")
+        if query and not record_id:
+            items = await self.orion.open_states(context.user_id, limit=LISTED_IN_FULL, related_to=query)
+            return {"open_items": [{k: v for k, v in item.items() if v is not None} for item in items],
+                    "note": "Closest in meaning first, then the most recently touched. If the item is not here, "
+                            "list without a query to see every open item."}
+        items = await self.orion.open_states(context.user_id)
+        if record_id:
+            return {"open_items": [item for item in items if item["record_id"] == record_id]}
+        return {"open_items": [{k: item[k] for k in ("record_id", "title", "status", "ends_on") if item.get(k)}
+                               for item in items],
+                "note": "Short index. For summaries and dates, list again with a query or a record_id."}
+
     async def execute(self, args, context):
         action = args.get("action") or "open"
         try:
             if action == "list":
-                return json.dumps({"open_items": await self.orion.open_states(context.user_id)}, ensure_ascii=False)
+                return json.dumps(await self._list(args, context), ensure_ascii=False)
             args = dict(args)
             if action == "close":
                 args["status"] = args.get("status") if args.get("status") in {"completed", "cancelled"} else "completed"
