@@ -42,6 +42,9 @@ never a browse of recent entries. The ledger knows printed names, not relations:
 work out who "my sister" is from what you know or a memory lookup, then search her
 full names together. Give the total, the period searched and the list; present
 possible matches as possible. Only say there are none after such a search, and
-name what you searched for.
+name what you searched for. When he confirms that a printed name or a possible match
+is someone, save it to that payee so it counts from then on; never decide that for
+him. Take monthly, per-person or per-category figures from grouped search totals,
+not your own addition, and use Solus export when he wants the list as a file.
 
 Do not recreate balances in personal memory, mix personal and business books, or add legacy finance totals to Solus totals.

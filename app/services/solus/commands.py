@@ -11,7 +11,7 @@ from app.models.solus_ledger import (
     SolusBook, SolusAccount, SolusEvent, SolusPosting, SolusScheduleItem,
     SolusSettlement, SolusPlan, SolusCardCalendar, SolusCardStatement, SolusImport, SolusReconciliation,
 )
-from app.schemas.solus import BookCreate, AccountCreate, AccountReportPut, Post, Reverse, ClosePeriod, PlanPut, CardCalendarPut, CardStatementPut, ImportCommit, Reconcile, InvestmentBuy, InvestmentSell, ValuationPut
+from app.schemas.solus import BookCreate, AccountCreate, AccountReportPut, Post, Reverse, ClosePeriod, PlanPut, CardCalendarPut, CardStatementPut, ImportCommit, Reconcile, InvestmentBuy, InvestmentSell, ValuationPut, PayeePut
 from app.services.solus.money import currency_scale, minor, allocate, monthly_dates, money
 from app.services.solus.calendars import cycle_for_booking, cycle_for_close, shift_month, day_in_month
 
@@ -150,6 +150,9 @@ async def apply(db, command, context, evidence):
         await db.flush()
         return {"book_id": book.id, "revision": 0}
     book = await book_for(db, context.user_id, command.book_id)
+    if isinstance(command, PayeePut):
+        from app.services.solus.payees import apply_payee
+        return await apply_payee(db, command)
     if isinstance(command,(InvestmentBuy,InvestmentSell,ValuationPut)):
         from app.services.solus.investments import apply_investment
         return await apply_investment(db,command,context,evidence)

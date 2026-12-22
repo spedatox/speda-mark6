@@ -3,11 +3,12 @@ export function createAPI() {
   let pending = null
   try { pending=JSON.parse(sessionStorage.getItem('solus_pending') || 'null') } catch { sessionStorage.removeItem('solus_pending') }
   const clearPending=()=>{pending=null;sessionStorage.removeItem('solus_pending')}
-  async function request(path, options = {}) {
+  async function request(path, options = {}, file = false) {
     const response = await fetch('/solus/api/v1' + path, {
       credentials: 'same-origin', ...options,
       headers: { 'Content-Type': 'application/json', 'X-Solus-CSRF': csrf, ...options.headers },
     })
+    if (file && response.ok) return await response.blob()
     const data = await response.json()
     if (!response.ok) {
       const detail = Array.isArray(data.detail) ? data.detail.map(e => `${e.loc.join('.')}: ${e.msg}`).join('; ') : data.detail
@@ -19,6 +20,7 @@ export function createAPI() {
   }
   return {
     read: request,
+    download: path => request(path, {}, true),
     async resume() { const data = await request('/session'); csrf = data.csrf; return data },
     async login(password) { const data = await request('/login', { method: 'POST', body: JSON.stringify({password}) }); csrf = data.csrf },
     async setup(key, new_password, token) { return await request('/setup', {method:'POST', headers:key ? {'X-API-Key':key}:{},body:JSON.stringify({new_password,token:token || null})}) },

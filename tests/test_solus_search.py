@@ -7,7 +7,8 @@ import pytest
 
 from app.services.solus.capture import capture
 from app.services.solus.commands import SolusError
-from app.services.solus.search import closeness, search
+from app.services.solus.names import closeness
+from app.services.solus.search import search
 from app.services.solus.store import run_financial_command
 from app.skills.solus import SolusAccountingSkill
 from tests.test_solus_capture import accounting
@@ -163,3 +164,110 @@ async def test_a_full_page_of_long_lines_fits_the_tool_preview(accounting):
     ctx = await turn("List them")
     result = json.loads(await SolusAccountingSkill().execute({"operation": "search", "search": {"terms": ["İlayda Bayrak"]}}, ctx))
     assert result["count"] == 55 and len(result["items"]) == 40 and result["next_cursor"]
+
+
+async def payee(state, **changes):
+    ctx, _, book, _ = state
+    return (await run_financial_command(ctx, {"operation": "payee_put", "command_key": str(uuid4()), "book_id": book, **changes}))["payee"]
+
+
+async def test_a_confirmed_payee_counts_past_and_future_matches(ledger):
+    sure = await income(ledger, "10.00", "FAST ILAYDA BAYRAK")
+    masked = await income(ledger, "20.00", "GELEN FAST İL**** BA**** kira")
+    married = await income(ledger, "30.00", "FAST ILAYDA SONMEZ kira")
+    unnamed = await income(ledger, "40.00", "Elden nakit")
+    shop = await expense(ledger, "50.00", "ILAYDA KUAFOR")
+    saved = await payee(ledger, name="İlayda Bayrak")
+    first = await find(ledger, payee=saved["id"])
+    assert {i["id"]: i["printed_name"] for i in first["possible"]} == {
+        masked: "İL**** BA****", married: "ILAYDA SONMEZ", shop: "ILAYDA KUAFOR"}
+    await payee(ledger, name="ilayda bayrak", add_names=["ILAYDA SONMEZ", "İL**** BA****"], confirm_events=[unnamed], reject_events=[shop])
+    later = await income(ledger, "5.00", "IL*** BA*** harclik", "2026-08-20")
+    # Its plain name in terms brings everything the payee knows.
+    result = await find(ledger, "İlayda Bayrak")
+    assert {i["id"] for i in result["items"]} == {sure, masked, married, unnamed, later}
+    assert result["totals"]["TRY"] == {"in": "105.00", "out": "0.00", "transfer": "0.00"}
+    assert result["possible_count"] == 0 and result["excluded_by_filters"] == {"rejected_for_payee": 1}
+    assert (await find(ledger, "kira", payee="İlayda Sönmez"))["count"] == 2
+
+
+async def test_payee_edits_are_guarded_and_leave_the_ledger_alone(ledger):
+    ctx, factory, book, _ = ledger
+    event = await income(ledger, "10.00", "MIGROS")
+    before = (await find(ledger))["revision"]
+    one = await payee(ledger, name="Migros", confirm_events=[event])
+    await payee(ledger, name="Şok")
+    for bad in ({"name": "Şok", "add_names": ["MİGROS"]}, {"name": "Şok", "confirm_events": [event]}, {"name": "Al"},
+                {"name": "Migros", "remove_names": ["Migros"]}, {"name": "Şok", "confirm_events": ["missing"]}, {"payee_id": "missing"}):
+        with pytest.raises(SolusError):
+            await payee(ledger, **bad)
+    assert (await payee(ledger, payee_id=one["id"], rename="Migros Ticaret"))["names"] == ["Migros", "Migros Ticaret"]
+    await payee(ledger, payee_id=one["id"], active=False)
+    with pytest.raises(SolusError):
+        await find(ledger, payee="Migros")
+    assert (await find(ledger))["revision"] == before and (await find(ledger, "migros"))["count"] == 1
+
+
+async def test_groups_sum_to_the_totals_and_sort_and_page_agree(ledger):
+    await income(ledger, "100.00", "ILAYDA BAYRAK", "2026-07-01")
+    await income(ledger, "50.00", "ILAYDA BAYRAK", "2026-08-01")
+    await expense(ledger, "30.00", "MIGROS", "2026-08-02")
+    await expense(ledger, "7.00", "Tamir", "2026-08-03", document={"party": "Ali Usta"})
+    await post(ledger, "debt_payment", "Card", "Bank", "75.00", "Kart ödemesi", "2026-08-05")
+    await payee(ledger, name="İlayda Bayrak")
+    async def group(by, **options):
+        return {g["label"]: (g["count"], *g["totals"]["TRY"].values()) for g in (await find(ledger, group_by=by, **options))["groups"]}
+    assert await group("month") == {"2026-08": (4, "50.00", "37.00", "75.00"), "2026-07": (1, "100.00", "0.00", "0.00")}
+    assert await group("payee") == {"İlayda Bayrak": (2, "150.00", "0.00", "0.00"), "No payee": (2, "0.00", "30.00", "75.00"), "Ali Usta": (1, "0.00", "7.00", "0.00")}
+    assert await group("category") == {"Earnings": (2, "150.00", "0.00", "0.00"), "Clothing": (2, "0.00", "37.00", "0.00"), "No category": (1, "0.00", "0.00", "75.00")}
+    assert await group("account") == {"Bank": (5, "150.00", "112.00", "0.00"), "Card": (1, "75.00", "0.00", "0.00")}
+    amounts, cursor = [], None
+    while True:
+        page = await find(ledger, sort="largest", limit=2, cursor=cursor)
+        amounts += [i["amount"] for i in page["items"]]
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert amounts == ["100.00", "75.00", "50.00", "30.00", "7.00"]
+
+
+async def test_browser_payees_and_exports(client, ledger):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    csrf = await configure(client)
+    await income(ledger, "1250.50", "=HYPERLINK(\"x\") ILAYDA BAYRAK")
+    await income(ledger, "20.00", "ILAYDA SONMEZ")
+    base = f"/solus/api/v1/books/{ledger[2]}"
+    saved = await client.post("/solus/api/v1/commands", headers={"X-Solus-CSRF": csrf}, json={"operation": "payee_put",
+        "command_key": "browser-payee-1", "book_id": ledger[2], "name": "İlayda Bayrak"})
+    assert saved.status_code == 200, saved.text
+    assert [p["name"] for p in (await client.get(base + "/payees")).json()] == ["İlayda Bayrak"]
+    asked = {"payee": saved.json()["payee"]["id"], "group_by": "month", "language": "tr"}
+    book = load_workbook(BytesIO((await client.get(base + "/export", params=asked)).content))
+    assert book.sheetnames == ["Hareketler", "Özet", "Olası eşleşmeler"]
+    row = [c.value for c in book["Hareketler"][2]]
+    assert book["Hareketler"]["B2"].data_type == "s" and row[1].startswith("=HYPERLINK") and row[4] == 1250.5 and row[2] == "İlayda Bayrak"
+    text = (await client.get(base + "/export", params={**asked, "format": "csv"})).content.decode("utf-8-sig")
+    assert text.splitlines()[0].startswith("Tarih;Açıklama") and "1250,50" in text and "'=HYPERLINK" in text
+    assert (await client.get(base + "/export", params={"format": "exe"})).status_code == 422
+
+
+async def test_sentinel_saves_a_payee_and_exports(accounting, monkeypatch, tmp_path):
+    from app.config import settings
+    monkeypatch.setattr(settings, "temp_outputs_dir", str(tmp_path))
+    _, owner, book, ids, turn = accounting
+    event = (await run_financial_command(owner, {"operation": "post", "command_key": uuid4().hex, "book_id": book,
+        "occurrence_key": uuid4().hex, "kind": "income", "description": "FAST ILAYDA SONMEZ", "occurred_on": "2026-08-01",
+        "lines": [{"account_id": ids["Bank"], "side": "debit", "amount": "1"}, {"account_id": ids["Salary"], "side": "credit", "amount": "1"}]}))["event_id"]
+    ctx = await turn("Evet, İlayda Sönmez kardeşim İlayda Bayrak.")
+    skill = SolusAccountingSkill()
+    async def call(**args):
+        return json.loads(await skill.execute(args, ctx))
+    change = {"operation": "payee_put", "name": "İlayda Bayrak", "add_names": ["İlayda Sönmez"]}
+    saved = await call(operation="configure", book_id=book, configuration=change)
+    assert saved["status"] == "success", saved
+    result = await call(operation="search", search={"terms": ["İlayda Bayrak"], "group_by": "year"})
+    assert result["items"][0]["id"] == event and result["groups"][0]["totals"]["TRY"]["in"] == "1.00"
+    assert (await call(operation="payees"))[0]["names"] == ["İlayda Bayrak", "İlayda Sönmez"]
+    sent = await call(operation="export", search={"payee": "İlayda Bayrak"}, language="tr")
+    assert sent["status"] == "delivered" and sent["count"] == 1 and len(list(tmp_path.glob("*.xlsx"))) == 1

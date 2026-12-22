@@ -278,7 +278,28 @@ class PlanPut(Scoped):
         return self
 
 
-SolusCommandInput = Annotated[BookCreate | AccountCreate | AccountReportPut | Post | Reverse | ClosePeriod | PlanPut | CardCalendarPut | CardStatementPut | ImportCommit | Reconcile | InvestmentBuy | InvestmentSell | ValuationPut, Field(discriminator="operation")]
+class PayeePut(Scoped):
+    """Additive changes, so repeating one or racing another never loses a name."""
+    operation: Literal["payee_put"]
+    payee_id: str | None = Field(default=None, min_length=1, max_length=36)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    rename: str | None = Field(default=None, min_length=1, max_length=120)
+    add_names: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=40)
+    remove_names: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=40)
+    confirm_events: list[str] = Field(default_factory=list, max_length=200)
+    reject_events: list[str] = Field(default_factory=list, max_length=200)
+    active: bool = True
+
+    @model_validator(mode="after")
+    def valid(self):
+        if not self.payee_id and not self.name:
+            raise ValueError("Give the payee's name or payee_id.")
+        if set(self.confirm_events) & set(self.reject_events):
+            raise ValueError("A transaction cannot be both confirmed and rejected.")
+        return self
+
+
+SolusCommandInput = Annotated[PayeePut | BookCreate | AccountCreate | AccountReportPut | Post | Reverse | ClosePeriod | PlanPut | CardCalendarPut | CardStatementPut | ImportCommit | Reconcile | InvestmentBuy | InvestmentSell | ValuationPut, Field(discriminator="operation")]
 
 
 def parse_command(payload: dict):
