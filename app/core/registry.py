@@ -73,6 +73,9 @@ class CapabilityRegistry:
         self._mcp_definitions = {}
         self._mcp_original_names = {}
         self._adapters: dict[str, "OSSAdapter"] = {}
+        # Tools each open chat has loaded, in load order. Only a cache aid: lost on
+        # restart, and every listing still applies the caller's own grants.
+        self._chat_tools: dict[tuple, list[str]] = {}
 
     # ── Tier 0 ────────────────────────────────────────────────────────────────
 
@@ -234,7 +237,10 @@ class CapabilityRegistry:
         if self._bounded_mail_automation(context):
             tools = [tool for tool in tools if self.call_is_read_only(tool['name'], {})
                      or (context.trigger_payload['mail_calendar_create'] and self._mail_calendar_tool(tool['name']))]
-        tail = sorted((tool for tool in tools if tool["name"] in on_demand), key=lambda tool: tool["name"])
+        # Load order, so a newly loaded tool never moves the ones already sent.
+        order = {name: i for i, name in enumerate(context.extra.get("tool_order", ()))} if on_demand else {}
+        tail = sorted((tool for tool in tools if tool["name"] in on_demand),
+                      key=lambda tool: (order.get(tool["name"], len(order)), tool["name"]))
         tools = [tool for tool in tools if tool["name"] not in on_demand]
         if incident_tool := self._skills.get("report_incident"):
             tools.append(incident_tool.to_tool_definition())
@@ -286,8 +292,43 @@ class CapabilityRegistry:
                 result[name] = {'status':'unavailable', 'reason':'Local domain context could not be loaded in time.'}
         return result
 
+    CHATS_REMEMBERED = 500
+
+    @staticmethod
+    def _chat_key(context):
+        """The chat whose tool list should stay stable; None outside the owner's own chat turns."""
+        if (getattr(context, "triggered_by", None) != "user" or getattr(context, "task_role", None) != "interactive"
+                or getattr(context, "parent_step_id", None) or not getattr(context, "session_id", None)):
+            return None
+        return context.user_id, context.session_id, context.agent_id
+
+    def load_tools(self, context, names):
+        """Offer these on-demand tools from now on in this turn, and in the rest of the chat.
+
+        Loading grants nothing: list_tools and execution still check every authority.
+        """
+        loaded = set(context.extra.get("loaded_tools", ()))
+        order = list(context.extra.get("tool_order", ()))
+        order += sorted(name for name in set(names) | loaded if name not in order)
+        context.extra["loaded_tools"] = loaded | set(names)
+        context.extra["tool_order"] = order
+        if key := self._chat_key(context):
+            self._chat_tools.pop(key, None)
+            self._chat_tools[key] = order
+            while len(self._chat_tools) > self.CHATS_REMEMBERED:
+                self._chat_tools.pop(next(iter(self._chat_tools)))
+
     def preload_reads(self, context, cues):
-        """Offer a small set of relevant, already-authorized read schemas."""
+        """Offer a small set of relevant, already-authorized read schemas.
+
+        Tool schemas precede the whole prompt, so a different set on every message
+        makes the provider re-read all of it at full price. A chat therefore preloads
+        once and keeps what it has loaded; later messages only name what looks relevant.
+        """
+        kept = self._chat_tools.get(self._chat_key(context))
+        if kept:
+            context.extra["tool_order"] = list(kept)
+            self.load_tools(context, kept)
         if getattr(context, "task_role", None) == "worker":
             authorized = {
                 tool["name"]
@@ -302,7 +343,10 @@ class CapabilityRegistry:
         candidates = [tool for tool in self.list_tools(context, include_deferred=True)
                       if tool['name'] not in visible and self.call_is_read_only(tool['name'], {})]
         chosen = self._semantic_reads(cues, candidates)
-        context.extra.setdefault('loaded_tools', set()).update(chosen)
+        if kept:
+            context.extra['suggested_tools'] = chosen
+        else:
+            self.load_tools(context, chosen)
 
     PRELOAD_LIMIT = 5
 

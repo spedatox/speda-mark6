@@ -697,6 +697,10 @@ class AgentOrchestrator:
             deferred = self._registry.discovery_index(context)
             if deferred:
                 dynamic += "\nAdditional authorized domain tools (use tool_search to load schemas): " + ", ".join(deferred)
+                suggested = [name for name in context.extra.get("suggested_tools", ()) if name in deferred]
+                if suggested:
+                    dynamic += ("\nOf these, closest to the current message: " + ", ".join(suggested)
+                                + ". If one is needed, load it by its exact name.")
             if context.effective_policy and context.effective_policy.snapshot.budget_mode:
                 stable += '\nThe owner enabled budget mode: keep replies concise, minimize network lookups and use existing evidence first. Worker delegation is disabled for this turn.'
             if context.memory_packet is not None:
