@@ -216,6 +216,12 @@ class Automations:
             return [self.view(row) for row in await db.scalars(select(Automation).where(
                 Automation.user_id==owner,Automation.deleted_at.is_(None)).order_by(Automation.id.desc()).limit(200))]
 
+    @staticmethod
+    def with_question(spec,public_key,prior=None):
+        """A repeating question is authorized by its stored identity, so it never goes without one."""
+        if spec.get('template')!='proactive_ask' or spec.get('reminder_id'): return spec
+        return {**spec,'reminder_id':prior or 'automation_'+public_key}
+
     async def create(self,owner,body):
         if 'active' in body and type(body['active']) is not bool: raise CoordinationError('automation_active','Active must be a boolean',422)
         aid=self.coordinator.profiles.canonical(body.get('agent_id','speda'))
@@ -239,8 +245,7 @@ class Automations:
             db.add(row)
             await db.flush()
             if spec['kind']=='mail_watch': row.connection_binding=await self.mail_binding(owner,aid,spec)
-            if spec.get('template')=='proactive_ask' and not spec.get('reminder_id'):
-                row.spec={**spec,'reminder_id':'automation_'+row.public_key}
+            row.spec=self.with_question(spec,row.public_key)
             db.add(AutomationOperation(id=uuid4().hex,automation_id=row.id,version=1,action='create',workflow=self.compile(row)))
             result=self.view(row)
         return result
@@ -259,10 +264,13 @@ class Automations:
             if op.stage in {'pending','prepared','delete_ready'}: op.stage='superseded'
             changes={k:v for k,v in body.items() if k not in {'agent_id','expected_version','active','request_id'}}
             if changes:
-                raw=body.get('spec') or {**row.spec,**changes}
+                # Imported definitions carry fields the native contract no longer accepts.
+                kept={k:v for k,v in row.spec.items() if k not in {'intent_status','instruction_raw'}}
+                raw=body.get('spec') or {**kept,**changes}
                 if raw.get('duration_days')!=row.spec.get('duration_days') and 'duration_days' in raw:
                     raw.pop('expires_at',None)
-                row.spec=self.prepare(raw,row.timezone)
+                prior_question=row.spec.get('reminder_id')
+                row.spec=self.with_question(self.prepare(raw,row.timezone),row.public_key,prior_question)
                 row.name=row.spec['name']
                 row.content_version+=1
                 if row.spec['kind']=='mail_watch': row.connection_binding=await self.mail_binding(owner,row.agent_id,row.spec)

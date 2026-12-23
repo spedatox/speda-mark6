@@ -138,3 +138,26 @@ async def test_invalid_time_interval_and_unconfigured_status(memory):
     assert (await service.sync(1,row['id']))['status']=='pending'
     assert not service.client.calls
     await bits.coordinator.shutdown()
+
+
+async def test_editing_an_imported_question_gives_it_the_identity_its_send_requires(memory):
+    bits,service,_=await build(memory)
+    question={'name':'Evening medicine','template':'proactive_ask','instruction':'Ask about the medicine',
+        'options':['taken','later'],'schedule':{'frequency':'daily','at':'22:00'}}
+    row=await service.create(1,body(spec=question))
+    await service.sync(1,row['id'])
+    async with memory.sessions() as db,db.begin():
+        stored=await db.get(Automation,row['id'])
+        key=stored.public_key
+        # Exactly how definitions carried over from the previous application are stored.
+        stored.spec={k:v for k,v in stored.spec.items() if k!='reminder_id'}|{'intent_status':'polished','instruction_raw':'Remind me'}
+    edited=await service.edit(1,row['id'],{'expected_version':1,'instruction':'Ask kindly'})
+    assert edited['spec']['reminder_id']=='automation_'+key and 'intent_status' not in edited['spec']
+    assert "reminder_id='automation_"+key+"'" in edited['intent']
+    await service.sync(1,row['id'])
+    # The client replaces the whole specification and never sends the identity back.
+    replaced=await service.edit(1,row['id'],{'expected_version':2,'spec':question|{'reminder_id':'evening'}})
+    await service.sync(1,row['id'])
+    replaced=await service.edit(1,row['id'],{'expected_version':3,'spec':question})
+    assert replaced['spec']['reminder_id']=='evening'
+    await bits.coordinator.shutdown()

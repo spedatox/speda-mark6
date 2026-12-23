@@ -118,3 +118,16 @@ async def test_every_owner_button_is_acknowledged_and_answered_question_shows_th
     assert (await gateway.receive(1,'sentinel',press))['answer']=='taken'
     assert calls[-1][1]=='editMessageText' and calls[-1][2]['text']=='Did you take the supplement?\n\n→ taken'
     await bits.coordinator.shutdown()
+
+
+async def test_a_tick_a_moment_early_still_repeats_on_schedule(memory):
+    bits,gateway,delivery,calls=await channel(memory)
+    reminders=Reminders(bits.coordinator,delivery); bits.coordinator.reminders=reminders
+    await pair(gateway)
+    await reminders.save(1,'evening',{'text':'Did you take it?','agent':'sentinel','every_minutes':5,'max_asks':3})
+    now=datetime(2026,10,26,18,tzinfo=timezone.utc).timestamp()
+    assert len((await reminders.tick(1,'sentinel',now=now+1.5))['queued'])==1
+    await delivery.drain(1)
+    assert not (await reminders.tick(1,'sentinel',now=now+240))['queued']
+    assert len((await reminders.tick(1,'sentinel',now=now+300.2))['queued'])==1
+    await bits.coordinator.shutdown()

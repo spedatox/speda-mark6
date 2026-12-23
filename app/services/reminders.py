@@ -13,6 +13,10 @@ from app.schemas.reminder import ReminderDefinitionIn
 
 
 class Reminders:
+    # Ticks land a little early or late. Without slack, a five-minute tick that comes
+    # a moment sooner than the last one skips a turn and the question repeats every ten.
+    TICK_SLACK=30
+
     def __init__(self,coordinator,deliveries):
         self.coordinator,self.sessions,self.deliveries=coordinator,coordinator.sessions,deliveries
 
@@ -74,7 +78,7 @@ class Reminders:
         return row,True
 
     async def queue(self,db,row,now):
-        if row.status!='open' or row.next_ask_at>now: return 'waiting'
+        if row.status!='open' or row.next_ask_at>now+self.TICK_SLACK: return 'waiting'
         prior=list(await db.scalars(select(Delivery).where(Delivery.user_id==row.user_id,
             Delivery.payload['reminder_cycle_id'].as_integer()==row.id).order_by(Delivery.created_at.desc()).limit(1)))
         if prior and prior[0].status in {'pending','sending','unknown','rejected'}: return 'delivery_'+prior[0].status
