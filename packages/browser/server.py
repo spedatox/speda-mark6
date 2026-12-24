@@ -69,6 +69,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from playwright.async_api import Browser, BrowserContext, Page, async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO").upper(),
@@ -97,6 +98,7 @@ MIN_IMAGE_PX = 120
 MAX_STEPS = 40             # a replayed path plus its next step
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 NAV_TIMEOUT = 45_000       # ms — a navigation is allowed to be slow
+SWAP_TIMEOUT = 4_000       # ms before asking whether a clicked field was replaced
 ACT_TIMEOUT = 12_000       # ms — an element interaction is not
 STABLE_FOR = 1.2           # s the URL must hold still before a page counts as landed
 STABLE_MAX = 10.0          # s to wait for that before reading anyway
@@ -741,6 +743,21 @@ def _tab_index(raw) -> int:
         raise ValueError(f"needs a tab index, got {raw!r}") from None
 
 
+async def cursor_moved_to_a_field(page: Page, loc) -> bool:
+    """Whether clicking `loc` made it go away and put the cursor in another text
+    field — and never a password field, which only a saved login may fill."""
+    with contextlib.suppress(Exception):
+        if await loc.count() and await loc.is_visible():
+            return False
+        return await page.evaluate("""() => {
+          const e = document.activeElement;
+          return !!e && !e.readOnly && !e.disabled && (e.isContentEditable || e.tagName === 'TEXTAREA'
+            || (e.tagName === 'INPUT' && ['text','search','email','tel','url','number',''].includes(
+                (e.getAttribute('type') || '').toLowerCase())));
+        }""")
+    return False
+
+
 async def run_step(step: dict, run: dict) -> str:
     """One step against the call's active tab; returns a one-line account.
 
@@ -782,11 +799,25 @@ async def run_step(step: dict, run: dict) -> str:
         # Readonly-until-focus fields (an anti-autofill trick) unlock on click.
         with contextlib.suppress(Exception):
             await loc.click(timeout=ACT_TIMEOUT)
-        if action == "fill":
-            await loc.fill(str(value or ""), timeout=ACT_TIMEOUT)
-        else:
-            # Real keystrokes, for fields whose JS listens to keydown.
-            await loc.press_sequentially(str(value or ""), timeout=ACT_TIMEOUT)
+        try:
+            if action == "fill":
+                await loc.fill(str(value or ""), timeout=SWAP_TIMEOUT)
+            else:
+                # Real keystrokes, for fields whose JS listens to keydown. The wait
+                # is for the field, so a long text still gets all the time it needs.
+                await loc.focus(timeout=SWAP_TIMEOUT)
+                await loc.press_sequentially(str(value or ""), timeout=ACT_TIMEOUT)
+        except PlaywrightTimeout:
+            # Search boxes that swap themselves for a richer one when clicked
+            # (Wikipedia's) leave the ref pointing at the old one, with the cursor
+            # already in the new. Type where the cursor is, as a person would.
+            if not await cursor_moved_to_a_field(page, loc):
+                raise
+            await page.keyboard.press("ControlOrMeta+A")
+            if action == "fill":
+                await page.keyboard.insert_text(str(value or ""))
+            else:
+                await page.keyboard.type(str(value or ""))
         return f"{action} {target}"
     if action == "select":
         await (await locate(page, target, live)).select_option(str(value or ""), timeout=ACT_TIMEOUT)
