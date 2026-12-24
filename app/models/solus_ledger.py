@@ -189,6 +189,23 @@ class SolusPlan(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class SolusPayee(Base):
+    """Bookkeeping label over the immutable journal: which printed names are one payee.
+
+    Who that person is to the owner stays in Iacon. Editing a payee never
+    touches an event; every edition is kept in its command receipts."""
+    __tablename__ = "solus_payees"
+    __table_args__ = (UniqueConstraint("book_id", "name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    book_id: Mapped[str] = mapped_column(ForeignKey("solus_books.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    names: Mapped[list] = mapped_column(JSON, default=list)
+    confirmed_events: Mapped[list] = mapped_column(JSON, default=list)
+    rejected_events: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class SolusImport(Base):
     __tablename__ = "solus_imports"
     __table_args__ = (UniqueConstraint("book_id", "source_hash"),)

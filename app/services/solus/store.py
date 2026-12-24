@@ -174,7 +174,7 @@ async def run_financial_command(context, payload):
     fingerprint = hashlib.sha256(json.dumps(canonical,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     if context.agent_id != 'owner':
         if context.agent_id != 'sentinel': raise SolusError('Only Sentinel may record owner financial evidence.', 403)
-        if command.operation not in {'book_create','account_create','card_calendar_put','card_statement_put'} and not context.extra.get('solus_template'):
+        if command.operation not in {'book_create','account_create','card_calendar_put','card_statement_put','payee_put'} and not context.extra.get('solus_template'):
             raise SolusError('Use the deterministic record interface; free-form model journals are not admitted.', 403)
     sessions = async_sessionmaker(context.db.bind, expire_on_commit=False)
     async with sessions() as db:

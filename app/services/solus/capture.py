@@ -5,7 +5,8 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
-from app.models.solus_ledger import SolusBook, SolusAccount
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.models.solus_ledger import SolusBook, SolusAccount, SolusCommand
 from app.models.solus_routing import SolusRouting, SolusRoutingRevision
 from app.schemas.solus_capture import Capture
 from app.services.solus.money import minor, money, currency_scale
@@ -90,7 +91,6 @@ async def capture(context, facts):
     try:
         async with context.db.bind.connect() as connection:
             # Independent snapshot, never commit a caller's pending chat/tool data.
-            from sqlalchemy.ext.asyncio import AsyncSession
             async with AsyncSession(bind=connection,expire_on_commit=False) as db:
                 source = await source_for(db,context,facts.source_id,attachment_id=facts.attachment_id)
                 source_id = source.id
@@ -172,6 +172,12 @@ async def capture(context, facts):
             +hashlib.sha256(f'{line}|{facts.kind}|{amount}|{occurred_on.isoformat()}{marker}'.encode()).hexdigest()[:32])
         key = 'capture:'+hashlib.sha256(f'{context.user_id}:{occurrence}'.encode()).hexdigest()
         value = money(amount,currency_scale(currency))
+        # The counterparty describes an occurrence, it does not identify one. A retry or
+        # re-read statement keeps what was first recorded instead of conflicting with it.
+        async with AsyncSession(bind=context.db.bind) as db:
+            recorded = await db.scalar(select(SolusCommand.payload).where(
+                SolusCommand.user_id==context.user_id,SolusCommand.command_key==key))
+        party = facts.counterparty if recorded is None else (recorded.get('document') or {}).get('party')
         payload = {'operation':'post','command_key':key,'book_id':book.id,'occurrence_key':occurrence,
             'kind':'debt_payment' if facts.kind=='card_payment' else facts.kind,
             'description':(facts.quote or facts.description)[:500],'occurred_on':occurred_on.isoformat(),
@@ -186,7 +192,7 @@ async def capture(context, facts):
             payload['first_statement_on' if facts.kind=='card_purchase' else 'billed_on']=statement_on.isoformat()
         if obligation and due_on:
             payload.update(first_due_on=due_on.isoformat(),installments=installments,schedule_amount=value,schedule_currency=currency)
-        if facts.document_number: payload['document']={'number':facts.document_number}
+        if facts.document_number or party: payload['document']={'number':facts.document_number,'party':party}
         local = replace(context,extra={**context.extra,'solus_template':True,
             'solus_routing_version':routing.version if routing else 0,
             'solus_settle_document':facts.document_number if facts.kind in {'bill_payment','invoice_payment'} else None,

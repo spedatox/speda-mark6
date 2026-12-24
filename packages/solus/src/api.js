@@ -10,7 +10,7 @@ export function createAPI({onConnection=()=>{}}={}) {
   let pending = null
   try { pending=JSON.parse(readKey('solus_pending') || 'null') } catch { dropKey('solus_pending') }
   const clearPending=()=>{pending=null;dropKey('solus_pending')}
-  async function request(path, options = {}) {
+  async function request(path, options = {}, file = false) {
     let response, data
     try {
       response = await fetch('/solus/api/v1' + path, {
@@ -19,7 +19,8 @@ export function createAPI({onConnection=()=>{}}={}) {
       })
       // The proxy answers with these while the server restarts.
       if ([502,503,504].includes(response.status)) throw Object.assign(new Error(`Request failed (${response.status})`),{status:response.status})
-      try { data = await response.json() } catch (e) { if (response.ok) throw e; data = {} }
+      if (file && response.ok) data = await response.blob()
+      else try { data = await response.json() } catch (e) { if (response.ok) throw e; data = {} }
     } catch (e) { e.unreachable = true; onConnection(false); throw e }
     onConnection(true)
     if (!response.ok) {
@@ -32,6 +33,7 @@ export function createAPI({onConnection=()=>{}}={}) {
   }
   return {
     read: request,
+    download: path => request(path, {}, true),
     async resume() { const data = await request('/session'); csrf = data.csrf; return data },
     async login(password) { const data = await request('/login', { method: 'POST', body: JSON.stringify({password}) }); csrf = data.csrf },
     async setup(key, new_password, token) { return await request('/setup', {method:'POST', headers:key ? {'X-API-Key':key}:{},body:JSON.stringify({new_password,token:token || null})}) },

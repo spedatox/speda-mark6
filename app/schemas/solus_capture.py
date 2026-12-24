@@ -23,6 +23,9 @@ class Capture(BaseModel):
     to_account: str | None = Field(default=None, max_length=120)
     category: str | None = Field(default=None, max_length=120)
     description: str = Field(min_length=1, max_length=500)
+    counterparty: str | None = Field(default=None, min_length=1, max_length=200, description=(
+        'Who the money came from or went to: the person or merchant by name, as printed or as the owner named them. '
+        'Supply it whenever known; it makes the transaction findable by that name later.'))
     installments: int = Field(default=1, ge=1, le=600, description=(
         'Number of installments the owner stated (3 taksit, six installments, 6 ay taksitle); 1 when paid at once.'))
     statement_date: str | None = Field(default=None, max_length=10, description=(

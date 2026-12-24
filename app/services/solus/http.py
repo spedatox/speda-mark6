@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Owner-facing transport, scoped browser credentials and request contexts."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import hmac
@@ -8,7 +9,7 @@ import secrets
 from uuid import uuid4
 from fastapi import HTTPException
 from app.services.solus.store import writer_fence
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 from app.core.context import AgentContext
 from app.models.solus_ledger import SolusBrowserSession, SolusCredential, SolusSetupToken
@@ -190,6 +191,26 @@ class SolusHTTP:
                     result = await reports.accounts(db, user_id, book_id)
                 elif resource == "events":
                     result = await reports.events(db, user_id, book_id, before=query.get("before"), event_id=query.get("event_id"))
+                elif resource in {"search", "export"}:
+                    from app.services.solus.search import find, search
+                    fields = {name: query.get(name) for name in ("payee", "direction", "since", "until", "account",
+                        "category", "min_amount", "max_amount", "sort", "group_by") if query.get(name)}
+                    asked = {"terms": query.getlist("q"), **fields}
+                    # The owner is typing, so an unfinished word counts as a match.
+                    if resource == "search":
+                        result = await search(db, user_id, book_id, asked, cursor=query.get("cursor"), whole_words=False)
+                    else:
+                        from app.services.solus.export import spreadsheet
+                        kind = query.get("format", "xlsx")
+                        if kind not in {"xlsx", "csv"}:
+                            raise SolusError("Export as xlsx or csv.")
+                        found = await find(db, user_id, book_id, asked, whole_words=False)
+                        body, media = await asyncio.to_thread(spreadsheet, found, kind, query.get("language", "en"))
+                        return Response(body, media_type=media, headers={"Cache-Control": "no-store",
+                            "Content-Disposition": f'attachment; filename="solus.{kind}"'})
+                elif resource == "payees":
+                    from app.services.solus.payees import payees
+                    result = await payees(db, user_id, book_id)
                 elif resource == "summary":
                     result = await reports.summary(db, user_id, book_id, query.get("period", ""))
                 elif resource == "schedules":
@@ -212,5 +233,7 @@ class SolusHTTP:
                 else:
                     raise SolusError("Unknown report.", 404)
                 return JSONResponse(result, headers={"Cache-Control": "no-store"})
+            except ValidationError as exc:
+                raise HTTPException(422, exc.errors(include_context=False, include_url=False, include_input=False)) from None
             except SolusError as exc:
                 raise HTTPException(exc.status, str(exc)) from None
