@@ -16,8 +16,10 @@ Status: 2026-12-13. Built:
   local fallback. There is no hosted fallback.
 - **Generation (step 10, partly):** `generate_document` parses with markdown-it-py
   (`app/services/doc_markdown.py`), renders native tables and nested lists in every format, splits
-  overloaded slides, and reviews pages before delivery. Code-based building is the `document-studio` skill
-  doc plus `review_sandbox_file`, with pptxgenjs and docx in the sandbox image. Not built: a separate
+  overloaded slides, and reviews pages before delivery. Code-based building opens with the
+  `document_studio` tool (the `document-studio` guide, `run_command`, `review_sandbox_file`, `deliver_file`), with
+  WeasyPrint, pptxgenjs and docx in the sandbox image and no ReportLab. `generate_document` needs a stated reason
+  and refuses while the sandbox is reachable unless the owner asked for a quick or plain file. Not built: a separate
   theme module and the blind A/B against the old output, which is the owner's call.
 
 Not verified before shipping: the sandbox image build (LibreOffice, Docling and npm layers) and live
@@ -257,7 +259,7 @@ anything with charts or images, and anything longer than a few pages.
 ## Shared infrastructure: the document studio
 
 It lives in the existing sandbox ([packages/sandbox](../../packages/sandbox/Dockerfile)), which has no
-secrets, runs on the internal network, and already has python-docx, python-pptx, openpyxl, reportlab,
+secrets, runs on the internal network, and already has python-docx, python-pptx, openpyxl, WeasyPrint,
 matplotlib and poppler.
 
 Add:

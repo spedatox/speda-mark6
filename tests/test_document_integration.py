@@ -15,7 +15,8 @@ async def test_native_document_generation_delivery_and_reload(memory, tmp_path, 
     monkeypatch.setattr(settings, 'temp_outputs_dir', str(tmp_path / 'outputs'))
     script = [LLMMessage([Block(type='tool_use', id='find', name='tool_search', input={'query':'generate document'})], 'tool_use'),
         LLMMessage([Block(type='tool_use', id='doc', name='generate_document', input={
-            'format':fmt, 'title':'Field Report', 'content':'## Evidence\n\nİstanbul\n\n- Verified finding'})], 'tool_use'),
+            'format':fmt, 'title':'Field Report', 'content':'## Evidence\n\nİstanbul\n\n- Verified finding',
+            'reason':'owner_asked_quick_or_plain'})], 'tool_use'),
         reply('Your document is ready.')]
     bits = await setup(memory, script)
     registry = bits.engine._registry

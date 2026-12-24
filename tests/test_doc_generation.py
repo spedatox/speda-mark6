@@ -90,3 +90,49 @@ def test_generated_document_is_reviewed_then_delivered(tmp_path, monkeypatch):
                                                        context))
     done = asyncio.run(skill.execute({**args, "reviewed": body["review_token"]}, context))
     assert "You reviewed its pages." in done and len(delivered) == 1
+
+
+def test_studio_opens_with_its_tools_and_never_offers_reportlab(monkeypatch):
+    from pathlib import Path
+
+    from app.skills.document_studio import STUDIO_TOOLS, DocumentStudioSkill
+    monkeypatch.setattr(settings, "sandbox_url", "http://sandbox.fixture")
+    context = SimpleNamespace(extra={"loaded_tools": {"weather"}}, task_role="interactive")
+    skill = DocumentStudioSkill()
+    assert skill.offered(context)
+    guide = asyncio.run(skill.execute({}, context))
+    assert context.extra["loaded_tools"] == STUDIO_TOOLS | {"weather"}
+    assert "weasyprint document.html" in guide and "Never use ReportLab" in guide
+    assert not skill.offered(SimpleNamespace(extra={}, task_role="worker"))
+    image = Path("packages/sandbox/Dockerfile").read_text(encoding="utf-8")
+    assert "weasyprint" in image and "python3-reportlab" not in image
+
+
+def test_markdown_conversion_is_refused_while_the_studio_works(tmp_path, monkeypatch):
+    from app.schemas.llm import ProviderError
+    from app.services import remote_tools
+    monkeypatch.setattr(settings, "temp_outputs_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "sandbox_url", "http://sandbox.fixture")
+    monkeypatch.setattr("app.core.files.register_file", lambda context, path, title: {"size": 1, "name": "Rapor.docx"})
+
+    async def no_render(blob, suffix, **kwargs):
+        return None
+
+    async def healthy(method, url, **kwargs):
+        assert url.endswith("/health")
+        return 200, b"ok"
+
+    async def down(method, url, **kwargs):
+        raise ProviderError("remote_not_dispatched", "down")
+
+    monkeypatch.setattr(document_render, "render_pages", no_render)
+    context = SimpleNamespace(extra={}, request_id="r")
+    args = {"format": "docx", "title": "Rapor", "content": MD, "reason": "sandbox_unavailable"}
+    skill = DocumentsSkill()
+    assert "reason" in skill.input_schema["required"]
+    monkeypatch.setattr(remote_tools, "request_bytes", healthy)
+    assert "call document_studio" in asyncio.run(skill.execute(args, context))
+    assert not list(tmp_path.iterdir())
+    assert "Created DOCX" in asyncio.run(skill.execute({**args, "reason": "owner_asked_quick_or_plain"}, context))
+    monkeypatch.setattr(remote_tools, "request_bytes", down)
+    assert "Created DOCX" in asyncio.run(skill.execute(args, context))

@@ -370,6 +370,7 @@ const en = {
     toolStatus: {
       read_skill: 'Reviewing capabilities',
       generate_document: 'Preparing the document',
+      document_studio: 'Opening the document studio',
       system_info: 'Checking system status',
       text_to_speech: 'Generating audio',
       speech_to_text: 'Transcribing audio',

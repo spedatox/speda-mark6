@@ -734,6 +734,7 @@ val Tr = AppStrings(
         labels = mapOf(
             "read_skill" to "Yetenekler gözden geçiriliyor",
             "generate_document" to "Belge hazırlanıyor",
+            "document_studio" to "Belge tasarımına başlanıyor",
             "system_info" to "Sistem durumu kontrol ediliyor",
             "text_to_speech" to "Ses üretiliyor",
             "speech_to_text" to "Ses yazıya dökülüyor",

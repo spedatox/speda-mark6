@@ -45,7 +45,10 @@ RUN export DEBIAN_FRONTEND=noninteractive \
         # generation still needs no install). Installed via apt, not pip, so we
         # never fight Debian's PEP-668 externally-managed marker.
         python3-requests python3-pandas python3-numpy python3-matplotlib \
-        python3-openpyxl python3-reportlab python3-docx python3-pptx \
+        python3-openpyxl python3-docx python3-pptx \
+        # PDFs are designed in HTML/CSS and printed with WeasyPrint. ReportLab is
+        # left out on purpose: the owner does not want documents drawn with it.
+        weasyprint \
         # Office rendering for document review: LibreOffice without its GUI, and
         # fonts metric-compatible with Calibri, Cambria, Arial and Times New Roman
         # so an owner's DOCX lays out on the same lines it does in Word. DejaVu

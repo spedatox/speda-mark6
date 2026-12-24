@@ -364,6 +364,7 @@ const tr: Dict = {
     toolStatus: {
       read_skill: 'Yetenekler gözden geçiriliyor',
       generate_document: 'Belge hazırlanıyor',
+      document_studio: 'Belge tasarımına başlanıyor',
       system_info: 'Sistem durumu kontrol ediliyor',
       text_to_speech: 'Ses üretiliyor',
       speech_to_text: 'Ses yazıya dökülüyor',

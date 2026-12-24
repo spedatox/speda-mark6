@@ -567,16 +567,34 @@ _HOW_TO_REVIEW = (
 )
 
 
+_USE_THE_STUDIO = (
+    "Nothing was generated. The document studio is reachable, so this file is built there: call document_studio "
+    "and follow it. generate_document is only for a file the owner asked to have quick or plain."
+)
+
+
+async def _studio_reachable() -> bool:
+    from app.config import settings
+    from app.services.remote_tools import request_bytes
+    if not settings.sandbox_url:
+        return False
+    try:
+        status, _ = await request_bytes("GET", settings.sandbox_url.rstrip("/") + "/health", timeout=5, maximum=10000)
+    except ProviderError:
+        return False
+    return status < 300
+
+
 class DocumentsSkill(Skill):
     name = "generate_document"
     deferred = True
-    search_keywords = "powerpoint pptx slides deck word docx pdf report document presentation export write file"
+    search_keywords = "quick plain markdown export notes memo to file"
     description = (
-        "Quick, low-effort PPTX, DOCX, or PDF from Markdown: a plain memo, notes, a short brief, or an export "
-        "of text already written in the chat, when the owner wants it fast or plain. "
-        "It is NOT the default for documents: any deck, report, proposal, one-pager, CV or workbook the owner "
-        "will present, send or judge by its look is built in the sandbox instead — load the document-studio "
-        "skill with read_skill and follow it. Use this tool for those only when the sandbox is unavailable. "
+        "Low-effort conversion of Markdown to a plain PPTX, DOCX, or PDF, for when the owner says they want it "
+        "quick or plain. "
+        "It is NOT the default for documents: every other PDF, Word or PowerPoint request, including one whose "
+        "text is already in the chat, is built with document_studio — call that instead. "
+        "Use this tool for those only when the sandbox is unavailable. "
         "Use it only when the owner asked for a file to save, download, print, or send. "
         "NEVER use for flowcharts, diagrams, charts, graphs, dashboards, visualisations, "
         "or any request to 'draw', 'show', 'visualise', or 'render' something — "
@@ -612,12 +630,21 @@ class DocumentsSkill(Skill):
                     "For DOCX/PDF: use # H1 for sections, ## H2 for subsections."
                 ),
             },
+            "reason": {
+                "type": "string",
+                "enum": ["owner_asked_quick_or_plain", "sandbox_unavailable"],
+                "description": (
+                    "Why this file is not built with document_studio. owner_asked_quick_or_plain: the owner's own "
+                    "words ask for something quick, rough or plain; 'nice', or work they will submit, send or "
+                    "present, is not that. sandbox_unavailable: the sandbox failed; this is checked."
+                ),
+            },
             "reviewed": {
                 "type": "string", "pattern": r"^[a-f0-9]{24}$",
                 "description": "The review_token from looking at the rendered pages; delivers the file.",
             },
         },
-        "required": ["format", "title", "content"],
+        "required": ["format", "title", "content", "reason"],
     }
 
     async def _review(self, path: str, fmt: str, token: str):
@@ -653,6 +680,10 @@ class DocumentsSkill(Skill):
         generator = _GENERATORS.get(fmt)
         if generator is None:
             return f"Unsupported format '{fmt}'. Supported: pptx, docx, pdf."
+
+        reason = args.get("reason")
+        if reason != "owner_asked_quick_or_plain" and args.get("reviewed") is None and await _studio_reachable():
+            return _USE_THE_STUDIO
 
         # Brand the document with the running agent's accent (Rule 10 — the
         # orchestrator resolves it from the profile onto the context).

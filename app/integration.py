@@ -9,6 +9,7 @@ DOMAIN_SKILLS = {
     "automations": ("AutomationsSkill",),
     "onyx": ("OnyxSkill",),
     "sandbox": ("RunCommandSkill", "DeliverFileSkill", "ReviewSandboxFileSkill"),
+    "document_studio": ("DocumentStudioSkill",),
     "github": ("GitHubReadSkill", "RepoReadSkill", "CodingJobSkill"),
     "workbench": ("RepoWorkSkill",),
     "ssh_keys": ("SSHKeySkill",),

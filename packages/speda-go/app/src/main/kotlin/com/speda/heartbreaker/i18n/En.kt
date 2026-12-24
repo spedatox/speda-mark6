@@ -734,6 +734,7 @@ val En = AppStrings(
         labels = mapOf(
             "read_skill" to "Reviewing capabilities",
             "generate_document" to "Preparing the document",
+            "document_studio" to "Opening the document studio",
             "system_info" to "Checking system status",
             "text_to_speech" to "Generating audio",
             "speech_to_text" to "Transcribing audio",

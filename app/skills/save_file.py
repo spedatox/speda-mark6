@@ -71,7 +71,7 @@ class SaveFileSkill(Skill):
         "(.json, .yaml, .csv, .xml, .env, .toml), Markdown (.md), or plain text (.txt). "
         "Use it whenever the user says things like 'as an HTML file', 'give me the .py', "
         "'create a file', 'so I can download/save/run it', or 'export as'. Do NOT use it "
-        "for PDF, Word, PowerPoint or Excel — those are built with the document-studio skill "
+        "for PDF, Word, PowerPoint or Excel — those are built with document_studio "
         "(generate_document only for quick plain ones) — and do NOT use it "
         "for inline charts/diagrams the app renders (those stay as chart/svg fenced "
         "blocks). Pass the desired filename WITH its extension plus the full file "
