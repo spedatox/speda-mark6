@@ -677,8 +677,8 @@ class AgentOrchestrator:
                     "\nThis room is not currently bound to a registered project repository (project_id is None). "
                     "In an unbound room, project_delegate runs in an empty standalone folder with no repository source tree. "
                     "Do not dispatch an Autobot or Decepticon expecting existing repository files in an unbound room. "
-                    + ("Repository work does not need a bound room: use coding_job, which works in your office folder for "
-                       "the repository and publishes it. Read code with repo_read and CI with gh_read. "
+                    + ("Repository work does not need a bound room: use coding_job and repo_work, which work in your office folder for "
+                       "the repository. Read code with repo_read and CI with gh_read. "
                        if "coding_job" in (context.allowed_tools or ()) else "")
                     + "For the live server, collaborate with Orion (system_ops)."
                 )
@@ -841,7 +841,8 @@ class AgentOrchestrator:
                     messages.append({'role':'user','content':[{'type':'text','text':'Execution control packet; retain the stated sender and authority:\n' + '\n\n'.join(instructions)}]})
                     await inbox.record_boundary(messages)
             # ── Safety guard (Rule 4a) ──────────────────────────────────────
-            max_iter = min(MAX_TOOL_ITERATIONS, context.extra.get('max_tool_iterations', MAX_TOOL_ITERATIONS))
+            max_iter = context.extra.get('hands_on_steps') or min(
+                MAX_TOOL_ITERATIONS, context.extra.get('max_tool_iterations', MAX_TOOL_ITERATIONS))
             if context.task_role == "worker" and context.extra.get("worker_timed_out"):
                 parent_rem = (context.effective_policy.deadline - monotonic()) if (context.effective_policy and context.effective_policy.deadline) else 999.0
                 if parent_rem <= 40.0 or context.extra.get("worker_synthesis_done"):

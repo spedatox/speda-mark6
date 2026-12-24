@@ -404,7 +404,7 @@ class RepoMirrors:
                                             input=b'\0'.join(p.encode('utf-8', 'surrogateescape') for p in sorted(files)) + b'\0',
                                             cwd=str(folder), timeout=300, maximum=64 * 1024 * 1024)
             if code not in (0, 1):
-                raise GitHubAccessError('git', 'Could not read the folder\'s ignore rules: ' + err.strip()[-300:])
+                raise GitHubAccessError('git', f'Could not read the folder\'s ignore rules (git exit {code}): ' + err.strip()[-300:])
             ignored = {p.decode('utf-8', 'surrogateescape') for p in out.split(b'\0') if p}
             if ignored:
                 files = {p: x for p, x in files.items() if p not in ignored}

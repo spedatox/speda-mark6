@@ -83,6 +83,8 @@ def github_api(calls):
 
 
 def coding_call(call_id, **args):
+    if args.get('action') in {'start', 'new', 'continue'}:
+        args.setdefault('by', 'autobot')
     return LLMMessage([Block(type='tool_use', id=call_id, name='coding_job', input=args)], 'tool_use')
 
 
@@ -93,6 +95,7 @@ async def coding_fixture(memory, tmp_path, upstream, script, executor):
     settings.optimus_github_commit_email = '7+optimus-mk3@users.noreply.github.com'
     settings.optimus_github_workspace_token = SecretStr('github_pat_' + 'F' * 40)
     settings.optimus_github_mirror_root = str(tmp_path / 'mirrors')
+    settings.optimus_ci_watch_enabled = False  # tests/test_coding_loop.py covers CI
     calls = []
     access = GitHubAccess(settings, transport=github_api(calls))
     # Each owner/name maps to its own bare repository; optimus-works is Optimus's own organization.
@@ -118,6 +121,14 @@ async def settle(bits):
         await asyncio.gather(*pending, return_exceptions=True)
 
 
+async def ship(bits, job, message='Greet the world\n\nIt was too shy.'):
+    """Optimus checks the diff and commits it, as he does with repo_work."""
+    context = type('C', (), {'user_id': 1, 'agent_id': 'optimus', 'room_id': job.room_id, 'run_id': None})()
+    shown = await bits.coordinator.coding.bench.diff(context, job.id)
+    assert shown['ready_to_commit'], shown
+    return (await bits.coordinator.coding.bench.commit(context, job.id, message))['job']
+
+
 async def only_job(memory):
     async with memory.sessions() as db:
         return (await db.execute(select(CodingJob).order_by(CodingJob.created_at))).scalars().all()
@@ -130,7 +141,7 @@ async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_r
         folder = spec.workspace
         rounds.append(spec)
         assert folder == bits.projects.state / 'office' / 'acme' / 'widgets'
-        assert spec.allow_network and spec.max_iterations == 80 and spec.timeout_s == 600
+        assert spec.allow_network and spec.max_iterations == 200 and spec.timeout_s == 600 and spec.memory_mb == 2560
         if len(rounds) == 1:
             assert 'Repository acme/widgets' in spec.task and not (folder / '.git').exists()
             (folder / 'app.py').write_text('print("hello, world")\n', encoding='utf-8')
@@ -153,13 +164,18 @@ async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_r
     start = coding_call('code1', action='start', repository='widgets', goal='Greet the world',
                         acceptance=['python -m pytest passes'])
     bits = await coding_fixture(memory, tmp_path, upstream,
-                                [start, reply('Started; I will report back.'), reply('Round one is up as a PR.')], executor)
+                                [start, reply('Started; I will report back.'), reply('Round one is ready to check.')], executor)
     room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))  # no project selected
     result = await send(bits, room, message='Make widgets greet the world')
     assert result['status'] == 'succeeded', await bits.coordinator.events(1, room['id'])
     assert result['reserved']['calls'] == 2  # the chat did not wait for the round
     await settle(bits)
 
+    [job] = await only_job(memory)
+    # An Autobot's work waits in the folder: nothing reached GitHub on its own.
+    assert job.status == 'open' and 'app.py' in job.detail and job.head_commit is None
+    assert job.branch not in git(upstream, 'branch', '--list').stdout and not [c for c in bits.calls if c[0] == 'POST']
+    await ship(bits, job)
     [job] = await only_job(memory)
     assert job.status == 'published' and job.repository == 'acme/widgets', job.detail
     assert job.pr_url == 'https://github.com/acme/widgets/pull/5' and job.branch.startswith('optimus/greet-the-world-')
@@ -174,6 +190,7 @@ async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_r
         f'optimus-mk3 <7+optimus-mk3@users.noreply.github.com>|{base}'
     posts = [c for c in bits.calls if c[0] == 'POST']
     assert len(posts) == 1 and posts[0][3]['head'] == job.branch and posts[0][3]['base'] == 'main'
+    assert posts[0][3]['title'] == 'Greet the world' and 'too shy' in posts[0][3]['body']  # his own words
 
     # The round had a run of its own, and its report came back to the chat as an office turn.
     async with memory.sessions() as db:
@@ -182,7 +199,7 @@ async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_r
     assert office_round.reported and office_round.status == 'finished'
     assert own_run.status == 'succeeded' and own_run.policy['office']['job_id'] == job.id
     report_call = bits.client.calls[-1]
-    assert 'Office report: round 1' in str(report_call['messages']) and 'pull/5' in str(report_call['messages'])
+    assert 'Office report: round 1' in str(report_call['messages']) and 'nothing is published yet' in str(report_call['messages'])
     seen = str(report_call['system']) + str(report_call['messages'])  # per-turn context may ride in the message
     assert '<office>' in seen and '"repository": "acme/widgets"' in seen
 
@@ -194,7 +211,9 @@ async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_r
     assert (await send(bits, other, message='Add an exclamation mark'))['status'] == 'succeeded'
     await settle(bits)
     [job] = await only_job(memory)
-    assert job.status == 'published' and len(job.task_ids) == 2
+    assert job.status == 'open' and len(job.task_ids) == 2
+    assert (await ship(bits, job))['status'] == 'published'
+    [job] = await only_job(memory)
     assert git(upstream, 'log', '-1', '--format=%P', job.branch).stdout.strip() == first_head
     assert show(upstream, job.branch, 'app.py') == 'print("hello, world!")\n'
     assert len([c for c in bits.calls if c[0] == 'POST']) == 1
@@ -225,6 +244,7 @@ async def test_a_new_job_resets_tracked_files_but_keeps_installed_dependencies(m
     room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
     await send(bits, room, message='Job one')
     await settle(bits)
+    await ship(bits, (await only_job(memory))[0])
     await send(bits, room, message='Job two', input_id='two')
     await settle(bits)
     first, second = await only_job(memory)
@@ -238,7 +258,7 @@ async def test_optimus_pushes_his_own_repositories_and_builds_new_ones_from_scra
     async def executor(spec, **kwargs):
         folder = spec.workspace
         if 'is empty' in spec.task:
-            assert not any(folder.iterdir()) and 'straight to main' in spec.task
+            assert not any(folder.iterdir()) and 'Optimus reads your diff' in spec.task
             (folder / 'README.md').write_text('# Fresh\n', encoding='utf-8')
             (folder / 'main.py').write_text('print("fresh")\n', encoding='utf-8')
         else:
@@ -252,6 +272,7 @@ async def test_optimus_pushes_his_own_repositories_and_builds_new_ones_from_scra
     room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
     await send(bits, room, message='Build yourself a fresh app')
     await settle(bits)
+    await ship(bits, (await only_job(memory))[0])
     [job] = await only_job(memory)
     fresh = tmp_path / 'remotes' / 'optimus-works' / 'fresh.git'
     assert job.repository == 'optimus-works/fresh' and job.status == 'published' and job.base_commit == '', job.detail
@@ -343,7 +364,7 @@ async def test_a_moved_remote_branch_blocks_instead_of_forcing(memory, tmp_path,
     bits = await coding_fixture(memory, tmp_path, upstream, [start, reply('Started.'), reply('Done.')], executor)
     original = CodingJobs._publish
 
-    async def publish_after_someone_pushed(self, job_id, task):
+    async def publish_after_someone_pushed(self, job_id):
         async with memory.sessions() as db:
             branch = (await db.get(CodingJob, job_id)).branch
         git(upstream, 'branch', branch, 'main')  # the owner pushed something to the same branch name
@@ -352,13 +373,14 @@ async def test_a_moved_remote_branch_blocks_instead_of_forcing(memory, tmp_path,
         git(seed, 'add', '.')
         git(seed, 'commit', '-q', '-m', 'owner change')
         git(seed, 'push', '-q', '-f', str(upstream), f'HEAD:refs/heads/{branch}')
-        return await original(self, job_id, task)
+        return await original(self, job_id)
 
     CodingJobs._publish = publish_after_someone_pushed
     try:
         room = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
         await send(bits, room, message='Change widgets')
         await settle(bits)
+        await ship(bits, (await only_job(memory))[0])
     finally:
         CodingJobs._publish = original
     async with memory.sessions() as db:

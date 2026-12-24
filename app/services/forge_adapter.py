@@ -134,11 +134,12 @@ class ForgeEffects:
             db.add(ToolExecutionReceipt(user_id=ctx.user_id, request_id=ctx.request_id,
                 call_id=call.id, name=call.name, arguments_hash=hashed, status="started"))
             if call.name == "run_command":
-                from app.services.projects import inventory
+                from app.services.projects import revision_of
                 from pathlib import Path
                 task = await db.get(ProjectTask, ctx.step_id)
                 workspace = Path(task.workspace)
-                revision, _ = await asyncio.to_thread(inventory, workspace)
+                # An office folder holds real build output (links, large trees): that never ends a round.
+                revision = await revision_of(workspace, tolerant=bool(ctx.extra.get("office_round")))
                 check_id = uuid4().hex
                 db.add(WorkerCheck(id=check_id, task_id=task.id, call_id=call.id,
                     before_revision=revision, command=call.input))
@@ -153,7 +154,7 @@ class ForgeEffects:
             receipt.status, receipt.result = "completed", asdict(result)
             if check_id:
                 check = await db.get(WorkerCheck, check_id)
-                check.after_revision = (await asyncio.to_thread(inventory, workspace))[0]
+                check.after_revision = await revision_of(workspace, tolerant=bool(ctx.extra.get("office_round")))
                 check.result = asdict(result)
                 check.status = "failed" if result.is_error else "completed"
         return result

@@ -567,6 +567,8 @@ class CapabilityRegistry:
             except IntegrityError as exc:
                 raise ProviderError("call_in_progress", "This tool execution is already admitted") from exc
         files_before = len(context.extra.get('produced_files', []))
+        if extend := getattr(self._skills.get(call.name), 'extend_turn', None):
+            await extend(call.input, context)  # hands-on work outlasts a chat reply's deadline
         if context.effective_policy:
             import asyncio
             from time import monotonic

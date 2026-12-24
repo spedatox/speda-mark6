@@ -13,6 +13,7 @@ class CellSpec:
     allow_network: bool = False     # default posture: no outbound network (§8)
     cpus: float = 1.0
     memory_mb: int = 1024
+    pids_limit: int = 256
     timeout_s: int = 60
     backend: str | None = None      # None → use the process-wide FORGE_CELL_BACKEND
     image: str | None = None        # None → use the process-wide FORGE_CELL_IMAGE.
