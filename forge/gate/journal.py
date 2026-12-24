@@ -29,7 +29,7 @@ class WorkspaceJournal:
     replace so a crash cannot leave a half-formed state file.
     """
 
-    def __init__(self, workspace: Path, *, task: str) -> None:
+    def __init__(self, workspace: Path, *, task: str, inspect_git: bool = True) -> None:
         self.workspace = workspace
         self.task = task
         self.directory = workspace / ".forge" / "activity"
@@ -38,6 +38,7 @@ class WorkspaceJournal:
         # prompt even though this run immediately becomes the latest one.
         self.previous_handoff = self._load_previous()
         self.git = None
+        self.inspect_git = inspect_git
 
     def _load_previous(self) -> dict[str, Any] | None:
         try:
@@ -72,6 +73,8 @@ class WorkspaceJournal:
 
     def _record(self, event: JobEvent) -> None:
         now = datetime.now(timezone.utc)
+        if any(p.is_symlink() for p in (self.directory, self.directory.parent)):
+            return  # the worker owns this folder; never follow a link it planted
         self.directory.mkdir(parents=True, exist_ok=True)
         record = {
             "timestamp": now.isoformat(),
@@ -86,7 +89,7 @@ class WorkspaceJournal:
         # on every event, including an abrupt error emitted by run_job.  Git
         # inspection is deliberately limited to lifecycle boundaries: streaming
         # a long command may produce hundreds of chunks and must stay cheap.
-        if event.type in {"started", "done", "error"}:
+        if self.inspect_git and event.type in {"started", "done", "error"}:
             self.git = _git_state(self.workspace)
         data = event.data
         encoded = json.dumps(data, ensure_ascii=False, default=str)

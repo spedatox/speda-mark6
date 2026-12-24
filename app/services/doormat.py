@@ -468,17 +468,13 @@ class DoormatProtocol:
         return ("critical" if critical else "watch" if watch else "healthy"), reasons
 
     async def scan(self) -> dict:
-        """The n8n watch: the level and why. Orion is woken only when the level changes."""
+        """The level and why. A plain read: services/host_watch.py decides when Orion hears about it."""
         state = self.load()
         current = self.current_domain()
         current_probe, registration = await asyncio.gather(self.probe(current), self.registration(current, state))
         restart_pending = bool(state.get("phase") == "cutover" and current != state.get("target"))
         level, reasons = self._level(state, current, current_probe, registration, restart_pending)
-        previous = state.get("last_level", "")
-        state["last_level"] = level
-        self.save(state)
-        return {"level": level, "changed": bool(previous) and previous != level, "previous": previous,
-                "reasons": reasons, "current_domain": current, "registration": registration,
+        return {"level": level, "reasons": reasons, "current_domain": current, "registration": registration,
                 "checked_at": _now()}
 
     # ── move phases ────────────────────────────────────────────────────────

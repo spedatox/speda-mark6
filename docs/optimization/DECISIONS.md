@@ -55,7 +55,7 @@ Owner decisions that bind every assignment in [ROADMAP.md](ROADMAP.md). An ADR c
 ## ADR-005 — External applications and CITADEL boundaries
 
 **Decision.**
-1. Phony is an existing standalone application. It is not recreated inside Mark VI; OPT-17 integrates with it.
+1. ~~Phony is an existing standalone application. It is not recreated inside Mark VI; OPT-17 integrates with it.~~ Superseded by the owner on 24 December 2026: agent calls are built into SPEDA Go using Phony's (GPL-3.0) Telecom approach. See `docs/architecture/device/BRIDGE_DESIGN.md` §15.
 2. Before OPT-12 (Atomix Wear) or OPT-17 (Phony) is specified, existing companion-application boundaries are investigated. Existing APIs (`/devices/register`, `/academic/*`), FCM/Telegram delivery infrastructure (`fcm.py`, `delivery.py`, `reminders.py`) and client capabilities are reused.
 3. CITADEL (OPT-16) extends existing operational interfaces (`SystemsBoard` in Heartbreaker/Striker, `SystemsBoardScreen` in SPEDA Go, `/rooms-ui`, Iacon Hall of Records). No new standalone application is introduced without a separate owner decision.
 

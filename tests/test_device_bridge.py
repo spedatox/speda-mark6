@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.models.academic import Device
 from app.models.coordination import RoomEvent
+from app.models.delivery import Delivery, TelegramLink
 from app.models.device_bridge import DeviceCommand, DeviceEnrollment
 from app.models.operation_wait import OperationBinding
 from app.schemas.coordination import CreateRoom, RoomInput
@@ -22,7 +23,8 @@ from app.schemas.llm import Block, LLMMessage
 from app.services.coordination_budget import digest
 from app.services.device_bridge import BridgeError, DeviceBridge, executor_name, signing_payload
 from app.services.operation_waits import OperationWaits
-from app.skills.device import DeviceAlarmSkill, DeviceMediaSkill, DeviceOpenSkill, DeviceStatusSkill
+from app.skills.device import (CALL_LINES, DeviceAlarmSkill, DeviceCallSkill, DeviceMediaSkill, DeviceOpenSkill,
+    DeviceStatusSkill, in_quiet_hours)
 from tests.test_coordination import setup, reply
 
 PHONE = 'speda-go-google-pixel-8'
@@ -369,6 +371,149 @@ async def test_long_poll_wakes_for_a_command_queued_after_it_started(memory):
     started = time.monotonic()
     assert [c['operation_id'] for c in await poll] == ['a' * 32]
     assert time.monotonic() - started < 5
+
+
+# ── agent calls ─────────────────────────────────────────────────────────────
+
+class FakeVoice:
+    def __init__(self, folder, fail=False):
+        self.config, self.calls, self.fail = SimpleNamespace(temp_outputs_dir=str(folder)), [], fail
+
+    async def speak(self, owner, body, *, cache_scope=None):
+        from app.services.coordination_budget import CoordinationError
+        self.calls.append((body, cache_scope))
+        if self.fail:
+            raise CoordinationError('voice_unconfigured', 'no voice')
+        path = __import__('pathlib').Path(self.config.temp_outputs_dir) / ('c' * 32 + '.mp3')
+        path.write_bytes(b'ID3spoken')
+        return {'path': str(path), 'spoken_text': body.text}
+
+
+async def start_call(memory, tmp_path, *, fail=False, link=True, args=None):
+    from app.services.delivery import Deliveries
+    request = LLMMessage([Block(type='tool_use', id='call-one', name='device_call',
+        input=args or {'message': 'Orion here. The server is down.'})], 'tool_use',
+        continuation={'type': '_provider_state', 'origin': 'kimi:kimi-k2.6', 'protocol': 'chat', 'payload': {}})
+    bits = await setup(memory, [request, reply('Done.')])
+    await bits.engine._registry.register_skill(DeviceCallSkill())
+    waits = bits.coordinator.operation_waits = OperationWaits(bits.coordinator)
+    voice = bits.coordinator.voice = FakeVoice(tmp_path, fail)
+    config = SimpleNamespace(telegram_bot_tokens='{}', telegram_bot_token='bot', temp_outputs_dir=str(tmp_path),
+                             fcm_credentials_file='')
+    deliveries = bits.coordinator.deliveries = Deliveries(memory.sessions, config, bits.profiles, voice=voice)
+    telegram = []
+
+    async def send(agent, method, payload, *, files=None):
+        telegram.append((method, payload, files))
+        return {'message_id': 7}
+    deliveries.telegram = send
+    if link:
+        async with memory.sessions() as db, db.begin():
+            db.add(TelegramLink(user_id=1, agent_id='speda', chat_id=5, version=1))
+    bridge = bits.coordinator.device_bridge = DeviceBridge(memory.sessions, waits, fcm=FakeFcm())
+    bridge.inline_wait = 0.05
+    phone = Phone()
+    row = await enrolled(bridge, phone, memory, capabilities={'device.call': {'granted': True}})
+    room = await bits.coordinator.create(1, CreateRoom(lead='orion', members=['orion']))
+    started = await bits.coordinator.start(1, room['id'], RoomInput(input_id='call', message='Call me if it breaks'))
+    await bits.coordinator.live[started['run_id']]
+    return SimpleNamespace(bits=bits, waits=waits, bridge=bridge, phone=phone, row=row, voice=voice,
+                           telegram=telegram, run_id=started['run_id'])
+
+
+async def report_call(t, claimed, **result):
+    await t.bridge.complete(t.row, t.phone.envelope(claimed['operation_id'], claimed['fingerprint'], {'status': 'ok', **result}))
+    await asyncio.gather(*t.bridge.sending)
+
+
+async def test_an_answered_call_plays_the_agents_recording_and_reports_back(memory, tmp_path):
+    t = await start_call(memory, tmp_path)
+    [queued] = await t.bridge.pending(t.row)
+    # The recording belongs to a claimed call only.
+    with pytest.raises(BridgeError):
+        await t.bridge.recording(t.row, queued['operation_id'])
+    claimed = await t.bridge.claim(t.row, queued['operation_id'])
+    a = claimed['arguments']
+    assert (a['agent'], a['number'], a['urgency'], a['call_id']) == ('orion', CALL_LINES['orion'], 'important', claimed['operation_id'])
+    assert a['caller'] and a['ring_before'] > time.time() + 200
+    assert (await t.bridge.recording(t.row, claimed['operation_id'])).read_bytes() == b'ID3spoken'
+    from app.routers.device_bridge import router
+    api = FastAPI()
+    api.include_router(router)
+    api.state.device_bridge = t.bridge
+    path = f"/device-bridge/commands/{claimed['operation_id']}/recording"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
+        assert (await client.get(path)).status_code == 401
+        stamp, signature = t.phone.sign('GET', path)
+        served = await client.get(path, headers={'X-Device-Enrollment': t.phone.enrollment,
+            'X-Device-Timestamp': stamp, 'X-Device-Signature': signature})
+        assert (served.status_code, served.content) == (200, b'ID3spoken')
+    await report_call(t, claimed, outcome='answered', heard_all=True, keys='1', seconds=9)
+    await t.waits.drain()
+    await t.bits.coordinator.live[t.run_id]
+    assert tool_result(t.bits)['keys'] == '1'
+    assert t.telegram == [] and len(t.voice.calls) == 1
+    assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', 'done')
+    with pytest.raises(BridgeError):
+        await t.bridge.recording(t.row, claimed['operation_id'])
+
+
+@pytest.mark.parametrize('outcome', ['missed', 'declined'])
+async def test_an_unanswered_call_becomes_one_telegram_voice_note(memory, tmp_path, outcome):
+    t = await start_call(memory, tmp_path)
+    claimed = await t.bridge.claim(t.row, (await t.bridge.pending(t.row))[0]['operation_id'])
+    await report_call(t, claimed, outcome=outcome)
+    [(method, payload, files)] = t.telegram
+    assert method == 'sendVoice' and payload['chat_id'] == 5 and files['voice'][1] == b'ID3spoken'
+    assert payload['caption'].endswith(': Orion here. The server is down.')
+    # The note asks for the same recording as the call, so nothing is paid for twice.
+    assert len({scope for _, scope in t.voice.calls}) == 1
+    assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', outcome)
+    # The phone resending its report must not send a second note.
+    await t.bridge.complete(t.row, t.phone.envelope(claimed['operation_id'], claimed['fingerprint'], {'status': 'ok', 'outcome': outcome}))
+    await asyncio.gather(*t.bridge.sending)
+    assert len(t.telegram) == 1
+
+
+async def test_a_phone_that_is_off_still_gets_the_voice_note(memory, tmp_path):
+    t = await start_call(memory, tmp_path)
+    async with memory.sessions() as db, db.begin():
+        (await db.scalars(select(DeviceCommand))).one().deadline = time.time() - 1
+    t.waits.last_reconcile = 0
+    await t.waits.reconcile_waiting()
+    await asyncio.gather(*t.bridge.sending)
+    assert [m for m, _, _ in t.telegram] == ['sendVoice']
+    assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', 'not_reached')
+
+
+async def test_without_telegram_an_unanswered_call_is_only_reported(memory, tmp_path):
+    t = await start_call(memory, tmp_path, link=False)
+    claimed = await t.bridge.claim(t.row, (await t.bridge.pending(t.row))[0]['operation_id'])
+    await report_call(t, claimed, outcome='missed')
+    async with memory.sessions() as db:
+        assert list(await db.scalars(select(Delivery))) == []
+
+
+async def test_no_recording_means_no_ringing(memory, tmp_path):
+    t = await start_call(memory, tmp_path, fail=True)
+    assert tool_result(t.bits)['code'] == 'voice_unavailable'
+    assert await t.bridge.pending(t.row) == []
+
+
+def test_quiet_hours_cover_midnight_and_spare_the_owners_own_requests():
+    assert [in_quiet_hours(h, 23, 8) for h in (22, 23, 3, 7, 8)] == [False, True, True, True, False]
+    assert not in_quiet_hours(3, 0, 0) and in_quiet_hours(13, 12, 14)
+    from datetime import datetime, timezone
+    config = SimpleNamespace(owner_timezone='Europe/Istanbul', agent_calls_quiet_start=23, agent_calls_quiet_end=8)
+    night = datetime(2026, 1, 1, 21, tzinfo=timezone.utc)   # midnight in Istanbul
+    assert DeviceCallSkill._quiet(SimpleNamespace(task_role='background'), config, night)
+    assert not DeviceCallSkill._quiet(SimpleNamespace(task_role='interactive'), config, night)
+
+
+def test_every_agent_has_its_own_fictional_line():
+    from app.services.voice import DEFAULT_VOICES
+    assert set(CALL_LINES) == set(DEFAULT_VOICES) and len(set(CALL_LINES.values())) == 8
+    assert all(line.startswith('+120255501') and len(line) == 12 for line in CALL_LINES.values())
 
 
 # ── HTTP surface ────────────────────────────────────────────────────────────

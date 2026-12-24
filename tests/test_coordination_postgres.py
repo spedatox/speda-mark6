@@ -23,7 +23,7 @@ from tests.test_coordination import (
     test_parallel_duplicate_input_and_daily_cap,
     test_paid_response_replays_after_delivery_crash_without_another_charge,
     test_consult_returns_to_caller_without_changing_membership,
-    test_parallel_model_reservations_never_exceed_root,
+    test_parallel_model_reservations_are_bounded_by_slots_not_caps,
     test_exempt_run_settles_reported_tokens_and_holds_unknown_calls,
     test_cancellation_joins_stream_and_holds_uncertain_call,
     test_queued_owner_input_waits_and_does_not_leak_into_active_round,

@@ -9,7 +9,7 @@ Owner routes (list, enable, revoke) serve both Heartbreaker and SPEDA Go setting
 import json
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.services.device_bridge import BridgeError
 
@@ -126,6 +126,17 @@ async def commands(request: Request, wait: float = 0):
     try:
         row = await _device(request)
         return {'commands': await _bridge(request).pending(row, wait)}
+    except BridgeError as exc:
+        return _fail(exc)
+
+
+@router.get('/commands/{operation_id}/recording')
+async def recording(operation_id: str, request: Request):
+    """What the agent says on a call this phone has claimed."""
+    try:
+        row = await _device(request)
+        path = await _bridge(request).recording(row, operation_id)
+        return FileResponse(path, media_type='audio/mpeg', headers={'Cache-Control': 'no-store'})
     except BridgeError as exc:
         return _fail(exc)
 

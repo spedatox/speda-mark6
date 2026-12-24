@@ -18,6 +18,7 @@ class HeartbreakerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
+        graph.calls.register()
 
         // Re-register the installation with Igor on every start. The FID is
         // stable, so this is normally a no-op write — but it is also the only

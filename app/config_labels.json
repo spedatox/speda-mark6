@@ -194,6 +194,12 @@
   "tts_default_voice": {
     "label": "Default Voice"
   },
+  "agent_calls_quiet_start": {
+    "label": "Agent Calls: Quiet From (hour)"
+  },
+  "agent_calls_quiet_end": {
+    "label": "Agent Calls: Quiet Until (hour)"
+  },
   "tts_locale": {
     "label": "Spoken Locale Override"
   },
@@ -204,7 +210,7 @@
     "label": "Service API Key (X-API-Key)"
   },
   "house_party_passphrase": {
-    "label": "House Party Passphrase"
+    "label": "Protocol passphrase (House Party, Lockdown)"
   },
   "cors_allowed_origins": {
     "label": "CORS Allowed Origins"
@@ -301,5 +307,17 @@
   },
   "memory_continuity_log_max_items": {
     "label": "Continuity log states considered"
+  },
+  "lockdown_protocol_enabled": {
+    "label": "Lockdown Protocol"
+  },
+  "lockdown_hours": {
+    "label": "Lockdown length (hours)"
+  },
+  "lifeboat_auto_reclaim": {
+    "label": "Lifeboat: clear garbage when critical"
+  },
+  "dead_zone_mode": {
+    "label": "Dead Zone Protocol"
   }
 }

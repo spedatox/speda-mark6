@@ -1106,7 +1106,7 @@ class IgorApi(
     suspend fun fireSkyfall(config: AppConfig, id: String): SkyfallResult =
         withContext(Dispatchers.IO) {
             runCatching {
-                postJson(config, "/protocols/skyfall/fire", buildJsonObject { put("project_id", id) })
+                postJson(config, "/protocols/skyfall/fire", buildJsonObject { put("project_id", id) }, unknownOn5xx = true)
                     ?.let { json.decodeFromString<SkyfallResult>(it) }
                 // A null body is a non-2xx: a deleted or unusable project, which
                 // means nothing was sent. Say that rather than implying a launch.
@@ -1795,13 +1795,15 @@ class IgorApi(
         }
     }
 
-    private fun postJson(config: AppConfig, path: String, body: JsonObject): String? {
+    /** Null on a refusal. [unknownOn5xx] throws instead when a gateway error could hide work that was done. */
+    private fun postJson(config: AppConfig, path: String, body: JsonObject, unknownOn5xx: Boolean = false): String? {
         val request = Request.Builder()
             .url("${config.apiBase}$path")
             .header("X-API-Key", config.apiKey)
             .post(body.toString().toRequestBody(jsonMedia))
             .build()
         restClient.newCall(request).execute().use { res ->
+            if (unknownOn5xx && res.code >= 500) throw java.io.IOException("HTTP ${res.code}")
             if (!res.isSuccessful) return null
             return res.body?.string()
         }

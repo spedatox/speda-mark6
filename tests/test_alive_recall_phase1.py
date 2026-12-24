@@ -140,9 +140,42 @@ def test_cacheable_prompt_splits_on_a_verified_boundary(memory):
     stable, turn = "stable instructions", "\nCurrent date and time: Monday"
     ctx = _context(memory, stable + turn, stable)
     system, wire = AgentOrchestrator._cacheable_prompt(ctx, stable + turn, stable + turn + "\nstep", ctx.conversation_history)
-    assert system.segments == ({"type": "text", "text": stable, "cache": True}, {"type": "text", "text": "\nstep"})
-    assert system == stable + "\n\n\nstep"
-    assert "Current date and time: Monday" in wire[-1]["content"][-1]["text"]
+    assert system.segments == ({"type": "text", "text": stable, "cache": True},)
+    assert "Current date and time: Monday" in wire[-1]["content"][-2]["text"]
+    assert "step" in wire[-1]["content"][-1]["text"]
+    assert ctx.conversation_history[-1]["content"] == "plan my week"
+
+
+def test_step_guidance_leaves_everything_before_it_byte_identical(memory):
+    """A tool loop only extends the request, so each step can reuse the one before it."""
+    stable, turn = "stable instructions", "\nCurrent date and time: Monday"
+    ctx = _context(memory, stable + turn, stable)
+    messages, sent = list(ctx.conversation_history), []
+    for step in range(3):
+        extra = f"\n<executive_decision>{step}</executive_decision>" if step else ""
+        system, wire = AgentOrchestrator._cacheable_prompt(ctx, stable + turn, stable + turn + extra, messages)
+        body = request_body(_Policy("chat", "zai:glm"), system, wire, [], 1000)["messages"]
+        assert ("<executive_decision>" in str(body[-1])) == bool(step)
+        sent.append([m for m in body if "<step_guidance>" not in str(m)])
+        messages = [*messages, {"role": "assistant", "content": [
+            {"type": "tool_use", "id": f"t{step}", "name": "calendar", "input": {}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{step}", "content": "busy"}]}]
+    assert sent[1][:len(sent[0])] == sent[0] and sent[2][:len(sent[1])] == sent[1]
+
+
+def test_anthropic_never_marks_step_guidance_cacheable():
+    from app.core.surface import with_step_guidance
+    history = [*_history(), {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "a", "input": {}}]},
+               {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "x"}]}]
+    body = request_body(_Policy("anthropic", "anthropic:claude"), "instructions",
+                        with_step_guidance(history, "step"), [], 1000)
+    result, note = body["messages"][-1]["content"]
+    # A list system prompt is what turns history marks on; a plain one leaves them off.
+    assert "cache_control" not in note and "cache_control" not in result
+    body = request_body(_Policy("anthropic", "anthropic:claude"), [{"type": "text", "text": "instructions", "cache": True}],
+                        with_step_guidance(history, "step"), [], 1000)
+    result, note = body["messages"][-1]["content"]
+    assert result["cache_control"] == {"type": "ephemeral"} and "cache_control" not in note
 
 
 def test_cacheable_prompt_falls_back_when_the_prefix_changed(memory):

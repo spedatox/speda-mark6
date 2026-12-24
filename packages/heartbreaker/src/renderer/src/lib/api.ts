@@ -983,8 +983,6 @@ export interface Portal {
   added_at?: string
   last_login?: string
   last_status?: string
-  /** Whether the browser container currently holds cookies for this portal. */
-  session?: boolean
 }
 
 export interface BrowserStatus {
@@ -1632,6 +1630,8 @@ export interface LockdownState {
    *  real rules is visible instead of averaged away. */
   rules: Record<string, boolean>
   report?: string | null
+  /** Unix seconds at which the server lifts the lockdown by itself. */
+  until?: number | null
 }
 
 export async function getLockdown(config: AppConfig): Promise<LockdownState> {
@@ -1657,7 +1657,10 @@ export async function standDownLockdown(
       headers: authHeaders(config, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ engaged: false }),
     })
-    if (!res.ok) return { ok: false, error: `Stand down failed (HTTP ${res.status}).` }
+    if (!res.ok) {
+      const detail = await res.json().catch(() => null)
+      return { ok: false, error: detail?.detail ?? `Stand down failed (HTTP ${res.status}).` }
+    }
     const body = await res.json()
     return { ok: true, report: body.report }
   } catch {
@@ -1912,6 +1915,8 @@ export async function restoreOctavius(config: AppConfig, fileId: string): Promis
       method: 'POST', headers: { ...authHeaders(config), 'Content-Type': 'application/json' },
       body: JSON.stringify({ file_id: fileId, job_id: jobId }),
     })
+    // A gateway error can hide a job that did start, so only a refusal counts as one.
+    if (res.status >= 500) return { phase: 'unknown', job_id: jobId }
     if (!res.ok) return { phase: 'failed', job_id: jobId, error: `HTTP ${res.status}` }
     const body = await res.json()
     return body.ok || body.job_id ? body : { phase: 'failed', job_id: jobId, error: body.error }
@@ -2050,6 +2055,7 @@ export async function fireSkyfall(config: AppConfig, id: string): Promise<Skyfal
       body: JSON.stringify({ project_id: id }),
     })
     const body = await res.json().catch(() => ({}))
+    if (res.status >= 500) throw new Error('unknown outcome')
     if (!res.ok) {
       // A 409 means nothing was sent — a deleted or unusable project. Say that,
       // rather than letting the screen imply a launch that never happened.
@@ -2120,6 +2126,7 @@ export async function engageLockdown(
 export async function engageHouseParty(
   config: AppConfig,
   passphrase: string,
+  objective = '',
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = await fetch(`${config.apiBase}/agents/house-party`, {
@@ -2128,7 +2135,7 @@ export async function engageHouseParty(
       // `platform` gates the engage: the backend refuses any surface that is
       // not the deck, and a client that does not name itself counts as not the
       // deck. This is the path that must always carry it.
-      body: JSON.stringify({ engaged: true, passphrase, platform: desktopClientContext().platform }),
+      body: JSON.stringify({ engaged: true, passphrase, objective: objective.slice(0, 300), platform: desktopClientContext().platform }),
     })
     if (res.status === 403) return { ok: false, error: 'Authorization denied — incorrect passphrase.' }
     if (res.status === 409) {

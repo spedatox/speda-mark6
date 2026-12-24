@@ -4,6 +4,8 @@
 package com.speda.heartbreaker
 
 import android.content.Context
+import com.speda.heartbreaker.bridge.AgentCall
+import com.speda.heartbreaker.bridge.AgentCalls
 import com.speda.heartbreaker.bridge.DeviceBridge
 import com.speda.heartbreaker.bridge.PhoneAlarms
 import com.speda.heartbreaker.data.Downloader
@@ -12,12 +14,20 @@ import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.data.MessageCache
 import com.speda.heartbreaker.data.PlatformContextProvider
 import com.speda.heartbreaker.data.SettingsStore
+import com.speda.heartbreaker.data.UplinkState
 import com.speda.heartbreaker.data.UplinkStore
 import com.speda.heartbreaker.data.VoiceLevels
+import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.health.HealthSyncManager
 import com.speda.heartbreaker.push.PushRegistrar
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -76,5 +86,23 @@ class AppGraph(context: Context) {
 
     /** Device bridge — agent tools that run on this phone (docs/architecture/device/BRIDGE_DESIGN.md). */
     val alarms: PhoneAlarms = PhoneAlarms(appContext, settings)
-    val bridge: DeviceBridge = DeviceBridge(appContext, uplink, bridgeClient, settings, alarms)
+    val calls: AgentCalls = AgentCalls(appContext)
+    val bridge: DeviceBridge = DeviceBridge(appContext, uplink, bridgeClient, settings, alarms, calls)
+
+    // Outlives the settings page, so leaving it does not hang up a test call.
+    private val callScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Ring this phone the way an agent would, in SPEDA's voice. False when it could not ring. */
+    suspend fun testCall(message: String, locale: String): Boolean = callScope.async {
+        val configured = (uplink.state.first() as? UplinkState.Configured)?.uplink ?: return@async false
+        val config = AppConfig(configured.apiBase, configured.apiKey, "speda")
+        val audio = api.speak(config, message, "speda", locale) ?: return@async false
+        val file = File(appContext.cacheDir, "agent_call_test.mp3")
+        try {
+            file.writeBytes(audio)
+            calls.ring(AgentCall("test", "speda", "Speda", "+12025550101", file)).outcome !in setOf("not_shown", "busy")
+        } finally {
+            file.delete()
+        }
+    }.await()
 }

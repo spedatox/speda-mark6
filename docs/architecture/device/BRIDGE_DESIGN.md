@@ -411,3 +411,38 @@ and the agent chooses. Only http and https links are opened.
 Known limits: after a reboot, alarms are re-armed only once the phone has been
 unlocked. Do Not Disturb set to total silence also silences these alarms. An
 unanswered alarm stops after 10 minutes and leaves a "missed" notification.
+
+## 15. Agent calls (`device_call`)
+
+An agent phones the owner through the phone's own dialer and speaks a recorded
+message in its own voice. Owner decision (24 Dec 2026): built into SPEDA Go from
+Phony's Telecom approach rather than integrating or forking the separate app;
+this supersedes ADR-005 item 1.
+
+- **Server** (`app/skills/device.py`): `Voice.speak` records the message once,
+  then the call is an ordinary bridge command. No recording means no ringing.
+  Class: `local_effect`. It reaches only the owner, so it needs no confirmation.
+- **Phone** (`bridge/AgentCalls.kt`, `AgentConnection.kt`, `DeviceCallTool.kt`,
+  `AgentContacts.kt`): SPEDA Go is a calling account the owner switches on in the
+  phone's settings; that switch is what grants `device.call`. The recording is
+  fetched from `GET /device-bridge/commands/{op}/recording` (signed, claimed
+  command only) and prepared before ringing.
+- **Caller identity**: each agent has a fixed number in the range reserved for
+  fiction (+1 202 555 01xx). Dialers show a contact, not the name a call carries,
+  so the phone saves each agent as a contact with its emblem. An existing contact
+  with that number is never changed.
+- **Result**: `outcome` is `answered`, `declined`, `missed` or `busy`, with
+  `seconds`, `heard_all`, `keys` and `rings`. Star replays the message. A key press
+  is not authentication and must not authorise payments, deletions or messages.
+- **Not answered** (missed, declined, phone unreachable or outcome unknown): the
+  same recording goes to Telegram once, queued before the phone's report is
+  acknowledged. Without a linked bot the agent only learns the outcome.
+- **Restraint**: background work may not ring between `AGENT_CALLS_QUIET_START`
+  and `AGENT_CALLS_QUIET_END` (default 23 to 8, owner time zone) unless `critical`.
+  A missed critical call rings once more after 15 s. The phone refuses to ring more
+  than 5 minutes after the agent asked. Do Not Disturb applies as to any caller.
+- One bridge command runs at a time, so other phone tools wait during a call.
+
+Tests: `tests/test_device_bridge.py`, `DeviceCallTest`, and `AgentCallDeviceTest`,
+which rings the real dialer of a device or emulator. Not yet proven: the signed
+release on the owner's own phone, with push, headset and car.

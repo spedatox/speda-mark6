@@ -186,9 +186,9 @@ export default function ProtocolsTab({ config, onEngageLockdown }: {
             !lock?.reachable
               ? t.protocolsTab.backendUnreachableHint
               : !lock.enabled
-                ? t.protocolsTab.lockdownDisabled
+                ? (lock.report || t.protocolsTab.lockdownDisabled)
                 : engaged
-                  ? t.protocolsTab.portsSealed
+                  ? `${t.protocolsTab.portsSealed}${lock.until ? ` ${t.protocolsTab.liftsItself(lock.until)}` : ''}`
                   : t.protocolsTab.acceptingNormally
           }
         >
@@ -268,7 +268,7 @@ export default function ProtocolsTab({ config, onEngageLockdown }: {
                     tone={levelTone(boat.by_resource.inodes)} />
               <Line left="memory" right={`${boat.readings.mem_pct ?? '?'}%  ·  ${boat.readings.mem_available_gb ?? '?'} GB free`}
                     tone={levelTone(boat.by_resource.memory)} />
-              <Line left="docker reclaimable" right={`${boat.readings.docker_reclaimable_gb ?? 0} GB`} tone="faint" />
+              <Line left="docker reclaimable" right={boat.readings.docker_reclaimable_gb == null ? '—' : `${boat.readings.docker_reclaimable_gb} GB`} tone="faint" />
             </Readout>
           )}
         </>

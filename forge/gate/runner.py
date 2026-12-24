@@ -126,7 +126,9 @@ async def run_job(
     # Every repository gets its own durable timeline and latest handoff.  The
     # transport still receives events live; the journal is an independent,
     # failure-isolated observer rather than a condition of execution.
-    journal = WorkspaceJournal(workspace_path, task=request.task)
+    # An identity-free worker may leave its own .git (config, filters, hooks) in the folder:
+    # git must never run host-side there, so its journal carries no git state.
+    journal = WorkspaceJournal(workspace_path, task=request.task, inspect_git=not identity_free)
     journal_sinks = [journal]
     fan = EventFan([*journal_sinks, *(event_sinks or []), emit])
 
@@ -145,6 +147,7 @@ async def run_job(
         allow_network=allow_network,
         cpus=cfg.cell.cpus,
         memory_mb=cfg.cell.memory_mb,
+        pids_limit=cfg.cell.pids_limit,
         default_timeout_s=c.timeout_s or cfg.cell.timeout_s,
         run_as_root=cfg.cell.run_as_root,
         cap_add=cfg.cell.cap_add,

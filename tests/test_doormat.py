@@ -247,7 +247,7 @@ async def test_registration_is_read_from_rdap_and_cached(world):
     assert (await world.protocol.status())["level"] == "healthy"
 
 
-async def test_scan_rises_for_expiry_and_registry_holds_and_says_when_it_changed(world):
+async def test_scan_rises_for_expiry_and_registry_holds_and_is_a_plain_read(world):
     assert (await world.protocol.scan())["level"] == "healthy"
     world.rdap["old.example.com"]["events"][0]["eventDate"] = (
         datetime.now(timezone.utc) + timedelta(days=12)).isoformat()
@@ -255,14 +255,14 @@ async def test_scan_rises_for_expiry_and_registry_holds_and_says_when_it_changed
     state.pop("rdap")
     world.protocol.save(state)
     scan = await world.protocol.scan()
-    assert scan["level"] == "watch" and scan["changed"] and "expires in 1" in scan["reasons"][0]
+    assert scan["level"] == "watch" and "expires in 1" in scan["reasons"][0]
     world.rdap["old.example.com"]["status"] = ["redemption period"]
     state = world.protocol.load()
     state.pop("rdap")
     world.protocol.save(state)
     scan = await world.protocol.scan()
-    assert scan["level"] == "critical" and scan["previous"] == "watch"
-    assert not (await world.protocol.scan())["changed"]
+    assert scan["level"] == "critical"
+    assert "last_level" not in world.protocol.load()
 
 
 # ── the shell the host steps run ─────────────────────────────────────────────

@@ -22,8 +22,9 @@ def group_for(key):
     if key.startswith(('anthropic','openai','gemini','zai','deepseek','nvidia','kimi','moonshot','ollama','vertex','llm_','chat_max')): return 'providers'
     if key.startswith(('memory_','iacon_','hisar_','library_')): return 'memory'
     if key.startswith(('project_','orchestration_')): return 'projects'
+    if key.startswith(('octavius_','lifeboat_','lockdown_','dead_zone_')): return 'runtime'
     if key.startswith(('tts_','voice_canvas_','azure_speech','elevenlabs')): return 'voice'
-    if key.startswith(('telegram_','n8n_','speda_callback','fcm_')): return 'delivery'
+    if key.startswith(('telegram_','n8n_','speda_callback','fcm_','agent_calls_')): return 'delivery'
     if key.startswith(('mcp_','google_client','google_refresh','google_oauth','microsoft_','notion_','browser_','onyx_','sandbox_','gpt_researcher','shannon_')): return 'connections'
     if key in {'database_url','http_host','http_port','debug','log_level','owner_timezone','speda_api_key','cors_allowed_origins','temp_outputs_dir','external_integrations_enabled','house_party_passphrase','solus_ui_dir'}: return 'runtime'
     if key.startswith(('news','google_maps','owner_home','aircraft','nosyapi','abuse','otx','shodan','hunter','etherscan','blockchair','intelx','brave','alpha_vantage','tavily','exa','github')): return 'news'
@@ -55,6 +56,7 @@ def catalog():
             'schema':schema.get('properties',{}).get(key,{}),'env_key':key.upper()}
         if key=='log_level': field.update(type='select',options=['DEBUG','INFO','WARNING','ERROR','CRITICAL'])
         if key=='agent_language': field.update(type='select',options=['','en','tr'],help='Reply language: blank follows the conversation; en is English; tr is Turkish. Applies on save.')
+        if key=='dead_zone_mode': field.update(type='select',options=['auto','on','off'])
         if key=='project_cell_backend': field.update(type='select',options=['docker'])
         if key=='owner_timezone':
             from zoneinfo import available_timezones

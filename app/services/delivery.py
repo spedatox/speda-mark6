@@ -91,6 +91,16 @@ class Deliveries:
             await self.add(db,run.user_id,step.agent_id,[run.id,step.id,'unconfigured'],'unconfigured',
                 {'detail':'No linked Telegram bot or configured device transport.'},run.id)
 
+    async def enqueue_missed_call(self,db,owner,agent,call_id,*,caller,text,locale,speech_scope):
+        """The recording of a call the owner did not answer, as a voice note. False when no bot is linked."""
+        link=await db.get(TelegramLink,(owner,agent))
+        if not link or not link.chat_id: link=await db.get(TelegramLink,(owner,'speda'))
+        if not link or not link.chat_id or not self.token(link.agent_id): return False
+        await self.add(db,owner,agent,['missed_call',call_id],'telegram',{'bot_agent':link.agent_id,
+            'chat_id':link.chat_id,'link_version':link.version,'text':text,'voice':True,'locale':locale,
+            'speech_scope':speech_scope,'heading':'\U0001F4DE '+caller+': '})
+        return True
+
     async def security_fallback(self, identity, facts):
         """Independent, receipt-backed owner-device alert alongside Telegram."""
         if not self.config.fcm_credentials_file:
@@ -160,7 +170,7 @@ class Deliveries:
             speech = await self.voice.speak(owner, SpeakRequest(
                 text=payload['text'], agent_id=agent, locale=payload.get('locale'),
                 request_id=f'delivery-{identity}',
-            ), cache_scope=identity)
+            ), cache_scope=payload.get('speech_scope') or identity)
             audio = await asyncio.to_thread(Path(speech['path']).read_bytes)
         except (CoordinationError, ProviderError, ValueError, OSError):
             # Synthesis failure cannot have sent a Telegram message.
@@ -174,7 +184,7 @@ class Deliveries:
             async with self.sessions() as db:
                 if not await self.telegram_link_matches(db, owner, payload):
                     return changed_link
-            caption = chunks(speech['spoken_text'], 1024)[0]
+            caption = chunks(payload.get('heading', '')+speech['spoken_text'], 1024)[0]
             try:
                 result = await self.telegram(bot, 'sendVoice', {**wire, 'caption': caption},
                     files={'voice': ('automation-reply.mp3', audio, 'audio/mpeg')})
@@ -186,7 +196,7 @@ class Deliveries:
         async with self.sessions() as db:
             if not await self.telegram_link_matches(db, owner, payload):
                 return changed_link
-        result = await self.telegram(bot, 'sendMessage', {**wire, 'text': payload['text']})
+        result = await self.telegram(bot, 'sendMessage', {**wire, 'text': payload.get('heading', '')+payload['text']})
         return result, 'accepted', fallback
 
     async def send(self,owner,identity):

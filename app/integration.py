@@ -9,7 +9,9 @@ DOMAIN_SKILLS = {
     "automations": ("AutomationsSkill",),
     "onyx": ("OnyxSkill",),
     "sandbox": ("RunCommandSkill", "DeliverFileSkill", "ReviewSandboxFileSkill"),
+    "document_studio": ("DocumentStudioSkill",),
     "github": ("GitHubReadSkill", "RepoReadSkill", "CodingJobSkill"),
+    "workbench": ("RepoWorkSkill",),
     "ssh_keys": ("SSHKeySkill",),
     "solus": ("SolusAccountingSkill",),
     "attendance": ("AttendanceStatusSkill", "AskAttendanceSkill", "RecordAttendanceSkill"),
@@ -29,13 +31,16 @@ DOMAIN_SKILLS = {
     "fill_document": ("FillDocumentSkill",),
     "edit_document": ("EditDocumentSkill",),
     "health_data": ("HealthDataSkill",),
-    "browser": ("BrowsePageSkill", "BrowserActSkill"),
+    "browser": ("BrowsePageSkill", "BrowserSkill"),
     "news": ("NewsHeadlinesSkill", "NewsWatchSkill", "NewsDeepDiveSkill", "ReadArticleSkill"),
     "hisar": ("HisarSkill",),
     "transit": ("BusArrivalsSkill",),
     "octavius": ("OctaviusProtocolSkill",),
+    "lifeboat": ("LifeboatProtocolSkill",),
     "doormat": ("DoormatProtocolSkill",),
-    "device": ("DeviceStatusSkill", "DeviceAlarmSkill", "DeviceMediaSkill", "DeviceOpenSkill"),
+    "protocols": ("LockdownProtocolSkill", "SkyfallProtocolSkill", "HousePartySkill"),
+    "device": ("DeviceStatusSkill", "DeviceAlarmSkill", "DeviceMediaSkill", "DeviceOpenSkill",
+        "DeviceCallSkill"),
 }
 
 

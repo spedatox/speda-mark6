@@ -11,11 +11,8 @@ packages/heartbreaker (PortalsPanel.tsx).
 Rule 1 — no logic here. The vault is app/core/runtime_state.py, the browser is
 app/services/browser.py, and this file only validates a name and routes.
 
-One thing worth stating plainly: **saving a portal signs into it immediately**,
-unless the owner asks not to. A credential that was stored but never tried is
-indistinguishable from one that works right up until an agent needs it at 2am,
-which is the worst possible moment to discover a typo. Same reasoning as the
-custom-MCP save in connections.py.
+Saving only stores the login unless `test` is left on; both clients turn it off
+and offer a Test button instead.
 """
 
 import datetime
@@ -39,6 +36,16 @@ router = APIRouter(tags=["portals"])
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 
 
+async def _clear(*records: dict) -> bool:
+    """Take a portal out of the agents' browsers. The vault edit has already
+    happened, so an unreachable browser is reported, never raised."""
+    try:
+        return bool((await browser_svc.forget_portal(*records)).get("ok"))
+    except browser_svc.BrowserUnavailable as e:
+        logger.warning("portal_forget_failed", extra={"error": str(e)[:200]})
+        return False
+
+
 def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
@@ -51,8 +58,8 @@ async def list_portals(request: Request):
     rows = []
     for record in get_portals():
         row = mask_portal(record)
-        # The browser keeps no sessions: every visit signs in fresh when the
-        # page asks. Kept in the payload so older clients still parse it.
+        # Whether a site still honours its cookies is known only by opening it,
+        # so no claim is made. Older clients expect the key.
         row["session"] = False
         rows.append(row)
     agents = [p['agent_id'] for p in request.app.state.profiles.roster()]
@@ -95,6 +102,11 @@ async def save(request: Request, body: dict):
         "added_at": existing.get("added_at") or _now(),
     }
     stored = save_portal(record)
+    # A changed account, address or audience must not live on in a browser that
+    # is still holding the old one's cookies.
+    if existing and any(existing.get(k) != stored.get(k) for k in (
+            "username", "password", "login_url", "home_url", "allowed_agents", "enabled")):
+        await _clear(existing, stored)
 
     if not stored.get("enabled", True):
         return {"portal": mask_portal(stored), "ok": False,
@@ -135,13 +147,19 @@ async def login_now(name: str):
 
 @router.post("/connections/portals/{name}/forget")
 async def forget(name: str):
-    """Sign out. The browser keeps no sessions, so there is nothing to drop;
-    the route stays because the desktop and Android clients still call it."""
-    return {"ok": True, "cleared": False}
+    """Clear this portal's cookies and open tabs from every agent's browser and
+    keep the credentials, so its next visit starts at the login form."""
+    portal = get_portal(name)
+    if not portal:
+        return {"error": f"No portal called '{name}'."}
+    cleared = await _clear(portal)
+    return {"ok": cleared, "cleared": cleared}
 
 
 @router.delete("/connections/portals/{name}")
 async def remove(name: str):
-    """Forget a portal entirely. The browser stores no session for it, so
-    deleting the credentials revokes every agent's access at once."""
-    return {"deleted": delete_portal(name), "session_cleared": True}
+    """Forget a portal entirely: the credentials, and whatever the agents'
+    browsers still hold for its site."""
+    portal = get_portal(name)
+    deleted = delete_portal(name)
+    return {"deleted": deleted, "session_cleared": await _clear(portal) if portal else True}

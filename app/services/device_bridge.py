@@ -15,6 +15,7 @@ import hashlib
 import logging
 import time
 from datetime import datetime
+from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -74,11 +75,18 @@ def verify_signature(public_key, enrollment_id, method, path, timestamp, body, s
         raise BridgeError('bad_signature', 'The device signature does not verify.', 401) from None
 
 
+def call_speech_scope(operation_id):
+    """Names one call's recording, so its Telegram copy finds it instead of paying for another."""
+    return 'call:' + operation_id
+
+
 def phone_state(state, reply):
-    """waiting, done, declined, not_reached, withdrawn, timed_out, unknown or failed."""
+    """waiting, done, declined, missed, not_reached, withdrawn, timed_out, unknown or failed."""
     code = reply.get('code')
-    if code == 'owner_declined':
+    if code == 'owner_declined' or reply.get('outcome') == 'declined':
         return 'declined'
+    if reply.get('outcome') in {'missed', 'busy'}:
+        return 'missed'
     if code in {'not_claimed', 'not_dispatched'}:
         return 'not_reached'
     return {'waiting': 'waiting', 'succeeded': 'done', 'cancelled': 'withdrawn', 'timed_out': 'timed_out',
@@ -123,6 +131,7 @@ class DeviceBridge:
         self.finished = {}           # (executor, operation_id) → asyncio.Event
         self.queued = {}             # enrollment_id → asyncio.Event
         self.task = None
+        self.sending = set()         # in-flight deliveries of unanswered calls
         self._fcm, self._devices = fcm, devices
 
     # ── lifecycle ────────────────────────────────────────────────────────────
@@ -370,10 +379,48 @@ class DeviceBridge:
                 DeviceCommand.operation_id == event.get('operation_id')))).one_or_none()
             if command is not None and command.status in {'queued', 'claimed'}:
                 command.status = 'finished'
+            # Saved before the phone's report is acknowledged, so a crash here is repaired by its resend.
+            unanswered = await self._leave_message(db, command, event.get('result') or {})
+        if unanswered:
+            self._deliver(row.user_id)
         signal = self.finished.get((event['executor'], event.get('operation_id')))
         if signal:
             signal.set()
         return {'ack': sequence}
+
+    async def recording(self, row, operation_id):
+        """The spoken message of a call this phone has claimed."""
+        async with self.sessions() as db:
+            command = (await db.scalars(select(DeviceCommand).where(
+                DeviceCommand.executor == executor_name(row.id),
+                DeviceCommand.operation_id == operation_id))).one_or_none()
+        if command is None or command.tool != 'device_call' or command.status != 'claimed':
+            raise BridgeError('not_found', 'No recording for this command.', 404)
+        folder = Path(self.waits.c.voice.config.temp_outputs_dir).resolve()
+        path = (folder / str(command.arguments.get('clip') or '')).resolve()
+        if path.parent != folder or path.suffix != '.mp3' or not path.is_file():
+            raise BridgeError('recording_missing', 'The recording is no longer available.', 404)
+        return path
+
+    async def _leave_message(self, db, command, result):
+        """Queue an unanswered call's recording for Telegram. Idempotent per call; True when one is due."""
+        deliveries = getattr(getattr(self.waits, 'c', None), 'deliveries', None)
+        if deliveries is None or command is None or command.tool != 'device_call' or result.get('outcome') == 'answered':
+            return False
+        a = command.arguments
+        return await deliveries.enqueue_missed_call(db, command.user_id, a['agent'], command.operation_id,
+            caller=a['caller'], text=a['message'], locale=a.get('locale'), speech_scope=call_speech_scope(command.operation_id))
+
+    def _deliver(self, user_id):
+        # Best effort now; n8n drains whatever is still pending.
+        task = asyncio.create_task(self.waits.c.deliveries.drain(user_id))
+        self.sending.add(task)
+        task.add_done_callback(self._delivered)
+
+    def _delivered(self, task):
+        self.sending.discard(task)
+        if not task.cancelled() and task.exception():
+            logger.warning('missed_call_delivery_failed', exc_info=task.exception())
 
     async def cursor(self, row):
         async with self.sessions() as db:
@@ -456,7 +503,19 @@ class DeviceBridge:
     async def status(self, executor, binding):
         """Saved state for reconciliation. Never re-sends; only settles what is certain."""
         from app.models.coordination import CoordinationRun
-        now = time.time()
+        now, unanswered = time.time(), False
+        async with write_session(self.sessions) as db:
+            command = (await db.scalars(select(DeviceCommand).where(
+                DeviceCommand.executor == executor.executor,
+                DeviceCommand.operation_id == binding.operation_id).with_for_update())).one_or_none()
+            lapsed = command is not None and (command.status == 'queued' and now > command.deadline
+                                              or command.status == 'claimed' and now > command.lease_until)
+            if lapsed:
+                run = await db.get(CoordinationRun, binding.run_id)
+                if run is None or not run.cancelled:
+                    unanswered = await self._leave_message(db, command, {})
+        if unanswered:
+            self._deliver(binding.user_id)
         async with write_session(self.sessions) as db:
             command = (await db.scalars(select(DeviceCommand).where(
                 DeviceCommand.executor == executor.executor,

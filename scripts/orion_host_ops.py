@@ -46,13 +46,28 @@ DIAGNOSTICS = {
         "--lines=20", "--identifier=sshd", "--identifier=sshd-session",
         "--grep=Accepted password for root ",
     ],
+    # Lifeboat: what is filling the root filesystem, directories over 1 GB, never crossing a mount.
+    "hot_spots": ["/usr/bin/du", "-x", "-h", "--max-depth=3", "--threshold=1G", "/"],
 }
-ACTIONS = HOST_COMMANDS | {"diagnostics", "service_logs", "restart_service", "security_response", "block_source"}
+DIAGNOSTIC_SECONDS = {"hot_spots": 300}
+ACTIONS = HOST_COMMANDS | {"diagnostics", "service_logs", "restart_service", "security_response", "block_source",
+                           "lockdown_engage", "lockdown_lift", "reclaim", "octavius_restore"}
 IPTABLES = {4: "/usr/sbin/iptables", 6: "/usr/sbin/ip6tables"}
 BLOCK_CHAIN = "SPEDA-BANS"
 BLOCK_LIMIT = 512
 BLOCK_SECONDS = 86400
 ID = re.compile(r"[a-f0-9]{32}")
+IPTABLES_RESTORE = {4: "/usr/sbin/iptables-restore", 6: "/usr/sbin/ip6tables-restore"}
+LOCKDOWN_CHAIN = "SPEDA-LOCKDOWN"
+LOCKDOWN_HOOKS = ("INPUT", "DOCKER-USER")
+LOCKDOWN_TIMER = "speda-lockdown-lift"
+LOCKDOWN_MINUTES = (15, 7 * 1440)
+APP_PORT = 8000
+RECLAIM_CRITICAL = 95.0
+OUTPUTS = Path("/tmp/speda_outputs")
+POSTGRES = "speda-postgres"
+SHA256 = re.compile(r"[a-f0-9]{64}")
+DATABASE = re.compile(r"[a-z][a-z0-9_]{0,30}")
 
 # Run inside the live application container. The API credential stays there.
 APP_RESTART = """
@@ -449,6 +464,442 @@ def unblock(value):
             break
 
 
+# ── Lockdown: inbound containment that always ends ───────────────────────────
+
+def lockdown_file():
+    return ROOT / 'lockdown.json'
+
+
+def lockdown_state():
+    try:
+        state = json.loads(lockdown_file().read_text())
+        return state if isinstance(state, dict) and type(state.get('until')) is int else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_private(path, value):
+    """Replace a root-only JSON file in one step, so a crash never leaves half of it."""
+    temporary = path.with_suffix('.tmp')
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as stream:
+        json.dump(value, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
+def sealed_ports():
+    """The port sshd really listens on, 22, and the app's raw port. None when sshd cannot be asked."""
+    found = run(['/usr/sbin/sshd', '-T'], 10)
+    ports = {int(value) for value in re.findall(r'^port (\d+)$', found.get('stdout', ''), re.M)}
+    return sorted(ports | {22, APP_PORT}) if found['status'] == 'ok' and ports else None
+
+
+def docker_subnets():
+    """Subnets the proxy and the containers talk from. None when Docker cannot be asked."""
+    listed = run([DOCKER, 'network', 'ls', '-q'], 10)
+    names = listed.get('stdout', '').split()
+    if listed['status'] != 'ok' or not names:
+        return None
+    detail = run([DOCKER, 'network', 'inspect', '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', *names], 15)
+    if detail['status'] != 'ok' or detail.get('truncated'):
+        return None
+    return sorted({ipaddress.ip_network(value, strict=False) for value in detail['stdout'].split()}, key=str)
+
+
+def ip_families():
+    """IPv4 always; IPv6 unless the kernel has none."""
+    return [4, 6] if run([IPTABLES[6], '-w', '5', '-S', 'INPUT'], 10)['status'] == 'ok' else [4]
+
+
+def load_lockdown_chain(version, ports, subnets):
+    """Build the whole chain in one kernel transaction: it never exists without its exemptions."""
+    rules = ['*filter', f':{LOCKDOWN_CHAIN} - [0:0]', f'-A {LOCKDOWN_CHAIN} -i lo -j RETURN']
+    rules += [f'-A {LOCKDOWN_CHAIN} -s {net} -j RETURN' for net in subnets if net.version == version]
+    rules += [f'-A {LOCKDOWN_CHAIN} -p tcp --dport {port} -j DROP' for port in ports]
+    with tempfile.NamedTemporaryFile('w', suffix='.rules', delete=False) as stream:
+        stream.write('\n'.join([*rules, 'COMMIT', '']))
+    try:
+        return run([IPTABLES_RESTORE[version], '-w', '5', '--noflush', stream.name], 15)['status'] == 'ok'
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+
+
+def install_lockdown(ports, subnets):
+    """True only when every address family and every path is sealed."""
+    for version in ip_families():
+        binary = IPTABLES[version]
+        if not load_lockdown_chain(version, ports, subnets):
+            return False
+        for hook in LOCKDOWN_HOOKS:
+            if hook == 'DOCKER-USER' and not iptables(binary, '-n', '-L', hook):
+                continue
+            if not iptables(binary, '-C', hook, '-j', LOCKDOWN_CHAIN) and not iptables(
+                    binary, '-I', hook, '1', '-j', LOCKDOWN_CHAIN):
+                return False
+    return all(lockdown_rules(ports).values())
+
+
+def remove_lockdown_rules():
+    """Unhook and delete the chain everywhere. One failed delete never stops the rest."""
+    clear = True
+    for version in ip_families():
+        binary = IPTABLES[version]
+        for hook in LOCKDOWN_HOOKS:
+            for _ in range(16):
+                if not iptables(binary, '-C', hook, '-j', LOCKDOWN_CHAIN):
+                    break
+                iptables(binary, '-D', hook, '-j', LOCKDOWN_CHAIN)
+            clear &= not iptables(binary, '-C', hook, '-j', LOCKDOWN_CHAIN)
+        iptables(binary, '-F', LOCKDOWN_CHAIN)
+        iptables(binary, '-X', LOCKDOWN_CHAIN)
+    return clear
+
+
+def lockdown_rules(ports=None):
+    """What the kernel enforces right now, per port. A port is sealed only if every family drops it."""
+    state = lockdown_state() or {}
+    ports = ports or state.get('ports') or sorted({22, APP_PORT})
+    sealed = {port: True for port in ports}
+    for version in ip_families():
+        binary = IPTABLES[version]
+        listed = run([binary, '-w', '5', '-S', LOCKDOWN_CHAIN], 10)
+        chain = listed.get('stdout', '')
+        if listed['status'] != 'ok':  # Usually no such chain. Clients poll this, so stop here.
+            sealed = dict.fromkeys(ports, False)
+            break
+        hooked = {hook: iptables(binary, '-C', hook, '-j', LOCKDOWN_CHAIN) for hook in LOCKDOWN_HOOKS}
+        docker = iptables(binary, '-n', '-L', 'DOCKER-USER')
+        for port in ports:
+            sealed[port] &= (f'--dport {port} -j DROP' in chain and hooked['INPUT'] and (hooked['DOCKER-USER'] or not docker))
+    return {('app raw port' if port == APP_PORT else 'host SSH') + f' ({port})': on for port, on in sealed.items()}
+
+
+def lockdown_status():
+    """Read-only. The saved intent and the live rules are separate, so drift between them is visible."""
+    state = lockdown_state()
+    return result('ok', engaged=state is not None, until=state['until'] if state else None,
+                  engaged_at=state.get('engaged_at') if state else None, rules=lockdown_rules())
+
+
+def schedule_lift(seconds):
+    run(['/usr/bin/systemctl', 'stop', LOCKDOWN_TIMER + '.timer'], 10)
+    return run(['/usr/bin/systemd-run', '--quiet', '--collect', f'--on-active={seconds}s', '--timer-property=AccuracySec=1s',
+                f'--unit={LOCKDOWN_TIMER}', '/usr/bin/python3', SCRIPT, 'lockdown-expire'], 10)['status'] == 'ok'
+
+
+def lockdown_engage(minutes):
+    """Seal inbound SSH and the raw app port, for a bounded time.
+
+    HTTPS stays open and the app reaches this broker over a local socket, so the
+    owner can always lift it from the app. The timer on this host lifts it even if
+    the app is dead. The timer exists before the first rule does, and anything
+    short of a complete seal is taken down again.
+    """
+    with (DEPLOY / 'deployment.lock').open('a') as lock:
+        if conflict := maintenance_conflict(lock):
+            return result('busy', reason=conflict)
+        ports, subnets = sealed_ports(), docker_subnets()
+        if ports is None or subnets is None:
+            return result('failed', reason=('The SSH port' if ports is None else 'The container networks')
+                          + ' could not be read, so nothing was sealed.')
+        previous, now = lockdown_state(), int(time.time())
+        until = now + minutes * 60
+        if not schedule_lift(minutes * 60):
+            if previous:
+                schedule_lift(max(1, previous['until'] - now))
+            return result('failed', reason='The automatic stand-down could not be scheduled, so nothing new was sealed.')
+        write_private(lockdown_file(), {'until': until, 'engaged_at': previous['engaged_at'] if previous else now,
+                                        'ports': ports})
+        if not install_lockdown(ports, subnets):
+            lifted = lockdown_lift()
+            return result('failed', reason='The firewall did not accept every rule. '
+                          + ('Everything was taken down again; the host is NOT sealed.' if lifted['status'] == 'ok'
+                             else 'Some rules may remain; stand down again.'))
+    return result('ok', engaged=True, until=until, extended=previous is not None, rules=lockdown_rules(ports))
+
+
+def lockdown_lift():
+    """The way out: no lock, no condition, safe to repeat."""
+    clear = remove_lockdown_rules()
+    run(['/usr/bin/systemctl', 'stop', LOCKDOWN_TIMER + '.timer'], 10)
+    if not clear:
+        return result('failed', reason='The firewall still holds a containment rule.', rules=lockdown_rules())
+    was = lockdown_state() is not None
+    lockdown_file().unlink(missing_ok=True)
+    return result('ok', engaged=False, changed=was, rules=lockdown_rules())
+
+
+def lockdown_expire():
+    state = lockdown_state()
+    if state and state['until'] > time.time() + 5:
+        return
+    # This runs inside the timer's own unit, so that name cannot be scheduled again: retry here.
+    for _ in range(120):
+        if lockdown_lift()['status'] == 'ok':
+            return
+        time.sleep(30)
+
+
+def lockdown_resume():
+    """Kernel rules and timers do not survive a reboot. Restore an unexpired lockdown, or finish an expired one."""
+    state = lockdown_state()
+    if state is None:
+        return
+    remaining = state['until'] - int(time.time())
+    ports, subnets = state.get('ports') or sealed_ports(), docker_subnets()
+    if remaining <= 0 or not ports or subnets is None or not schedule_lift(remaining) or not install_lockdown(ports, subnets):
+        lockdown_lift()
+
+
+# ── Lifeboat: reclaim what is already garbage ────────────────────────────────
+
+def disk_use():
+    fs = os.statvfs('/')
+    return {'disk_pct': round(100 * (1 - fs.f_bavail / fs.f_blocks), 1), 'free_bytes': fs.f_bavail * fs.f_frsize,
+            'inode_pct': round(100 * (1 - fs.f_favail / fs.f_files), 1) if fs.f_files else 0.0}
+
+
+def reclaim_threshold():
+    try:
+        value = security_policy().get('reclaim_critical_percent', RECLAIM_CRITICAL)
+    except (OSError, ValueError):
+        return RECLAIM_CRITICAL
+    return float(value) if type(value) in (int, float) and 80 <= value <= 99 else RECLAIM_CRITICAL
+
+
+def expired_outputs(now):
+    """Delete generated files past their 24-hour contract. Never follows a link out of the folder."""
+    removed = 0
+    if OUTPUTS.is_symlink() or not OUTPUTS.is_dir():
+        return removed
+    for folder, _, names in os.walk(OUTPUTS, followlinks=False):
+        for name in names:
+            path = Path(folder) / name
+            try:
+                details = path.lstat()
+                if stat.S_ISREG(details.st_mode) and now - details.st_mtime > 86400:
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                continue
+    return removed
+
+
+def reclaim(autonomous):
+    """Tier 1. Unattended only when this host reads itself as critical, whatever the caller claims.
+
+    Compose services are never removed, even stopped: those belong to something
+    the owner runs. Volumes, tagged images, databases and project work are never touched.
+    """
+    before = disk_use()
+    if autonomous and max(before['disk_pct'], before['inode_pct']) < reclaim_threshold():
+        return result('denied', reason='The host is not critical, so reclamation needs the owner.', before=before)
+    steps = []
+    with (DEPLOY / 'deployment.lock').open('a') as lock:
+        if conflict := maintenance_conflict(lock):
+            return result('busy', reason=conflict)
+        for label, argv in (
+                ('docker build cache', [DOCKER, 'builder', 'prune', '-af']),
+                ('stopped one-off containers', [DOCKER, 'container', 'prune', '-f', '--filter', 'until=24h',
+                                                '--filter', 'label!=com.docker.compose.project']),
+                ('dangling images', [DOCKER, 'image', 'prune', '-f']),
+                ('journal over 100 MB', ['/usr/bin/journalctl', '--vacuum-size=100M'])):
+            free = disk_use()['free_bytes']
+            done = run(argv, 600)
+            steps.append({'step': label, 'ok': done['status'] == 'ok',
+                          'freed_mb': round(max(0, disk_use()['free_bytes'] - free) / 1048576, 1)})
+        free = disk_use()['free_bytes']
+        count = expired_outputs(time.time())
+        steps.append({'step': 'generated files over 24 hours old', 'ok': True, 'removed': count,
+                      'freed_mb': round(max(0, disk_use()['free_bytes'] - free) / 1048576, 1)})
+    after = disk_use()
+    return result('ok' if any(step['ok'] for step in steps[:-1]) else 'failed', before=before, after=after, steps=steps,
+                  freed_gb=round(max(0, after['free_bytes'] - before['free_bytes']) / 1024 ** 3, 2))
+
+
+# ── Octavius: restore beside the live database, then swap names ──────────────
+
+# Runs in the application container, which holds the database credential and the reviewed schema.
+RESTORE_MIGRATION = """
+import asyncio, json, sys
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from app.config import settings
+from scripts.migrate_native_rest import migrate
+async def main():
+    engine = create_async_engine(make_url(settings.database_url).set(database=sys.argv[1]))
+    try:
+        plan = await migrate(engine)
+        if not plan['unsupported_columns']:
+            plan = await migrate(engine, apply=True)
+        print(json.dumps({'unsupported': plan['unsupported_columns'][:20], 'added': len(plan['add_columns'])}))
+    finally:
+        await engine.dispose()
+asyncio.run(main())
+"""
+
+
+class RestoreError(Exception):
+    pass
+
+
+def progress(identity, phase, **fields):
+    """Visible through operation_status while the application is down. Not a completion, so no event."""
+    with closing(sqlite3.connect(ROOT / 'receipts.sqlite3', timeout=30)) as db, db:
+        db.execute('UPDATE operations SET reply=? WHERE id=?', (json.dumps(result('running', phase=phase, **fields)), identity))
+
+
+def must(reply, reason):
+    if reply['status'] != 'ok':
+        raise RestoreError(f"{reason} {reply.get('stderr', '')[-300:]}".strip())
+    return reply.get('stdout', '').strip()
+
+
+def psql(statement, database='postgres'):
+    return run([DOCKER, 'exec', POSTGRES, 'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-1', '-U', 'postgres',
+                '-d', database, '-c', statement], 180)
+
+
+def restore_dump(dump, database, owner):
+    with dump.open('rb') as stream:
+        done = subprocess.run([DOCKER, 'exec', '-i', POSTGRES, 'pg_restore', '--exit-on-error', '--single-transaction',
+                               '--no-owner', '--no-privileges', f'--role={owner}', '-U', 'postgres', '-d', database],
+                              stdin=stream, capture_output=True, timeout=3600)
+    return result('ok' if done.returncode == 0 else 'failed', stderr=done.stderr.decode(errors='replace')[-2000:])
+
+
+def staged_dump(path):
+    """The host path of a dump the application staged, proven through the container's own mounts."""
+    wanted = Path(path)
+    if wanted.name != 'restore.dump' or not ID.fullmatch(wanted.parent.name) or '..' in wanted.parts:
+        raise RestoreError('The staged backup path is not a restore job.')
+    mounts = json.loads(must(run([DOCKER, 'inspect', '--format', '{{json .Mounts}}', SERVICES['app']], 10),
+                             'The application container could not be inspected.'))
+    for mount in sorted(mounts, key=lambda row: -len(row['Destination'])):
+        if mount.get('Type') == 'bind' and wanted.is_relative_to(mount['Destination']):
+            host = Path(mount['Source']) / wanted.relative_to(mount['Destination'])
+            if host.is_file() and not host.is_symlink():
+                return host
+            break
+    raise RestoreError('The host could not find the staged backup.')
+
+
+def app_ready(seconds=240):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        state = run([DOCKER, 'inspect', '--format', '{{json .State}}', SERVICES['app']], 8)
+        if state['status'] == 'ok':
+            current = json.loads(state['stdout'])
+            if current['Running'] and current.get('Health', {}).get('Status', 'none') in {'healthy', 'none'}:
+                return True
+        time.sleep(2)
+    return False
+
+
+def stop_app():
+    must(run([DOCKER, 'stop', '--time', '60', SERVICES['app']], 90), 'The application did not stop.')
+    if must(run([DOCKER, 'inspect', '--format', '{{.State.Running}}', SERVICES['app']], 8), 'The application state is unknown.') != 'false':
+        raise RestoreError('The application is still running, so the database was not replaced.')
+
+
+def swap_names(live, aside, incoming):
+    """Both renames in one transaction: there is never a moment with no live database."""
+    names = f"('{live}','{incoming}')"
+    must(psql(f'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN {names} AND pid <> pg_backend_pid()'),
+         'Open database connections could not be closed.')
+    must(psql(f'ALTER DATABASE "{live}" RENAME TO "{aside}"; ALTER DATABASE "{incoming}" RENAME TO "{live}"'),
+         'The databases could not be swapped.')
+
+
+def octavius_restore(identity, path, digest, database):
+    """Restore a backup without ever overwriting the current database.
+
+    The backup is rebuilt, upgraded to the running schema and checked under its own
+    name while the application is still up. Only then does the application stop, for
+    the time two renames take. The previous database is kept whole; if the restored
+    one does not come up healthy, the names are swapped back.
+    """
+    tag = identity[:12]
+    incoming, aside, failed = f'{database}_restore_{tag}', f'{database}_before_{tag}', f'{database}_failed_{tag}'
+    dump, created, swapped, stopped, spark, settled = None, False, False, False, False, True
+    inhibit = DEPLOY / 'orion-spark.inhibit'
+    with (DEPLOY / 'deployment.lock').open('a') as lock:
+        if conflict := maintenance_conflict(lock):
+            return result('busy', phase='failed', reason=conflict.replace('no rules changed', 'nothing was restored'))
+        inhibit.touch()
+        try:
+            progress(identity, 'verifying')
+            dump = staged_dump(path)
+            checksum = hashlib.sha256()
+            with dump.open('rb') as stream:
+                while block := stream.read(1024 * 1024):
+                    checksum.update(block)
+            if checksum.hexdigest() != digest:
+                raise RestoreError('The staged backup changed after it was verified.')
+            owner, size = must(psql("SELECT pg_get_userbyid(datdba) || ' ' || pg_database_size(datname) "
+                                    f"FROM pg_database WHERE datname='{database}'"), 'The live database could not be read.').split()
+            if not DATABASE.fullmatch(owner):
+                raise RestoreError('The database owner has an unexpected name.')
+            if shutil.disk_usage(ROOT).free < 2 * int(size) + 2 * 1024 ** 3:
+                raise RestoreError('There is not enough free disk to hold both databases. Nothing was changed.')
+            progress(identity, 'rebuilding')
+            must(run([DOCKER, 'exec', POSTGRES, 'createdb', '-U', 'postgres', '-O', owner, '-T', 'template0', incoming], 60),
+                 'A separate database could not be created.')
+            created = True
+            must(restore_dump(dump, incoming, owner), 'The backup did not restore.')
+            upgraded = json.loads(must(run([DOCKER, 'exec', SERVICES['app'], 'python', '-c', RESTORE_MIGRATION, incoming], 300),
+                                       'The backup could not be upgraded to the running version.').splitlines()[-1])
+            if upgraded['unsupported']:
+                raise RestoreError('This backup is too old for the running version: ' + ', '.join(upgraded['unsupported']))
+            rows = must(psql("SELECT (SELECT count(*) FROM users) || ' ' || (SELECT count(*) FROM messages)", incoming),
+                        'The restored database is missing its core tables.').split()
+            if rows[0] == '0':
+                raise RestoreError('The backup holds no owner account.')
+            must(psql('ANALYZE', incoming), 'The restored database could not be analysed.')
+            spark = run(['/usr/bin/systemctl', 'is-active', 'orion-spark.service'], 5)['status'] == 'ok'
+            if spark:
+                must(run(['/usr/bin/systemctl', 'stop', 'orion-spark.service'], 40), 'The watchdog could not be paused.')
+            progress(identity, 'stopping')
+            stopped = True
+            stop_app()
+            progress(identity, 'installing')
+            swap_names(database, aside, incoming)
+            swapped, created = True, False
+            progress(identity, 'restarting', rollback_path=aside)
+            must(run([DOCKER, 'start', SERVICES['app']], 60), 'The application did not start.')
+            if not app_ready():
+                raise RestoreError('The application did not become healthy on the restored database.')
+            reply = result('ok', phase='complete', rollback_path=aside, messages=int(rows[1]), columns_added=upgraded['added'])
+        except (RestoreError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            reason = str(error)[:600] or type(error).__name__
+            try:
+                if swapped:
+                    stop_app()
+                    swap_names(database, failed, aside)
+                if stopped:
+                    must(run([DOCKER, 'start', SERVICES['app']], 60), 'The application did not start.')
+                    if not app_ready():
+                        raise RestoreError('The original application did not become healthy.')
+                reply = result('failed', phase='failed', reason=reason, rolled_back=swapped,
+                               **({'failed_copy': failed} if swapped else {}))
+            except (RestoreError, OSError, ValueError, KeyError, subprocess.SubprocessError) as recovery:
+                settled = False
+                reply = result('failed', phase='recovery_required', reason=f'{reason} Rollback: {str(recovery)[:300]}',
+                               rollback_path=aside if swapped else database)
+            if created:
+                # Only the copy this job made; the live database was never touched.
+                run([DOCKER, 'exec', POSTGRES, 'dropdb', '-U', 'postgres', '--if-exists', incoming], 60)
+        finally:
+            if dump is not None:
+                dump.unlink(missing_ok=True)
+            if settled:
+                inhibit.unlink(missing_ok=True)
+                if spark:
+                    run(['/usr/bin/systemctl', 'start', 'orion-spark.service'], 40)
+    return reply
+
+
 def save(identity, reply):
     with closing(sqlite3.connect(ROOT / "receipts.sqlite3", timeout=30)) as db, db:
         row = db.execute("SELECT fingerprint FROM operations WHERE id=?", (identity,)).fetchone()
@@ -481,8 +932,16 @@ def supervised_operation(identity):
             reply = security_response(identity)
         elif action == 'block_source':
             reply = block_source(identity, request['address'])
+        elif action == 'lockdown_engage':
+            reply = lockdown_engage(request['minutes'])
+        elif action == 'lockdown_lift':
+            reply = lockdown_lift()
+        elif action == 'reclaim':
+            reply = reclaim(request.get('autonomous', True))
+        elif action == 'octavius_restore':
+            reply = octavius_restore(identity, request['path'], request['sha256'], request['database'])
         else:
-            reply = run(DIAGNOSTICS[request['diagnostic']], 10)
+            reply = run(DIAGNOSTICS[request['diagnostic']], DIAGNOSTIC_SECONDS.get(request['diagnostic'], 10))
     except Exception:
         reply = result('unknown', reason='Worker result requires reconciliation.')
     save(identity, reply)
@@ -556,6 +1015,8 @@ def operation_status(identity):
 def admit(request):
     identity = request.get("operation_id")
     action = request.get("action")
+    if action == "lockdown_status":  # A read: clients poll it, so it leaves no receipt.
+        return lockdown_status()
     if not isinstance(identity, str) or not ID.fullmatch(identity):
         return result("denied", reason="Invalid operation ID.")
     if action == "operation_status":
@@ -570,12 +1031,21 @@ def admit(request):
         return result("denied", reason="Unknown host diagnostic.")
     if action == "block_source" and source_address(request.get("address")) is None:
         return result("denied", reason="Invalid source address.")
+    minutes = request.get("minutes")
+    if action == "lockdown_engage" and (type(minutes) is not int or not LOCKDOWN_MINUTES[0] <= minutes <= LOCKDOWN_MINUTES[1]):
+        return result("denied", reason="Lockdown lasts between 15 minutes and 7 days.")
+    if action == "reclaim" and type(request.get("autonomous", True)) is not bool:
+        return result("denied", reason="Invalid reclamation request.")
+    if action == "octavius_restore" and not (SHA256.fullmatch(str(request.get("sha256")))
+                                             and DATABASE.fullmatch(str(request.get("database")))):
+        return result("denied", reason="Invalid restore request.")
     if "timeout" in request and (type(request["timeout"]) is not int or request["timeout"] < 1):
         return result("denied", reason="Timeout must be a positive number of seconds.")
     for key in ("command", "path", "content"):
         if key in request and (not isinstance(request[key], str) or "\x00" in request[key]):
             return result("denied", reason=f"Invalid {key}.")
-    required = {"exec": ("command",), "read_file": ("path",), "write_file": ("path", "content")}
+    required = {"exec": ("command",), "read_file": ("path",), "write_file": ("path", "content"),
+                "octavius_restore": ("path",)}
     if any(key not in request for key in required.get(action, ())):
         return result("denied", reason="Missing operation arguments.")
     fingerprint = canonical_hash(request)
@@ -637,6 +1107,10 @@ def serve():
         state = run(['/usr/bin/systemctl', 'is-active', 'speda-orion-result-' + identity], 5)
         if state['status'] != 'ok':
             save(identity, result('unknown', reason='No live worker or terminal receipt; reconciliation required.'))
+    try:
+        lockdown_resume()
+    except Exception as error:  # The broker is the way out of a lockdown, so it must start regardless.
+        print(json.dumps({"lockdown_resume": type(error).__name__}), flush=True)
     threading.Thread(target=serve_events, daemon=True).start()
     SOCKET.unlink(missing_ok=True)
     with socketserver.UnixStreamServer(str(SOCKET), Handler) as server:
@@ -651,6 +1125,8 @@ if __name__ == "__main__":
         supervised_operation(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "unblock":
         unblock(sys.argv[2])
+    elif sys.argv[1:] == ["lockdown-expire"]:
+        lockdown_expire()
     elif sys.argv[1:] == ["serve"]:
         serve()
     else:

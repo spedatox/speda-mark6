@@ -42,6 +42,15 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Agent calls (bridge/AgentCalls.kt): the phone's own dialer rings for an agent.
+         READ_PHONE_NUMBERS is what Android asks for before telling SPEDA Go whether the
+         owner switched its calling account on; no number is ever read. -->
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Each agent is saved as a contact, because that is where phone apps take the
+         caller's name and picture from. Only an agent's own number is looked up. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
 
     <!-- Health Connect ships as an APK on Android 13 and below; without this the
          availability check can't see it and the toggle would fail silently
@@ -148,6 +157,15 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- Only Android's Telecom service can bind this. -->
+        <service
+            android:name=".bridge.AgentConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".bridge.AlarmService"
             android:exported="false"

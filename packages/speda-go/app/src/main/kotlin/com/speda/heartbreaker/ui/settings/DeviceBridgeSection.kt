@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.speda.heartbreaker.AppGraph
+import com.speda.heartbreaker.bridge.AgentContacts
+import com.speda.heartbreaker.i18n.En
 import com.speda.heartbreaker.i18n.LocalStrings
 import kotlinx.coroutines.launch
 
@@ -31,7 +33,8 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun DeviceBridgeSection(graph: AppGraph) {
-    val t = LocalStrings.current.settingsConnections
+    val strings = LocalStrings.current
+    val t = strings.settingsConnections
     val scope = rememberCoroutineScope()
     val status by graph.bridge.status.collectAsState()
     var busy by remember { mutableStateOf(false) }
@@ -41,9 +44,15 @@ internal fun DeviceBridgeSection(graph: AppGraph) {
     val context = LocalContext.current
     val notifications = remember { context.getSystemService(NotificationManager::class.java) }
     var canNotify by remember { mutableStateOf(notifications.areNotificationsEnabled()) }
+    var callsReady by remember { mutableStateOf(graph.calls.ready()) }
+    var named by remember { mutableStateOf(graph.calls.contacts.permitted()) }
+    var calling by remember { mutableStateOf(false) }
+    var callFailed by remember { mutableStateOf(false) }
     // Re-read on return, because the owner may have granted it in system settings.
     LifecycleResumeEffect(Unit) {
         canNotify = notifications.areNotificationsEnabled()
+        callsReady = graph.calls.ready()
+        named = graph.calls.contacts.permitted()
         scope.launch { graph.bridge.permissionsChanged() }
         onPauseOrDispose { }
     }
@@ -54,6 +63,20 @@ internal fun DeviceBridgeSection(graph: AppGraph) {
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         canNotify = notifications.areNotificationsEnabled()
         if (granted) scope.launch { graph.bridge.permissionsChanged() } else openSystemSettings()
+    }
+
+    val callPermissions = (AgentContacts.PERMISSIONS + Manifest.permission.READ_PHONE_NUMBERS).toTypedArray()
+    val openCallingAccounts = {
+        runCatching { context.startActivity(graph.calls.accountSettings()) }.onFailure {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
+        }
+        Unit
+    }
+    // Without the permission Android hides whether the account is on, so the switch alone is not enough.
+    val askCalls = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        named = graph.calls.contacts.permitted()
+        callsReady = graph.calls.ready()
+        if (!callsReady) openCallingAccounts()
     }
 
     SectionHeader(t.deviceBridge)
@@ -84,6 +107,26 @@ internal fun DeviceBridgeSection(graph: AppGraph) {
             SettingsButton(t.deviceBridgeAllowNotifications, {
                 if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) else openSystemSettings()
             })
+        }
+        if (status.enabled) {
+            Hint(if (callsReady) t.agentCallsOn else t.agentCallsOff)
+            if (callsReady) SettingsButton(t.agentCallsTest, {
+                if (!calling) {
+                    calling = true
+                    callFailed = false
+                    scope.launch {
+                        callFailed = !graph.testCall(t.agentCallsTestMessage, if (strings === En) "en-US" else "tr-TR")
+                        calling = false
+                    }
+                }
+            }) else SettingsButton(if (graph.calls.permitted()) t.agentCallsOpenSettings else t.agentCallsAllow, {
+                if (graph.calls.permitted()) openCallingAccounts() else askCalls.launch(callPermissions)
+            })
+            if (callsReady && !named) {
+                Hint(t.agentCallsNeedContacts)
+                SettingsButton(t.agentCallsAllowContacts, { askCalls.launch(callPermissions) })
+            }
+            if (callFailed) Hint(t.agentCallsTestFailed)
         }
         status.message?.let { Hint(it) }
     }

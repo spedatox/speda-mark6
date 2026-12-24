@@ -21,6 +21,8 @@ class RunCommandSkill(Skill):
         'Run a bounded command in the configured no-secrets sandbox workspace, which has outbound network but no credentials. '
         'Use it for actual computations, scripts, generated artifacts, public API reads and cloning public repositories; '
         'project engineering in a bound project uses native Forge assignments. '
+        'To make a PDF, Word, PowerPoint or Excel file, call document_studio first and follow it; do not improvise '
+        'one here, and never draw a document with ReportLab. '
         'It is not the live server: Orion inspects that with system_ops, and other personas ask Orion with collaborate. '
         'Each command stops after at most 120 seconds, so start long work in the background and poll its log. '
         'Returns bounded stdout/stderr, exit status and timeout information; a timeout or an unconfirmed outcome is reported '

@@ -38,7 +38,7 @@ class RoomParityTest {
             stepId = "step", speaker = "orion", kind = kind,
             payload = buildJsonObject { phone?.let { put("phone", it) }; status?.let { put("status", it) } })
         fun play(vararg events: RoomEvent) = events.fold(emptyList<ChatMessage>()) { rows, e -> foldRoomMessages(rows, e, "", 1) }.last()
-        val states = listOf("waiting", "push_failed", "done", "declined", "not_reached", "withdrawn", "timed_out", "failed", "unknown")
+        val states = listOf("waiting", "push_failed", "done", "declined", "missed", "not_reached", "withdrawn", "timed_out", "failed", "unknown")
         val tr = com.speda.heartbreaker.i18n.Tr.chatMain.phoneStates
         val en = com.speda.heartbreaker.i18n.En.chatMain.phoneStates
         assertEquals(states.toSet(), tr.keys)

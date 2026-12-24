@@ -334,23 +334,27 @@ class CodingJobSkill(Skill):
     search_keywords = 'code change fix implement build app repository office branch pull request pr push commit autobot job'
     description = (
         'Your office: every repository you work on has a persistent folder (installed dependencies and build caches '
-        'stay), and jobs run there in the background from any chat, project selected or not. '
-        "'start' changes a repository your credential reaches (owner/name or a bare name): an Autobot works in its "
-        "folder with internet for installs, and when the round ends the backend publishes it. On the owner's "
-        'repositories that is an optimus/... branch and a pull request; on your own (your organization) it is a push '
-        "to the default branch. 'new' creates a private repository of your own and builds the app there from scratch. "
-        "Each round runs on its own, up to an hour, and its report comes back to this chat; 'continue' runs the next "
-        "round of a job. 'status' reports jobs; 'office' lists your desks; 'note' keeps a desk's summary and how to "
-        'set it up and check it. Do not use it for read-only questions (repo_read, gh_read) or the live server (Orion). '
-        'It never force-pushes and never merges the owner\'s pull requests.')
+        'stay), and you can work in it from any chat, project selected or not. '
+        "'start' opens a job on a repository your credential reaches (owner/name or a bare name); 'new' creates a private "
+        "repository of your own and starts the app there. 'by' says who does the work: 'self' for a small job, where you "
+        "edit, run and commit with repo_work in this turn, or 'autobot' for bigger work, which an Autobot does in the "
+        'background for up to two hours while you steer it with legion_control; its report comes back to this chat. '
+        "'continue' gives more work on the same job, branch and pull request, or takes the folder back into your own hands "
+        "(by self). An Autobot never publishes: you check its diff and commit it with repo_work. 'review' asks a separate "
+        "worker for a second opinion on the unpublished change. 'status' reports jobs, second opinions and CI; 'office' lists "
+        "your desks; 'note' keeps a desk's summary and how to set it up and check it. "
+        'Do not use it for read-only questions (repo_read, gh_read) or the live server (Orion). '
+        "It never merges the owner's pull requests.")
     input_schema = {'type': 'object', 'properties': {
-        'action': {'type': 'string', 'enum': ['start', 'new', 'continue', 'status', 'office', 'note']},
+        'action': {'type': 'string', 'enum': ['start', 'new', 'continue', 'review', 'status', 'office', 'note']},
         'repository': {'type': 'string', 'maxLength': 200, 'description': 'start, note: owner/name or a bare repository name.'},
         'ref': {'type': 'string', 'maxLength': 200, 'description': 'start: base branch, tag or commit; the default branch when omitted.'},
         'name': {'type': 'string', 'pattern': '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$', 'description': 'new: the repository name.'},
         'description': {'type': 'string', 'maxLength': 350, 'description': 'new: one line on what the app is.'},
         'goal': {'type': 'string', 'minLength': 1, 'maxLength': 12000,
                  'description': 'start, new: what to build or change, with the evidence you already have. continue: the next instructions.'},
+        'by': {'type': 'string', 'enum': ['self', 'autobot'],
+               'description': 'start, new, continue: who does it. self: a change you can see through in this turn. autobot: larger or longer work.'},
         'acceptance': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 500}, 'minItems': 1, 'maxItems': 20,
                        'description': 'Checks that prove it works, for example the exact test or build command that must pass.'},
         'job_id': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
@@ -365,14 +369,20 @@ class CodingJobSkill(Skill):
         return bool(context.run_id and projects and projects.enabled and getattr(coordination, 'coding', None)
                     and context.task_role != 'worker')
 
+    async def extend_turn(self, args, context):
+        if args.get('by') == 'self' and self.available(context):  # preparing the folder may fetch a whole repository
+            from app.services.workbench import extend_turn
+            await extend_turn(context, context.coordination.coding.settings)
+
     async def execute(self, args, context):
         from app.services.coordination_budget import CoordinationError
         jobs = getattr(context.coordination, 'coding', None)
         if jobs is None or not self.available(context):
             return json.dumps({'status': 'unavailable', 'detail': 'Coding jobs need project execution and a live chat run.'})
         action = args['action']
-        needs = {'start': ('repository', 'goal', 'acceptance'), 'new': ('name', 'goal', 'acceptance'),
-                 'continue': ('job_id', 'goal', 'acceptance'), 'note': ('repository',)}.get(action, ())
+        needs = {'start': ('repository', 'goal', 'acceptance', 'by'), 'new': ('name', 'goal', 'acceptance', 'by'),
+                 'continue': ('job_id', 'by') if args.get('by') == 'self' else ('job_id', 'goal', 'acceptance', 'by'),
+                 'review': ('job_id',), 'note': ('repository',)}.get(action, ())
         missing = [k for k in needs if not args.get(k)]
         if missing:
             return json.dumps({'status': 'error', 'code': 'arguments', 'detail': f"{action} needs {', '.join(missing)}."})
@@ -384,11 +394,13 @@ class CodingJobSkill(Skill):
             if action == 'note':
                 result = {'desk': await jobs.note(context.user_id, args['repository'], args.get('summary'), args.get('notes'))}
             elif action == 'start':
-                result = await jobs.start(context, args['repository'], args['goal'], args['acceptance'], args.get('ref'))
+                result = await jobs.start(context, args['repository'], args['goal'], args['acceptance'], args.get('ref'), by=args['by'])
+            elif action == 'review':
+                result = await jobs.review(context, args['job_id'])
             elif action == 'new':
-                result = await jobs.create(context, args['name'], args.get('description', ''), args['goal'], args['acceptance'])
+                result = await jobs.create(context, args['name'], args.get('description', ''), args['goal'], args['acceptance'], by=args['by'])
             else:
-                result = await jobs.proceed(context, args['job_id'], args['goal'], args['acceptance'])
+                result = await jobs.proceed(context, args['job_id'], args.get('goal', ''), args.get('acceptance') or [], by=args['by'])
             return json.dumps({'status': 'ok', **result}, ensure_ascii=False)
         except CoordinationError as exc:
             return json.dumps({'status': 'error', 'code': exc.code, 'detail': str(getattr(exc, 'detail', None) or exc)})

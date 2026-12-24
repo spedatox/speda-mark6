@@ -2,15 +2,19 @@
 
 Reads disk and inode use for the filesystem that holds the data directory, plus
 host memory and swap from /proc/meminfo. The backend container shares the host
-root filesystem and kernel, so these are the host's numbers. Docker's
-reclaimable footprint needs the Docker daemon and is not reported here.
+root filesystem and kernel, so these are the host's numbers. `assess` adds what
+Docker could give back.
 
-The level is the worst of disk, inodes and memory. Reclamation is not done here:
-Orion uses system_ops in an owner-started conversation for that.
+The level is the worst of disk, inodes and memory. Clearing garbage is a host
+broker action (`reclaim`), reached through lifeboat_protocol or the watch.
 """
 
+import asyncio
 import os
+import time
 from pathlib import Path
+
+import httpx
 
 from app.config import _DATA_DIR, settings
 
@@ -89,3 +93,42 @@ def scan(target: Path | None = None, meminfo: Path = Path("/proc/meminfo")) -> d
     return {"status": "ok", "level": level, "by_resource": by_resource, "pressed": pressed, "readings": readings,
             "summary": "; ".join(parts) + ".", "recommendation": recommendation, "target_free_gb": target_free,
             "detail": " ".join(detail)}
+
+
+async def read() -> dict:
+    return await asyncio.to_thread(scan)
+
+
+_docker = {"at": 0.0, "gb": None}
+
+
+def _garbage(usage: dict) -> int:
+    """Bytes a Lifeboat cleanup would free: what the host's reclaim action removes, and nothing else."""
+    cache = sum(b.get("Size", 0) for b in usage.get("BuildCache") or [] if not b.get("InUse") and not b.get("Shared"))
+    images = sum(max(0, i.get("Size", 0) - max(0, i.get("SharedSize", 0))) for i in usage.get("Images") or []
+                 if i.get("Containers") == 0 and not i.get("RepoTags") and not i.get("RepoDigests"))
+    stopped = sum(c.get("SizeRw") or 0 for c in usage.get("Containers") or [] if c.get("State") in {"exited", "dead", "created"}
+                  and "com.docker.compose.project" not in (c.get("Labels") or {}))
+    return cache + images + stopped
+
+
+async def docker_reclaimable_gb() -> float | None:
+    """None when Docker cannot be asked, never a false zero. The survey is slow, so it is kept ten minutes."""
+    if _docker["gb"] is not None and time.monotonic() - _docker["at"] < 600:
+        return _docker["gb"]
+    try:
+        async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds="/var/run/docker.sock"),
+                                     base_url="http://docker", timeout=20, trust_env=False) as client:
+            reply = await client.get("/system/df")
+            reply.raise_for_status()
+            _docker.update(at=time.monotonic(), gb=round(_garbage(reply.json()) / GB, 1))
+            return _docker["gb"]
+    except (httpx.HTTPError, OSError, ValueError, NotImplementedError):
+        return None
+
+
+async def assess() -> dict:
+    report, reclaimable = await asyncio.gather(read(), docker_reclaimable_gb())
+    if reclaimable is not None:
+        report["readings"]["docker_reclaimable_gb"] = reclaimable
+    return report

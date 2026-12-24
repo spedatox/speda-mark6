@@ -32,7 +32,7 @@
 
 import { useEffect, useState } from 'react'
 import {
-  getPortals, savePortal, portalLogin, portalForget, deletePortal,
+  getPortals, savePortal, portalLogin, deletePortal,
   type Portal, type BrowserStatus,
 } from '../lib/api'
 import type { AppConfig } from '../lib/types'
@@ -55,13 +55,13 @@ const PortalIcon = () => (
   </svg>
 )
 
-/** "logged in · last checked 2 hours ago", or whatever the truth is. */
+/** Whose account it is, and the last failure if there was one. Nothing about being
+ *  signed in: only the site knows, and the browser finds out by opening it. */
 function statusLine(p: Portal, t: Dict): string {
   if (!p.enabled) return t.portalsPanel.switchedOff
   const bits: string[] = []
-  bits.push(p.session ? t.portalsPanel.signedIn : t.portalsPanel.noLiveSession)
   if (p.username) bits.push(p.username)
-  if (p.last_status) bits.push(p.last_status.startsWith('ok:') ? t.portalsPanel.lastSignInWorked : p.last_status)
+  if (p.last_status && !p.last_status.startsWith('ok:')) bits.push(p.last_status)
   return bits.join(' · ')
 }
 
@@ -152,18 +152,9 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
     setBusy(null)
     await load()
     setMsg({
-      text: r.already
-        ? t.portalsPanel.alreadySignedIn(name)
-        : t.portalsPanel.testResult(name, !!r.ok, r.message || r.error || ''),
-      ok: Boolean(r.ok || r.already),
+      text: t.portalsPanel.testResult(name, !!r.ok, r.message || r.error || ''),
+      ok: Boolean(r.ok),
     })
-  }
-
-  const signOut = async (name: string) => {
-    setBusy(name)
-    await portalForget(config, name)
-    setBusy(null)
-    load()
   }
 
   const remove = async (name: string) => {
@@ -198,7 +189,7 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
           color: browser.status === 'ok' ? 'var(--hb-text-faint)' : '#e5b07c',
         }}>
           {browser.status === 'ok'
-            ? t.portalsPanel.browserOnline(browser.sessions ?? 0)
+            ? t.portalsPanel.browserOnline
             : browser.status === 'off'
               ? t.portalsPanel.browserNotConfigured
               : t.portalsPanel.browserUnreachable(browser.reason ?? t.portalsPanel.noAnswer)}
@@ -210,7 +201,6 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
         {loaded && portals.map(p => (
           <ServiceRow
             key={p.name}
-            tint={p.session ? '#5cc98f' : undefined}
             icon={<PortalIcon />}
             name={p.label || p.name}
             desc={statusLine(p, t)}
@@ -223,11 +213,6 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
             <PillBtn onClick={() => test(p.name)} title={t.portalsPanel.testTitle}>
               {busy === p.name ? '…' : t.portalsPanel.test}
             </PillBtn>
-            {p.session && (
-              <PillBtn onClick={() => signOut(p.name)} title={t.portalsPanel.signOutTitle}>
-                {t.portalsPanel.signOut}
-              </PillBtn>
-            )}
             <PillBtn onClick={() => startEdit(p)}>{t.mcpServersPanel.edit}</PillBtn>
             <PillBtn onClick={() => remove(p.name)} tone="danger" title={t.portalsPanel.deleteTitle}>
               {t.portalsPanel.remove}

@@ -61,6 +61,7 @@ class DeviceBridge(
     private val http: OkHttpClient,
     settings: SettingsStore,
     alarms: PhoneAlarms,
+    calls: AgentCalls,
 ) {
     private val app = context.applicationContext
     /** Whether SPEDA Go is on screen, which decides if Android lets it open another one. */
@@ -74,6 +75,9 @@ class DeviceBridge(
         DeviceAlarmTool(alarms),
         DeviceMediaTool(app),
         DeviceOpenTool(app, settings) { inFront },
+        DeviceCallTool(calls) { id ->
+            (client() ?: throw java.io.IOException("not connected")).recording(id, File(app.cacheDir, "agent_call_$id.mp3"))
+        },
     ).associateBy { it.name }
     val executor = BridgeExecutor(journal, tools)
 

@@ -226,6 +226,13 @@ class ChatViewModel(
 
     fun clearSkyfall() { _skyfallArm.value = null }
 
+    /** An agent asked for the Lockdown authorization window; holds the reason it gave.
+     *  The passphrase goes from that window to the server, never into the transcript. */
+    private val _lockdownAuth = MutableStateFlow<String?>(null)
+    val lockdownAuth: StateFlow<String?> = _lockdownAuth.asStateFlow()
+
+    fun clearLockdownAuth() { _lockdownAuth.value = null }
+
     /**
      * A peer's safety gate stopped an irreversible operation and is waiting on
      * the owner — the SSE-fast path. It sits beside [state] for the same reason
@@ -1202,6 +1209,8 @@ class ChatViewModel(
                         // decides whether anything is.
                         "skyfall_arm" ->
                             MessageJson.skyfallArmFrom(event.data)?.let { _skyfallArm.value = it }
+                        "lockdown_auth" ->
+                            _lockdownAuth.value = strOf((event.data as? JsonObject)?.get("reason")).orEmpty()
                         // A peer's gate stopped an irreversible operation and is
                         // waiting. This is the fast path only — see [pendingAsk]'s
                         // doc for why the global tray's poll is the guaranteed one.

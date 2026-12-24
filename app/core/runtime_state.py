@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Compatibility state for portals and device sync; no model, budget or memory authority."""
+import copy
 import json
 import logging
 import os
 import tempfile
+from contextlib import contextmanager
 from app.config import _DATA_DIR, settings
 logger = logging.getLogger(__name__)
 _STATE_FILE = _DATA_DIR / 'runtime_state.json'
@@ -40,16 +42,50 @@ def get_house_party() -> bool:
     return bool(_load().get("house_party", False))
 
 
+def get_house_party_state() -> dict:
+    """The engaged flag with what it was engaged for. The Coordinator pins this per run."""
+    details = _load().get("house_party_details") or {}
+    return {"engaged": get_house_party(), "objective": details.get("objective", ""),
+            "engaged_at": details.get("engaged_at", "")}
+
+
 def get_telegram_cutover_offset(agent: str) -> int:
     """Retained polling cursor; native input receipts own all newer updates."""
     return int(_load().get('telegram_cutover_offsets', {}).get(agent, 0))
 
 
-def set_house_party(value: bool) -> bool:
-    # Presentation flag only. Coordinator owns all actual collaboration.
-    _load()["house_party"] = bool(value)
+def set_house_party(value: bool, objective: str = "") -> bool:
+    """Engage or stand down. The Coordinator owns the collaboration itself (services/house_party.py)."""
+    from datetime import datetime, timezone
+    state = _load()
+    state["house_party"] = bool(value)
+    if value:
+        state["house_party_details"] = {"objective": objective.strip()[:300],
+                                        "engaged_at": datetime.now(timezone.utc).isoformat()}
+    else:
+        state.pop("house_party_details", None)
     _save()
     return bool(value)
+
+
+def get_skyfall() -> dict:
+    """The owner's launch projects, header secrets included, and the live launch windows."""
+    state = _load()
+    return {"projects": copy.deepcopy(state.get("skyfall_projects", {})), "arms": dict(state.get("skyfall_arms", {}))}
+
+
+@contextmanager
+def skyfall_transaction():
+    """Change projects and launch windows together. A failure inside leaves both untouched."""
+    draft, state = get_skyfall(), _load()
+    yield draft
+    before = {key: state.get(key) for key in ("skyfall_projects", "skyfall_arms")}
+    state.update(skyfall_projects=draft["projects"], skyfall_arms=draft["arms"])
+    try:
+        _save()
+    except OSError:
+        state.update({key: value if value is not None else {} for key, value in before.items()})
+        raise
 
 
 def get_web_watch(watch_id: str) -> dict:

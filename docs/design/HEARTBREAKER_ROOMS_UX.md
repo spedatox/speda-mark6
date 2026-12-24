@@ -35,9 +35,10 @@ fabricate public join events.
 
 House Party retains its name and purpose: summon the full roster into a
 Speda-led group conversation, including Orion, matching the existing backend.
-Membership does not invoke every participant on every message. Speda's turn
-decisions, persona permissions, model policy and shared spending limits remain
-in force. A network failure cannot silently turn the displayed protocol off,
+Membership does not invoke every participant on every message. While the
+protocol is engaged, Speda commands the round: colleagues asked together work
+side by side and their answers return to one conclusion (docs/PROTOCOLS.md).
+Persona permissions, model policy and shared spending limits remain in force. A network failure cannot silently turn the displayed protocol off,
 and a requested stand-down waits for a successful server receipt.
 
 Implemented behavior:

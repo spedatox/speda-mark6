@@ -181,6 +181,8 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     orchestrator.incidents = protocol
     from app.services.security_response import SecurityResponder
     orchestrator.security_response = SecurityResponder()
+    from app.services.dead_zone import DeadZone
+    app.state.dead_zone = orchestrator.dead_zone = DeadZone()
     if protocol:
         from app.skills.damage_control import ReportIncidentSkill
         await registry.register_skill(ReportIncidentSkill(protocol))
@@ -290,6 +292,11 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     app.state.client_compat = ClientCompatibility(coordinator)
     from app.services.automation_admission import AutomationAdmissions
     app.state.automation_admissions = AutomationAdmissions(coordinator)
+    from app.services.host_watch import HostWatch
+    from app.services.octavius import OctaviusProtocol
+    from app.services.octavius_restore import OctaviusRestore
+    app.state.host_watch = HostWatch(app.state.automation_admissions)
+    app.state.octavius_restore = OctaviusRestore(OctaviusProtocol())
     from app.services.automations import Automations
     app.state.automations = Automations(coordinator, app.state.automation_admissions, settings)
     coordinator.automations = app.state.automations

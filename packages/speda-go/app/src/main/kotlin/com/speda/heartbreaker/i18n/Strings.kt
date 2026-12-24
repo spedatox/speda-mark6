@@ -399,10 +399,7 @@ data class AppStrings(
          *  unreachable right now. */
         val browserContainerOff: String,
         val browserContainerDown: (String) -> String,
-        val signIn: String,
-        val forgetSession: String,
-        val hasSession: String,
-        val noSession: String,
+        val testPortal: String,
         /** Device bridge: agent tools that run on this phone (BRIDGE_DESIGN.md). */
         val deviceBridge: String,
         val deviceBridgeToggle: String,
@@ -414,6 +411,15 @@ data class AppStrings(
         val deviceBridgeChecked: String,
         val deviceBridgeNeedsNotifications: String,
         val deviceBridgeAllowNotifications: String,
+        val agentCallsOn: String,
+        val agentCallsOff: String,
+        val agentCallsAllow: String,
+        val agentCallsOpenSettings: String,
+        val agentCallsNeedContacts: String,
+        val agentCallsAllowContacts: String,
+        val agentCallsTest: String,
+        val agentCallsTestMessage: String,
+        val agentCallsTestFailed: String,
     )
 
     /** What the phone itself shows when an agent sets an alarm or asks to open something. */
@@ -686,6 +692,9 @@ data class AppStrings(
         val containmentActive: String,
         val containmentInactive: String,
         val portsSealed: String,
+        val liftsItself: (String) -> String,
+        val standDownFailed: String,
+        val lockdownThreat: String,
         val acceptingNormally: String,
         val standDown: String,
         val containmentStoodDown: String,

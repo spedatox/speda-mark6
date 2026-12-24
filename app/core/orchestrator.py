@@ -50,6 +50,7 @@ class AgentOrchestrator:
         self._profiles = profiles
         self.incidents = None
         self.security_response = None
+        self.dead_zone = None
 
     @staticmethod
     def _executive_goal(context):
@@ -329,6 +330,11 @@ class AgentOrchestrator:
         if context.extra.get("room_state"):
             text += ("\nCurrent room participation (server state):\n"
                      + json.dumps(context.extra["room_state"], ensure_ascii=False))
+        if context.extra.get("house_party"):
+            text += "\n\n" + context.extra["house_party"]
+        if context.extra.get("offline_only"):
+            from app.services.dead_zone import NOTICE
+            text += "\n\n" + NOTICE
         return text
 
     @staticmethod
@@ -336,10 +342,11 @@ class AgentOrchestrator:
         """Return (system, messages) with the stable instruction prefix marked cacheable.
 
         Per-turn context travels with the current owner message when configured, so the
-        instructions and the earlier history stay byte-identical across turns.
+        instructions and the earlier history stay byte-identical across turns. Guidance that
+        changes with every tool step goes after everything else, never into the system prompt.
         """
         from app.config import settings
-        from app.core.surface import transport_messages, with_turn_context
+        from app.core.surface import transport_messages, with_step_guidance, with_turn_context
 
         wire = transport_messages(context, messages)
         boundary = context.extra.get("prompt_stable") or {}
@@ -358,6 +365,10 @@ class AgentOrchestrator:
                 wire, turn = carried, ""
         if turn.strip():
             system.append({"type": "text", "text": turn})
+        if step_extra.strip():
+            guided = with_step_guidance(wire, step_extra)
+            if guided is not None:
+                wire, step_extra = guided, ""
         if step_extra.strip():
             system.append({"type": "text", "text": step_extra})
         from app.schemas.llm import SystemPrompt
@@ -443,6 +454,8 @@ class AgentOrchestrator:
         # Build system prompt and inject into context
         executive_goal = self._executive_goal(context)
         built_prompt = not context.system_prompt
+        if self.dead_zone is not None and self.dead_zone.active():
+            context.extra["offline_only"] = True
         if built_prompt:
             stable = self.build_system_prompt(context)
             dynamic = self._turn_context(context)
@@ -538,7 +551,7 @@ class AgentOrchestrator:
                 "needed, and when YOUR OWN tool call ends it — right after a send, reply, booking, payment record or "
                 "calendar write returns success, close the item it settles in that same turn with basis='tool_result' "
                 "and the tool's confirmation in evidence_note. If you are not sure which item it is, call "
-                "`track_state` with action='list' and use its record_id. Before you tell the owner something is still "
+                "`track_state` with action='list' and a query naming it, and use its record_id. Before you tell the owner something is still "
                 "pending, or ask whether it is, check the list and the recent conversation; never report a finished "
                 "item as open. A different agent may have opened the item: close it anyway; the list is shared.\n"
                 "- **Look Before You Ask:** Never ask the owner for anything your memory, the <now> snapshot, open loops, "
@@ -672,8 +685,8 @@ class AgentOrchestrator:
                     "\nThis room is not currently bound to a registered project repository (project_id is None). "
                     "In an unbound room, project_delegate runs in an empty standalone folder with no repository source tree. "
                     "Do not dispatch an Autobot or Decepticon expecting existing repository files in an unbound room. "
-                    + ("Repository work does not need a bound room: use coding_job, which works in your office folder for "
-                       "the repository and publishes it. Read code with repo_read and CI with gh_read. "
+                    + ("Repository work does not need a bound room: use coding_job and repo_work, which work in your office folder for "
+                       "the repository. Read code with repo_read and CI with gh_read. "
                        if "coding_job" in (context.allowed_tools or ()) else "")
                     + "For the live server, collaborate with Orion (system_ops)."
                 )
@@ -692,6 +705,10 @@ class AgentOrchestrator:
             deferred = self._registry.discovery_index(context)
             if deferred:
                 dynamic += "\nAdditional authorized domain tools (use tool_search to load schemas): " + ", ".join(deferred)
+                suggested = [name for name in context.extra.get("suggested_tools", ()) if name in deferred]
+                if suggested:
+                    dynamic += ("\nOf these, closest to the current message: " + ", ".join(suggested)
+                                + ". If one is needed, load it by its exact name.")
             if context.effective_policy and context.effective_policy.snapshot.budget_mode:
                 stable += '\nThe owner enabled budget mode: keep replies concise, minimize network lookups and use existing evidence first. Worker delegation is disabled for this turn.'
             if context.memory_packet is not None:
@@ -832,7 +849,8 @@ class AgentOrchestrator:
                     messages.append({'role':'user','content':[{'type':'text','text':'Execution control packet; retain the stated sender and authority:\n' + '\n\n'.join(instructions)}]})
                     await inbox.record_boundary(messages)
             # ── Safety guard (Rule 4a) ──────────────────────────────────────
-            max_iter = min(MAX_TOOL_ITERATIONS, context.extra.get('max_tool_iterations', MAX_TOOL_ITERATIONS))
+            max_iter = context.extra.get('hands_on_steps') or min(
+                MAX_TOOL_ITERATIONS, context.extra.get('max_tool_iterations', MAX_TOOL_ITERATIONS))
             if context.task_role == "worker" and context.extra.get("worker_timed_out"):
                 parent_rem = (context.effective_policy.deadline - monotonic()) if (context.effective_policy and context.effective_policy.deadline) else 999.0
                 if parent_rem <= 40.0 or context.extra.get("worker_synthesis_done"):
@@ -1170,6 +1188,8 @@ class AgentOrchestrator:
                             data={'id':tool_block.id, 'result':tool_text(result)[:8000]}, session_id=context.session_id, request_id=context.request_id)
                         for file in context.extra.get('produced_files', [])[files_before:]:
                             yield SSEEvent(type=SSEEventType.FILE, data=file, session_id=context.session_id, request_id=context.request_id)
+                        for window, data in context.extra.pop('owner_windows', ()):
+                            yield SSEEvent(type=SSEEventType(window), data=data, session_id=context.session_id, request_id=context.request_id)
                         tool_results.append(
                             {
                                 "type": "tool_result",

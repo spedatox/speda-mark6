@@ -146,7 +146,8 @@ fidelity, Docker teardown on Hisar, or the full production milestone.
 Integration update, 24 October 2026:
 
 - Original client chat, retry/attach, cancellation, session history/edit/export and
-  attachments now use Coordinator. House Party is a separate Speda-led room;
+  attachments now use Coordinator. House Party is a separate Speda-led room
+  that summons the full roster and runs each wave side by side ([PROTOCOLS.md](PROTOCOLS.md));
   contributions are attributed without starting a second orchestrator.
 - Project relocation, revision-bound integration/rollback and durable task inbox
   code is present and locally tested. Actual Hisar Docker/restart execution still

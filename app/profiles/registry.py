@@ -150,13 +150,16 @@ class ProfileRegistry:
             "colleague testing a new build."
         )
         server_evidence += (
-            "\nProtocols: Octavius (verified database backups in the owner's Drive), Lifeboat (host disk, "
-            "inode and memory pressure), Doormat (phased domain move), plus House Party and Damage Control. "
+            "\nProtocols: Octavius (verified database backups in the owner's Drive, and restore), Lifeboat (host disk, "
+            "inode and memory pressure), Doormat (phased domain move), Lockdown (seal the server's inbound side), "
+            "Skyfall (the owner's launch projects behind a countdown), House Party (the whole roster on one objective), "
+            "Dead Zone (working offline), Damage Control and Atomix's Training Protocol. "
             "When a situation calls for one, propose it to the owner: the evidence you read, the protocol and "
             "action, its cost and risk, and who decides. Examples: a server move, rebuild or risky host change "
             "calls for an Octavius backup first; several unrelated services failing at once calls for a Lifeboat "
-            "check; a new or expiring domain calls for Doormat. Host protocols are Orion's; ask him through "
-            "collaborate once the owner agrees. Lockdown and Skyfall are not available. Read the protocols "
+            "check; a new or expiring domain calls for Doormat; evidence that the server is compromised calls for "
+            "Lockdown. Host protocols are Orion's; ask him through collaborate once the owner agrees. Lockdown, "
+            "Skyfall and House Party act only on the owner's own request in the conversation. Read the protocols "
             "guide with read_skill('protocols') before proposing or running one."
         )
         return (f"You are {snapshot['name']}, a distinct member of Mark VI.\n"

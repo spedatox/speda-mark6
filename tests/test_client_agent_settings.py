@@ -29,7 +29,7 @@ async def test_existing_agent_settings_and_group_authorization(memory, monkeypat
         assert next(p for p in changed.json() if p['agent_id'] == 'friday')['settings'] == style
         assert (await http.post('/agents/personalities', json={'agent_id':'friday',
             'settings':{**style, 'authority':'all_tools'}})).status_code == 422
-        assert (await http.get('/agents/house-party')).json() == {'engaged':False}
+        assert (await http.get('/agents/house-party')).json() == {'engaged':False, 'objective':''}
         assert (await http.post('/agents/house-party', json={'engaged':True, 'platform':'android',
             'passphrase':'fixture-secret'})).status_code == 409
         assert (await http.post('/agents/house-party', json={'engaged':True, 'platform':'desktop',

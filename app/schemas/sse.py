@@ -11,8 +11,15 @@ class SSEEventType(str, Enum):
     TOOL = "tool"
     TOOL_RESULT = "tool_result"
     FILE = "file"
+    # The owner's app opens one of its own screens: a passphrase window or a countdown.
+    LOCKDOWN_AUTH = "lockdown_auth"
+    HOUSE_PARTY_AUTH = "house_party_auth"
+    SKYFALL_ARM = "skyfall_arm"
     DONE = "done"
     ERROR = "error"
+
+
+OWNER_WINDOWS = frozenset({SSEEventType.LOCKDOWN_AUTH, SSEEventType.HOUSE_PARTY_AUTH, SSEEventType.SKYFALL_ARM})
 
 
 @dataclass

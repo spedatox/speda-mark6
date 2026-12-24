@@ -49,7 +49,7 @@ export default function HousePartyModal({
   const submit = async () => {
     if (busy || !pass.trim()) return
     setBusy(true); setError(null)
-    const res = await engageHouseParty(config, pass.trim())
+    const res = await engageHouseParty(config, pass.trim(), objective)
     if (res.ok) {
       onEngaged()
       onClose()
@@ -141,8 +141,9 @@ export default function HousePartyModal({
           color: 'var(--hb-text-dim)',
         }}>
           Engaging opens a separate Speda-led room with the <strong style={{ color: 'var(--hb-text)' }}>entire roster</strong>.
-          Reserve it for high-stakes, all-hands situations. Speda coordinates who speaks;
-          existing model settings, permissions and spending limits remain in force.
+          Reserve it for high-stakes, all-hands situations. Speda splits the work, colleagues work
+          side by side, and one conclusion comes back. It uses far more tokens than a normal room;
+          permissions, approvals and spending limits remain in force.
         </p>
 
         {objective && (

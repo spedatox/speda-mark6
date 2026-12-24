@@ -689,6 +689,14 @@ fun ChatScreen(
             )
         }
 
+        val lockdownReason by vm.lockdownAuth.collectAsStateWithLifecycle()
+        lockdownReason?.let { reason ->
+            BackHandler { vm.clearLockdownAuth() }
+            com.speda.heartbreaker.ui.settings.LockdownAuthorization(
+                config = config, api = graph.api, reason = reason, onClose = { vm.clearLockdownAuth() },
+            )
+        }
+
         // The armoury — cinematic agent switcher, opened from the HUD agent name.
         if (switcherOpen) {
             BackHandler { switcherOpen = false }

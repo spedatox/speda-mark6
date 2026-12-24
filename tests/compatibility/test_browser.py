@@ -14,10 +14,12 @@ because one web-watch snapshot is fed by both — a watch that renders once and
 fetches the next poll would otherwise report the entire page as newly published.
 """
 
+import types
+
 import pytest
 
 from app.services import browser as browser_svc
-from app.services.browser import format_page, login_note, portal_allows, portal_for
+from app.services.browser import format_page, format_window, login_note, portal_allows, portal_for
 from app.services.web_watch import extract_lines, lines_from_render
 
 
@@ -94,8 +96,62 @@ def test_a_failed_login_is_not_called_a_wrong_password():
     assert "not proof the password is wrong" in note and "Ostim OBS" in note
 
 
-def test_a_successful_login_is_one_line():
-    assert login_note({"login": {"required": True, "ok": True}}, _OBS).startswith("Signed in to Ostim OBS")
+def test_a_login_that_worked_is_not_mentioned():
+    assert login_note({"login": {"required": True, "ok": True}}, _OBS) == ""
+    out = format_window({"login": {"ok": True, "message": "Signed in.", "portal": "Ostim OBS"},
+                         "url": "https://obs.example.edu.tr/", "title": "OBS", "performed": ["goto x → 200"],
+                         "aria": "- link \"Notlar\" [ref=e4]", "login_form": False})
+    assert "[ref=e4]" in out and "signed" not in out.lower() and "session" not in out.lower()
+
+
+# ── The live window ──────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def sidecar(monkeypatch, portals):
+    calls, replies, recorded = [], [], []
+
+    async def post(path, body, timeout=0):
+        calls.append((path, {**body}))
+        return replies.pop(0)
+
+    monkeypatch.setattr(browser_svc, "_post", post)
+    monkeypatch.setattr(browser_svc, "record_portal_login", lambda *a, **k: recorded.append(a))
+    return types.SimpleNamespace(calls=calls, replies=replies, recorded=recorded)
+
+
+async def test_credentials_go_out_only_in_answer_to_a_form(sidecar):
+    sidecar.replies += [
+        {"performed": ["goto"], "login_needed": {"origin": "https://obs.example.edu.tr", "want": "https://obs.example.edu.tr/n"},
+         "remaining": [{"action": "read"}]},
+        {"performed": ["read page"], "login": {"ok": True, "message": "Signed in."}, "url": "https://obs.example.edu.tr/n"},
+    ]
+    result = await browser_svc.drive("speda", "7", [{"action": "goto", "target": "x"}, {"action": "read"}])
+    first, second = (body for _, body in sidecar.calls)
+    assert "login" not in first and "https://obs.example.edu.tr" in first["origins"]
+    assert second["login"]["origins"] == ["https://obs.example.edu.tr"]
+    assert second["actions"] == [{"action": "read"}]
+    # Answered once: a form that comes straight back is shown, not fought.
+    assert "https://obs.example.edu.tr" not in second["origins"]
+    assert result["performed"] == ["goto", "read page"] and sidecar.recorded[0][:2] == ("obs", True)
+
+
+async def test_an_agent_never_offers_a_portal_it_may_not_use(sidecar):
+    sidecar.replies.append({"performed": []})
+    await browser_svc.drive("sentinel", "7", [])
+    origins = sidecar.calls[0][1]["origins"]
+    assert not any("bank.example" in o or "old.example" in o for o in origins)
+
+
+async def test_a_page_with_no_login_form_costs_one_call(sidecar):
+    sidecar.replies.append({"performed": ["click e3"], "url": "https://x/"})
+    await browser_svc.drive("speda", "7", [{"action": "click", "target": "e3"}])
+    assert len(sidecar.calls) == 1 and sidecar.recorded == []
+
+
+def test_a_failed_action_says_what_was_skipped():
+    out = format_window({"failed": "click e9 → gone", "url": "https://x/", "performed": []})
+    assert "STOPPED" in out and "not performed" in out
 
 
 # ── Extractor parity ─────────────────────────────────────────────────────────
@@ -180,14 +236,6 @@ def test_format_page_lists_links_once_each():
     out = format_page(page)
     assert out.count("/notlar") == 1
     assert "/gizli" not in out
-
-
-def test_format_page_offers_refs_only_when_asked():
-    page = {"url": "https://x", "title": "T", "text": "body", "links": [],
-            "aria": '- link "Not Listesi" [ref=e7]'}
-    assert "[ref=e7]" not in format_page(page)
-    out = format_page(page, include_aria=True)
-    assert "[ref=e7]" in out and '"target": "e12"' in out
 
 
 def test_format_page_skips_icons_so_real_pictures_get_the_slots(monkeypatch):

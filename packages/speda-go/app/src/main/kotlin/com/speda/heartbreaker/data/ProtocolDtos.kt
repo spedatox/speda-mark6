@@ -35,6 +35,8 @@ data class LockdownState(
      *  rules is visible instead of averaged into one green light. */
     val rules: Map<String, Boolean> = emptyMap(),
     val report: String? = null,
+    /** Unix seconds at which the server lifts the lockdown by itself. */
+    val until: Long? = null,
     @Transient val reachable: Boolean = false,
 )
 

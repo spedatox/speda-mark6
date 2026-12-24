@@ -33,7 +33,7 @@ import './theme/heartbreaker.css'
 /** The containment is still on. Deliberately unmissable and unclosable — the
  *  failure this guards against is the owner forgetting the server is sealed and
  *  spending an afternoon debugging "why can't I SSH in". */
-function LockdownStrip() {
+function LockdownStrip({ until }: { until: number | null }) {
   const t = useT()
   return (
     <div style={{
@@ -50,6 +50,7 @@ function LockdownStrip() {
         <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
       </svg>
       {t.app.lockdownStripActive}
+      {until && <span style={{ letterSpacing: '0.1em', textTransform: 'none' }}>{t.protocolsTab.liftsItself(until)}</span>}
     </div>
   )
 }
@@ -319,6 +320,7 @@ function AppInner() {
   // own cinematic, and a persistent indicator (the cinematic is one-shot; the
   // strip is how the owner knows it is STILL on).
   const [lockdown, setLockdown] = useState(false)
+  const [lockUntil, setLockUntil] = useState<number | null>(null)
   const lockdownRef = useRef(false)
   const [lockCine, setLockCine] = useState<'seal' | 'release' | null>(null)
   const lockCineRef = useRef<'seal' | 'release' | null>(null)
@@ -330,6 +332,8 @@ function AppInner() {
     const check = async () => {
       const state = await getLockdown(config)
       if (!live || lockCineRef.current) return   // never interrupt a running cinematic
+      if (!state.reachable) return   // no answer is not an all-clear: keep the last confirmed state
+      setLockUntil(state.until ?? null)
       if (state.engaged && !lockdownRef.current) setLockCine('seal')
       else if (!state.engaged && lockdownRef.current) setLockCine('release')
     }
@@ -450,7 +454,7 @@ function AppInner() {
             onSaved={handleConnectionSaved}
           />
         )}
-        {lockdown && <LockdownStrip />}
+        {lockdown && <LockdownStrip until={lockUntil} />}
         {activation && (
           <PartyActivation mode={activation} onIgnite={igniteActivation} onDone={activationDone} />
         )}

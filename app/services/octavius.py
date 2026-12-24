@@ -13,8 +13,7 @@ A run stops at the first failing stage and names it:
 PostgreSQL is dumped with `pg_dump -Fc` and verified with `pg_restore --list`.
 SQLite (local development) uses the online backup API and `PRAGMA integrity_check`.
 runtime_state.json and the managed configuration hold credentials and are never
-uploaded. Restore is a host job that is not implemented yet. See
-docs/PROTOCOLS.md.
+uploaded. Restore is in services/octavius_restore.py. See docs/PROTOCOLS.md.
 """
 
 import asyncio

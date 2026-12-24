@@ -202,13 +202,13 @@
       "authority": "research/orchestration-20261023/ARCHITECTURE.md and renovated AGENTS.md"
     },
     "house_party": {
-      "status": "superseded",
-      "replacement": "Coordinator rooms, attributed contributions and collaboration operations replace the old dispatch queue and remote agent engine.",
+      "status": "restored",
+      "replacement": "house_party tool and app/services/house_party.py: a Coordinator mode of the Speda-led war room that summons the full roster and runs each wave side by side.",
       "evidence": [
-        "tests/test_coordination.py",
-        "tests/test_client_compat.py"
+        "tests/test_house_party.py",
+        "tests/test_owner_protocols.py"
       ],
-      "authority": "research/orchestration-20261023/ARCHITECTURE.md and renovated AGENTS.md"
+      "authority": "docs/PROTOCOLS.md"
     },
     "workshop_status": {
       "status": "superseded",

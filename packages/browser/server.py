@@ -9,24 +9,24 @@ internal Docker network, isolated from Igor's secrets and never published to the
 internet (CLAUDE.md Security — the CVE-2025-9611 rule applies to any Playwright
 surface).
 
-One verb, no state
-------------------
-  POST /browse   open a URL in a fresh browser. If a login form shows up and
-                 the caller sent the portal's credentials, sign in and carry
-                 on. Run the steps, read the page, close the browser.
+Two ways in
+-----------
+  POST /window   the agent's own browser. Each agent has a real Chrome profile
+                 on disk; each conversation has a window in it whose tabs stay
+                 open between calls. A click acts on the page exactly as the
+                 last call left it, the way it does for a person.
+  POST /browse   one page, read once: open, read, close. Public pages get a
+                 throwaway context; a portal page opens in the agent's profile.
 
-Every call starts from nothing and ends with nothing. No session ids, no tabs
-kept open between calls, no cookie jars on disk, no "am I still signed in"
-guess. That guess was the failure: the old design probed a stored session,
-read a redirect interstitial ("Yönlendirme Yapılıyor") as "already signed in",
-and handed the agent a blank tab. Now the page itself answers the question: a
-visible password field after the page has settled IS a login page, and the
-response to a login page is to log in.
+Nobody ever asks "am I signed in?". An earlier design kept a browser open and
+guessed the answer from stored cookies; it read a redirect interstitial
+("Yönlendirme Yapılıyor") as "already signed in" and handed over a blank tab.
+The page answers instead: a visible password field on a portal's own address
+means log in, anything else means carry on. Cookies are just cookies, kept or
+expired as the site decides, and no response reports on them.
 
-A flow that needs several pages (open the menu, click the category, click the
-item) is one call carrying the whole path as steps. To go one step further, the
-agent re-sends the same path plus the next step; the browser replays it from the
-URL. Replays are deterministic enough for element refs (see below) to line up.
+Credentials arrive only in the call that answers a form this service reported,
+and are typed only into a form on one of the origins sent with them.
 
 Page representation
 -------------------
@@ -43,7 +43,7 @@ portal's own host.
 
 Isolation
 ---------
-No host mounts except its own artifact volume, no access to Igor's .env or
+No host mounts except its own state volume (profiles and captured files), no access to Igor's .env or
 database, resource-limited, internal network only. BROWSER_TOKEN gates every
 request: on a shared Docker network "reachable" is not "authorized".
 """
@@ -61,8 +61,10 @@ import re
 import shutil
 import time
 import uuid
+import weakref
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -76,6 +78,7 @@ logger = logging.getLogger("browser")
 
 STATE_DIR = Path(os.environ.get("BROWSER_STATE_DIR", "/state"))
 ARTIFACT_DIR = STATE_DIR / "artifacts"
+PROFILE_DIR = STATE_DIR / "chrome"
 TOKEN = os.environ.get("BROWSER_TOKEN", "")
 # Backs the login-control chooser and the captcha reader below. Absent, both
 # fall back (structural submit detection, local OCR) with no behaviour change.
@@ -86,6 +89,8 @@ HEADLESS = os.environ.get("BROWSER_HEADLESS", "1") != "0"
 # Ceilings on what can reach a model's context or fill a disk.
 MAX_TEXT = 30_000
 MAX_ARIA = 16_000
+MAX_WINDOW_ARIA = 20_000
+MAX_READ = 12_000          # characters one `read` action returns; it can page
 MAX_LINKS = 80
 MAX_IMAGES = 8
 MIN_IMAGE_PX = 120
@@ -95,7 +100,18 @@ NAV_TIMEOUT = 45_000       # ms — a navigation is allowed to be slow
 ACT_TIMEOUT = 12_000       # ms — an element interaction is not
 STABLE_FOR = 1.2           # s the URL must hold still before a page counts as landed
 STABLE_MAX = 10.0          # s to wait for that before reading anyway
+NAV_SLOW = 30.0            # s to keep waiting on a page that is still being fetched
+FRAME_SLOW = 8.0           # … and on a frame inside it, which may just be an ad
 ARTIFACT_TTL = 3 * 3600
+# Each profile is its own Chrome, so these bound memory, not usefulness: a
+# window closed for room or idleness reopens at the address it was on.
+MAX_PROFILES = 3
+MAX_WINDOWS = 6            # per profile
+WINDOW_IDLE = 45 * 60
+PROFILE_IDLE = 10 * 60     # a Chrome with no windows left
+# Named one by one: "all" makes this Chromium hang, and the whole browser with it.
+SITE_STORAGE = "cookies,local_storage,indexeddb,cache_storage,service_workers"
+LOGIN_HOLD = 10 * 60       # after a failed sign-in, so a portal never locks the account
 
 # A real desktop Chrome UA: the default carries "HeadlessChrome", and several
 # university portals serve a blank page to it.
@@ -130,13 +146,37 @@ _REF_RE = re.compile(r"^(?:ref=)?(f\d+)?e\d+$")
 # ── The browser, one per process ─────────────────────────────────────────────
 
 
+class Busy(RuntimeError):
+    """Every Chrome this container can afford is mid-call."""
+
+
+class Profile:
+    """One agent's Chrome: its own user-data directory, so its cookies survive a
+    restart and are never visible to another agent."""
+
+    def __init__(self, name: str, context: BrowserContext) -> None:
+        self.name = name
+        self.context = context
+        self.windows: dict[str, dict] = {}
+        self.login_lock = asyncio.Lock()
+        self.logins: dict[str, float] = {}     # origin → when a sign-in last worked
+        self.busy = 0
+        self.used = time.time()
+
+
 class Engine:
-    """One Chromium for the container; one fresh context per call."""
+    """The agents' Chromes, plus one Chromium for throwaway public reads."""
 
     def __init__(self) -> None:
         self._pw = None
         self.browser: Browser | None = None
         self.active = 0
+        self.profiles: dict[str, Profile] = {}
+        self.last_urls: dict[tuple[str, str], str] = {}
+        self.held: dict[tuple[str, str], float] = {}    # (profile, origin) → failed at
+        self._gate = asyncio.Lock()
+        self._reaper: asyncio.Task | None = None
+        self._ua = UA
 
     async def start(self) -> None:
         self._pw = await async_playwright().start()
@@ -149,12 +189,22 @@ class Engine:
                   "--disable-blink-features=AutomationControlled"],
         )
         ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-        # Cookie jars from the stateful design. Nothing reads them any more,
-        # and a signed-in cookie nobody uses is only a liability.
+        PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        # Cookie jars from the first design. Nothing reads them any more, and a
+        # signed-in cookie nobody uses is only a liability.
         shutil.rmtree(STATE_DIR / "profiles", ignore_errors=True)
+        # The version this Chromium really is: a UA that disagrees with the
+        # engine's own client hints is a louder signal than either alone.
+        major = self.browser.version.split(".")[0]
+        self._ua = re.sub(r"Chrome/\d+", f"Chrome/{major}", UA)
+        self._reaper = asyncio.create_task(self._reap_forever())
         logger.info("browser_started headless=%s", HEADLESS)
 
     async def stop(self) -> None:
+        if self._reaper:
+            self._reaper.cancel()
+        for profile in list(self.profiles.values()):
+            await self._close(profile)
         if self.browser:
             await self.browser.close()
         if self._pw:
@@ -163,14 +213,127 @@ class Engine:
     async def new_context(self, locale: str) -> BrowserContext:
         assert self.browser is not None
         context = await self.browser.new_context(
-            user_agent=UA,
+            user_agent=self._ua,
             locale=locale,
             timezone_id=os.environ.get("TZ", "Europe/Istanbul"),
             viewport={"width": 1440, "height": 900},
             accept_downloads=True,
         )
         await context.add_init_script(_STEALTH_INIT_JS)
+        watch_new_tabs(context)
         return context
+
+    # ── Profiles ──
+
+    @contextlib.asynccontextmanager
+    async def use(self, name: str):
+        """The named agent's Chrome, started if it isn't running, and safe from
+        the reaper for as long as the caller holds it."""
+        name = _safe(name)
+        async with self._gate:
+            profile = self.profiles.get(name) or await self._open(name)
+            profile.busy += 1
+        try:
+            yield profile
+        finally:
+            profile.busy -= 1
+            profile.used = time.time()
+
+    async def _open(self, name: str) -> Profile:
+        assert self._pw is not None
+        if len(self.profiles) >= MAX_PROFILES:
+            idle = sorted((p for p in self.profiles.values() if not p.busy), key=lambda p: p.used)
+            if not idle:
+                raise Busy("every browser is in use by another agent right now; try again shortly")
+            await self._close(idle[0])
+        directory = PROFILE_DIR / name
+        directory.mkdir(parents=True, exist_ok=True)
+        # A killed container leaves Chrome's lock behind, naming a host that no
+        # longer exists, and Chrome then refuses to open the profile.
+        for lock in directory.glob("Singleton*"):
+            with contextlib.suppress(OSError):
+                lock.unlink()
+        context = await self._pw.chromium.launch_persistent_context(
+            str(directory),
+            # Full Chromium in its new headless mode: the same browser a person
+            # runs, not the stripped headless shell, so nothing needs faking.
+            channel="chromium",
+            headless=HEADLESS,
+            chromium_sandbox=False,
+            args=["--disable-dev-shm-usage", "--disable-gpu",
+                  "--disable-blink-features=AutomationControlled"],
+            user_agent=self._ua,
+            locale="tr-TR",
+            timezone_id=os.environ.get("TZ", "Europe/Istanbul"),
+            viewport={"width": 1440, "height": 900},
+            accept_downloads=True,
+        )
+        watch_new_tabs(context)
+        profile = Profile(name, context)
+
+        def _gone(_ctx) -> None:
+            if self.profiles.get(name) is profile:
+                del self.profiles[name]
+
+        context.on("close", _gone)
+        self.profiles[name] = profile
+        logger.info("profile_opened name=%s", name)
+        return profile
+
+    async def _close(self, profile: Profile) -> None:
+        for key, run in list(profile.windows.items()):
+            self._remember(profile, key, run)
+        self.profiles.pop(profile.name, None)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(profile.context.close(), 20)
+        logger.info("profile_closed name=%s", profile.name)
+
+    def _remember(self, profile: Profile, key: str, run: dict) -> None:
+        """Where a window was, so the next call can put it back."""
+        if run["pages"] and run["pages"][run["active"]].url.startswith("http"):
+            self.last_urls[(profile.name, key)] = run["pages"][run["active"]].url
+            while len(self.last_urls) > 200:
+                self.last_urls.pop(next(iter(self.last_urls)))
+
+    async def close_window(self, profile: Profile, key: str) -> None:
+        run = profile.windows.pop(key, None)
+        if run is None:
+            return
+        self._remember(profile, key, run)
+        for page in list(run["pages"]):
+            with contextlib.suppress(Exception):
+                await page.close()
+
+    async def window(self, profile: Profile, key: str) -> dict:
+        """The conversation's window: the same tabs, however long since the last call."""
+        run = profile.windows.get(key)
+        if run is None:
+            idle = sorted((k for k, r in profile.windows.items() if not r["lock"].locked()),
+                          key=lambda k: profile.windows[k]["used"])
+            if len(profile.windows) >= MAX_WINDOWS and idle:
+                await self.close_window(profile, idle[0])
+            run = new_run(profile.context)
+            run.update(live=True, lock=asyncio.Lock(), used=time.time())
+            profile.windows[key] = run
+        return run
+
+    async def _reap_forever(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            try:
+                self.reap_artifacts()
+                async with self._gate:
+                    now = time.time()
+                    for profile in list(self.profiles.values()):
+                        if profile.busy:
+                            continue
+                        for key, run in list(profile.windows.items()):
+                            if now - run["used"] > WINDOW_IDLE:
+                                await self.close_window(profile, key)
+                        if not profile.windows and now - profile.used > PROFILE_IDLE:
+                            await self._close(profile)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("reap_failed err=%s", str(e)[:200])
 
     def reap_artifacts(self) -> None:
         cutoff = time.time() - ARTIFACT_TTL
@@ -195,6 +358,7 @@ def new_run(context: BrowserContext) -> dict:
         "context": context, "pages": [], "active": 0,
         "downloads": [], "pending": [], "errors": [], "console": [], "network": [],
         "dialogs": [], "dialog_policy": "dismiss", "dialog_text": "", "uploads": {},
+        "outputs": [], "live": False, "since": time.time(),
     }
 
 
@@ -202,9 +366,71 @@ def active_page(run: dict) -> Page:
     return run["pages"][run["active"]]
 
 
+# Page → {request: (is the whole page, when it started)}: navigations asked for
+# whose answer hasn't arrived.
+_inflight: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def navigating(page: Page) -> bool:
+    """Whether the page, or a frame in it, is on its way somewhere else. The URL
+    can't tell: it stays the old one until a slow server answers."""
+    now = time.time()
+    return any(now - started < (NAV_SLOW if whole else FRAME_SLOW)
+               for whole, started in _inflight.get(page, {}).values())
+
+
+def watch_navigation(page: Page) -> None:
+    pending = _inflight.setdefault(page, {})
+
+    def _start(req) -> None:
+        with contextlib.suppress(Exception):
+            if req.is_navigation_request():
+                pending[req] = (req.frame == page.main_frame, time.time())
+
+    page.on("request", _start)
+    page.on("requestfinished", lambda req: pending.pop(req, None))
+    page.on("requestfailed", lambda req: pending.pop(req, None))
+    page.on("download", lambda _d: pending.clear())
+
+
+# Context → requests for tabs that don't exist yet. A click on a new-tab link is
+# only announced as a popup once its server answers, which a slow one takes its
+# time over; until then the request, belonging to no page, is the only sign.
+_opening: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def watch_new_tabs(context: BrowserContext) -> None:
+    pending = _opening.setdefault(context, {})
+
+    def _start(req) -> None:
+        with contextlib.suppress(Exception):
+            if not req.is_navigation_request():
+                return
+            try:
+                _ = req.frame
+            except Exception:  # noqa: BLE001 — Playwright's way of saying "no page yet"
+                pending[req] = time.time()
+
+    context.on("request", _start)
+    context.on("requestfinished", lambda req: pending.pop(req, None))
+    context.on("requestfailed", lambda req: pending.pop(req, None))
+
+
+async def follow_new_tab(run: dict, page: Page) -> None:
+    pending = _opening.get(run["context"], {})
+    waited = False
+    while run["pages"] and active_page(run) is page and any(
+            time.time() - started < NAV_SLOW for started in pending.values()):
+        waited = True
+        await asyncio.sleep(0.1)
+    if waited:
+        await asyncio.sleep(0.3)      # the popup event trails its response
+
+
 def wire_page(run: dict, page: Page) -> None:
     """Listeners every tab in a call needs — the first and any opened later."""
     page.set_default_timeout(ACT_TIMEOUT)
+    watch_navigation(page)
 
     def _on_console(msg) -> None:
         if len(run["console"]) < 15:
@@ -223,6 +449,23 @@ def wire_page(run: dict, page: Page) -> None:
         if len(run["network"]) > 50:
             run["network"].pop(0)
 
+    def _on_popup(popup: Page) -> None:
+        # A link that opens a new tab takes the person there; so does this.
+        wire_page(run, popup)
+        run["pages"].append(popup)
+        run["active"] = len(run["pages"]) - 1
+
+    def _on_close(_page) -> None:
+        if page not in run["pages"]:
+            return
+        idx = run["pages"].index(page)
+        run["pages"].pop(idx)
+        if run["active"] > idx or run["active"] >= len(run["pages"]):
+            run["active"] = max(0, run["active"] - 1)
+
+    page.on("popup", _on_popup)
+    page.on("close", _on_close)
+    page.on("crash", _on_close)
     page.on("console", _on_console)
     page.on("response", _on_response)
     page.on("dialog", lambda d: asyncio.create_task(_handle_dialog(run, d)))
@@ -334,6 +577,16 @@ async def ai_snapshot(page: Page) -> str:
         return ""
 
 
+async def page_text(page: Page) -> str:
+    """Everything readable on the page, frames included."""
+    parts = []
+    for frame in page.frames:
+        with contextlib.suppress(Exception):
+            text = ((await frame.evaluate(_EXTRACT_JS)).get("text") or "").strip()
+            parts.append(text)
+    return "\n\n".join(p for p in parts if p)
+
+
 async def snapshot(page: Page, want_aria: bool = False) -> dict:
     """Where the page is, what it says, and (on request) what can be clicked.
 
@@ -383,7 +636,8 @@ async def snapshot(page: Page, want_aria: bool = False) -> dict:
     return out
 
 
-async def settle(page: Page, wait_for: str | None = None, wait_ms: int = 0) -> None:
+async def settle(page: Page, wait_for: str | None = None, wait_ms: int = 0,
+                 quiet_ms: int = 6000) -> None:
     """Wait until the page has actually landed.
 
     networkidle is best-effort (a polling widget never goes idle). Then the URL
@@ -395,12 +649,18 @@ async def settle(page: Page, wait_for: str | None = None, wait_ms: int = 0) -> N
         with contextlib.suppress(Exception):
             await (await locate(page, wait_for)).wait_for(state="visible", timeout=NAV_TIMEOUT)
     with contextlib.suppress(Exception):
-        await page.wait_for_load_state("networkidle", timeout=6000)
+        await page.wait_for_load_state("networkidle", timeout=quiet_ms)
     deadline = time.time() + STABLE_MAX
     last, since = page.url, time.time()
     while time.time() < deadline:
         await asyncio.sleep(0.25)
-        if page.url != last:
+        if page.is_closed():
+            return
+        if navigating(page):
+            # Its own clock bounds this wait; the stillness starts over after it.
+            since = time.time()
+            deadline = since + STABLE_MAX
+        elif page.url != last:
             last, since = page.url, time.time()
             with contextlib.suppress(Exception):
                 await page.wait_for_load_state("domcontentloaded", timeout=NAV_TIMEOUT)
@@ -410,9 +670,23 @@ async def settle(page: Page, wait_for: str | None = None, wait_ms: int = 0) -> N
         await page.wait_for_timeout(min(wait_ms, 15_000))
 
 
+async def landed(run: dict) -> None:
+    """Settle after an interaction, following it into a tab it opened."""
+    page = active_page(run)
+    if not page.is_closed():
+        await settle(page, quiet_ms=2500)
+        await follow_new_tab(run, page)
+    if run["pages"] and active_page(run) is not page:
+        await settle(active_page(run))
+
+
 async def goto(run: dict, url: str) -> int | None:
     """Navigate; a URL that answers with a file is a download, not an error."""
     page = active_page(run)
+    # The profiles on this container's own disk hold cookies: file:, chrome: and
+    # friends are never a place an agent has business going.
+    if urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("only http:// and https:// addresses can be opened")
     try:
         resp = await page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT)
         return resp.status if resp else None
@@ -427,14 +701,20 @@ async def goto(run: dict, url: str) -> int | None:
 # ── Steps ────────────────────────────────────────────────────────────────────
 
 
-async def locate(page: Page, target: str):
+async def locate(page: Page, target: str, live: bool = False):
     """A locator for an AI-mode ref (e12) or any Playwright selector, searched
     in the top document and every child frame — a person clicking a button
     neither knows nor cares which document it lives in."""
     target = (target or "").strip()
     if _REF_RE.match(target):
         ref = target.removeprefix("ref=")
-        await ai_snapshot(page)
+        # A live window resolves a ref against the tree the model was shown. Re-
+        # reading first would renumber a page that changed underneath it, and
+        # e12 would quietly become some other button.
+        if not live:
+            await ai_snapshot(page)
+        elif not await page.locator(f"aria-ref={ref}").count():
+            raise ValueError(f"{ref} is not on the page any more — use the refs from the newest result")
         return page.locator(f"aria-ref={ref}")
     try:
         loc = page.locator(target).first
@@ -471,6 +751,7 @@ async def run_step(step: dict, run: dict) -> str:
     action = (step.get("action") or "").strip().lower()
     target = str(step.get("target") or "")
     value = step.get("value")
+    live = bool(run.get("live"))
     page = active_page(run)
 
     if action == "goto":
@@ -478,11 +759,26 @@ async def run_step(step: dict, run: dict) -> str:
         await settle(page)
         return f"goto {page.url} → {status if status is not None else '?'}"
     if action == "click":
-        await (await locate(page, target)).click(timeout=ACT_TIMEOUT)
-        await settle(page)
+        await (await locate(page, target, live)).click(timeout=ACT_TIMEOUT)
+        await landed(run)
         return f"click {target}"
+    if action == "double_click":
+        await (await locate(page, target, live)).dblclick(timeout=ACT_TIMEOUT)
+        await landed(run)
+        return f"double_click {target}"
+    if action == "click_at":
+        # For what has no element: a canvas, a map, a drawn chart. Coordinates
+        # are the pixels of the screenshot the model was shown.
+        x, _, y = str(value or target).partition(",")
+        try:
+            point = float(x), float(y)
+        except ValueError:
+            raise ValueError("click_at needs value like '640,380'") from None
+        await page.mouse.click(*point)
+        await landed(run)
+        return f"click_at {value or target}"
     if action in ("fill", "type"):
-        loc = await locate(page, target)
+        loc = await locate(page, target, live)
         # Readonly-until-focus fields (an anti-autofill trick) unlock on click.
         with contextlib.suppress(Exception):
             await loc.click(timeout=ACT_TIMEOUT)
@@ -493,25 +789,28 @@ async def run_step(step: dict, run: dict) -> str:
             await loc.press_sequentially(str(value or ""), timeout=ACT_TIMEOUT)
         return f"{action} {target}"
     if action == "select":
-        await (await locate(page, target)).select_option(str(value or ""), timeout=ACT_TIMEOUT)
-        await settle(page)
+        await (await locate(page, target, live)).select_option(str(value or ""), timeout=ACT_TIMEOUT)
+        await landed(run)
         return f"select {target} = {value}"
     if action == "check":
-        await (await locate(page, target)).check(timeout=ACT_TIMEOUT)
+        await (await locate(page, target, live)).check(timeout=ACT_TIMEOUT)
         return f"check {target}"
+    if action == "uncheck":
+        await (await locate(page, target, live)).uncheck(timeout=ACT_TIMEOUT)
+        return f"uncheck {target}"
     if action == "press":
         if target:
-            await (await locate(page, target)).press(str(value or "Enter"))
+            await (await locate(page, target, live)).press(str(value or "Enter"))
         else:
             await page.keyboard.press(str(value or "Enter"))
-        await settle(page)
+        await landed(run)
         return f"press {value or 'Enter'}"
     if action == "hover":
-        await (await locate(page, target)).hover(timeout=ACT_TIMEOUT)
+        await (await locate(page, target, live)).hover(timeout=ACT_TIMEOUT)
         return f"hover {target}"
     if action == "drag":
-        source = await locate(page, target)
-        await source.drag_to(await locate(page, str(value or "")), timeout=ACT_TIMEOUT)
+        source = await locate(page, target, live)
+        await source.drag_to(await locate(page, str(value or ""), live), timeout=ACT_TIMEOUT)
         return f"drag {target} → {value}"
     if action == "scroll":
         await page.mouse.wheel(0, int(value or 900))
@@ -523,7 +822,7 @@ async def run_step(step: dict, run: dict) -> str:
         await page.set_viewport_size({"width": int(dims[0]), "height": int(dims[1])})
         return f"resize {value}"
     if action == "wait_for":
-        await (await locate(page, target)).wait_for(state="visible", timeout=NAV_TIMEOUT)
+        await (await locate(page, target, live)).wait_for(state="visible", timeout=NAV_TIMEOUT)
         return f"wait_for {target}"
     if action == "wait":
         await page.wait_for_timeout(min(int(value or 1000), 15_000))
@@ -532,6 +831,32 @@ async def run_step(step: dict, run: dict) -> str:
         await page.go_back(timeout=NAV_TIMEOUT)
         await settle(page)
         return f"back → {page.url}"
+    if action == "forward":
+        await page.go_forward(timeout=NAV_TIMEOUT)
+        await settle(page)
+        return f"forward → {page.url}"
+    if action == "reload":
+        await page.reload(wait_until="domcontentloaded", timeout=NAV_TIMEOUT)
+        await settle(page)
+        return f"reload {page.url}"
+    if action == "read":
+        text = (await (await locate(page, target, live)).inner_text(timeout=ACT_TIMEOUT)
+                if target else await page_text(page))
+        start = max(0, int(value or 0))
+        chunk = text[start:start + MAX_READ]
+        more = (f"\n…({len(text)} characters in all; continue with value={start + MAX_READ})"
+                if len(text) > start + MAX_READ else "")
+        run["outputs"].append({"label": f"Text of {target or 'the page'}", "text": chunk + more})
+        return f"read {target or 'page'}"
+    if action == "snapshot":
+        if target:
+            tree = await (await locate(page, target, live)).aria_snapshot(mode="ai")
+            # A partial tree replaces the page's ref table; take the whole one
+            # again so every ref already shown keeps working.
+            await ai_snapshot(page)
+            run["outputs"].append({"label": f"Elements inside {target}",
+                                   "text": tree[:MAX_WINDOW_ARIA]})
+        return f"snapshot {target}".strip()
     if action == "screenshot":
         token = uuid.uuid4().hex
         path = ARTIFACT_DIR / f"{token}__screenshot.png"
@@ -547,15 +872,22 @@ async def run_step(step: dict, run: dict) -> str:
         if not js:
             raise ValueError("evaluate needs a JS expression in 'value'")
         if target:
-            result = await (await locate(page, target)).evaluate(js, timeout=ACT_TIMEOUT)
+            result = await (await locate(page, target, live)).evaluate(js, timeout=ACT_TIMEOUT)
         else:
             result = await page.evaluate(js)
-        return "evaluate → " + ("null" if result is None else json.dumps(result, default=str)[:2000])
+        return "evaluate → " + ("null" if result is None else json.dumps(result, default=str)[:8000])
     if action == "upload_file":
         path = (run.get("uploads") or {}).get(str(value or ""))
         if not path:
             raise ValueError(f"no attached file named '{value}'")
-        await (await locate(page, target)).set_input_files(path, timeout=ACT_TIMEOUT)
+        loc = await locate(page, target, live)
+        if await loc.evaluate("e => e.tagName === 'INPUT' && e.type === 'file'"):
+            await loc.set_input_files(path, timeout=ACT_TIMEOUT)
+        else:
+            # The styled "choose file" button most sites show instead.
+            async with page.expect_file_chooser(timeout=ACT_TIMEOUT) as chooser:
+                await loc.click(timeout=ACT_TIMEOUT)
+            await (await chooser.value).set_files(path)
         return f"upload_file {target} ← {value}"
     if action == "new_tab":
         new_page = await run["context"].new_page()
@@ -579,15 +911,15 @@ async def run_step(step: dict, run: dict) -> str:
             raise ValueError("cannot close the only tab")
         if idx < 0 or idx >= len(run["pages"]):
             raise ValueError(f"no tab {idx} — {len(run['pages'])} open (0-indexed)")
-        await run["pages"].pop(idx).close()
-        if run["active"] >= len(run["pages"]):
-            run["active"] = len(run["pages"]) - 1
-        elif run["active"] > idx:
-            run["active"] -= 1
+        closing = run["pages"][idx]
+        await closing.close()
+        with contextlib.suppress(Exception):
+            await active_page(run).bring_to_front()
         return f"close_tab {idx}"
     raise ValueError(
-        f"unknown action '{action}' — use goto, click, fill, type, select, check, press, "
-        f"hover, drag, scroll, resize, wait, wait_for, back, screenshot, evaluate, "
+        f"unknown action '{action}' — use goto, click, double_click, click_at, fill, type, "
+        f"select, check, uncheck, press, hover, drag, scroll, resize, wait, wait_for, back, "
+        f"forward, reload, read, snapshot, screenshot, evaluate, "
         f"upload_file, new_tab, switch_tab, close_tab"
     )
 
@@ -612,6 +944,17 @@ async def find_login_frame(page: Page):
         except Exception:  # noqa: BLE001
             continue
     return None
+
+
+def frame_origin(frame) -> str:
+    """scheme://host[:port] of the document holding the form. A srcdoc or blank
+    frame belongs to whoever wrote it, which is its parent."""
+    while frame is not None:
+        parts = urlsplit(frame.url)
+        if parts.scheme in ("http", "https"):
+            return f"{parts.scheme}://{parts.netloc}".lower()
+        frame = frame.parent_frame
+    return ""
 
 
 # Marks the username box and the form's own submit control by STRUCTURE — the
@@ -896,20 +1239,21 @@ async def do_login(page: Page, spec: dict) -> dict:
 
     user_sel = sel.get("username") or ("[data-speda-user]" if marks.get("user") else "")
     pass_sel = sel.get("password") or _PASSWORD
-    if not user_sel:
-        return {"ok": False, "steps": steps,
-                "message": "Found the password box but no username field before it. "
-                           "Set the username selector on the portal."}
-    user_loc = frame.locator(user_sel).first
     pass_loc = frame.locator(f"{pass_sel} >> visible=true").first
 
-    with contextlib.suppress(Exception):
-        await user_loc.click(timeout=ACT_TIMEOUT)
-    try:
-        await user_loc.fill(spec.get("username") or "", timeout=ACT_TIMEOUT)
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "steps": steps,
-                "message": f"Could not fill the username field ({type(e).__name__})."}
+    if user_sel:
+        user_loc = frame.locator(user_sel).first
+        with contextlib.suppress(Exception):
+            await user_loc.click(timeout=ACT_TIMEOUT)
+        try:
+            await user_loc.fill(spec.get("username") or "", timeout=ACT_TIMEOUT)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "steps": steps,
+                    "message": f"Could not fill the username field ({type(e).__name__})."}
+        steps.append("filled username")
+    else:
+        # The second page of a username-first login asks for the password alone.
+        steps.append("no username field on this page")
     with contextlib.suppress(Exception):
         await pass_loc.click(timeout=ACT_TIMEOUT)
     try:
@@ -918,7 +1262,7 @@ async def do_login(page: Page, spec: dict) -> dict:
         # The TimeoutError's call log contains the password. Never touched.
         return {"ok": False, "steps": steps,
                 "message": "The password field never became editable."}
-    steps.append("filled username + password")
+    steps.append("filled password")
 
     cap_img, cap_inp = await find_captcha(frame)
     if cap_img is not None and cap_inp is not None:
@@ -991,8 +1335,87 @@ async def do_login(page: Page, spec: dict) -> dict:
         ok = spec["success_url_contains"].lower() in page.url.lower()
         if not ok:
             reason = f"landed on {page.url}, not a page containing '{spec['success_url_contains']}'"
-    return {"ok": ok, "steps": steps,
+    if still_there:
+        # Never leave the password sitting in a page the agent can inspect.
+        with contextlib.suppress(Exception):
+            left = await find_login_frame(page)
+            boxes = left.locator(_PASSWORD)
+            for i in range(min(await boxes.count(), 5)):
+                await boxes.nth(i).evaluate("e => { e.value = ''; }")
+    return {"ok": ok, "steps": steps, "captcha": cap_img is not None,
             "message": "Signed in." if ok else f"Login did not complete: {reason}"}
+
+
+async def sign_in(profile: Profile, run: dict, login: dict) -> dict:
+    """Answer the login form on screen with a portal's credentials.
+
+    `login` carries the credentials, the `origins` they may be typed on, and
+    `want`, the address that was being opened when the form got in the way.
+    """
+    page = active_page(run)
+    frame = await find_login_frame(page)
+    if frame is None:
+        return {"ok": True, "message": "No login form on screen.", "steps": []}
+    origin = frame_origin(frame)
+    if origin not in {o.lower() for o in login.get("origins") or []}:
+        return {"ok": False, "steps": [], "origin": origin,
+                "message": f"The login form belongs to {origin or 'an unknown site'}, not to this portal."}
+
+    async with profile.login_lock:
+        want = login.get("want") or ""
+        form_path = urlsplit(frame.url).path
+        if profile.logins.get(origin, 0) > run["since"]:
+            # Another tab got in after this one started loading. Open what we came
+            # for again; the login page itself would show its form either way.
+            if want and urlsplit(want).path != form_path:
+                await goto(run, want)
+            else:
+                await page.reload(wait_until="domcontentloaded", timeout=NAV_TIMEOUT)
+            await settle(page)
+            if await find_login_frame(page) is None:
+                return {"ok": True, "message": "Signed in.", "steps": []}
+        if on_hold(profile.name, origin):
+            return {"ok": False, "steps": [], "origin": origin, "held": True,
+                    "message": "a sign-in failed here minutes ago; waiting before trying again so "
+                               "the site doesn't lock the account"}
+        result = await do_login(page, login)
+        if not result["ok"] and result.get("captcha") and await find_login_frame(page) is not None:
+            # Captchas get misread; the site draws a new one each time.
+            result = await do_login(page, login)
+        if not result["ok"]:
+            engine.held[(profile.name, origin)] = time.time()
+            return {**result, "origin": origin}
+
+        # Portals drop you on their home page; go where we were headed, unless
+        # that WAS the login page — reopening it would only show the form again.
+        home = page.url
+        if want and urlsplit(want).path != form_path and want.split("#")[0] != home.split("#")[0]:
+            with contextlib.suppress(Exception):
+                await goto(run, want)
+                await settle(page)
+            if await find_login_frame(page) is not None:
+                # It won't open that address directly. Stay on its home page
+                # rather than signing in twice.
+                with contextlib.suppress(Exception):
+                    await goto(run, home)
+                    await settle(page)
+        profile.logins[origin] = time.time()
+        engine.held.pop((profile.name, origin), None)
+        return {**result, "origin": origin, "home": home}
+
+
+def on_hold(profile_name: str, origin: str) -> bool:
+    return time.time() - engine.held.get((profile_name, origin), 0) < LOGIN_HOLD
+
+
+async def waiting_form(profile_name: str, page: Page, origins: list[str]) -> str:
+    """The origin of a visible login form we should answer, or ''. One that just
+    refused us is left alone, so the page stays usable by hand meanwhile."""
+    frame = await find_login_frame(page)
+    origin = frame_origin(frame) if frame is not None else ""
+    if origin not in {o.lower() for o in origins} or on_hold(profile_name, origin):
+        return ""
+    return origin
 
 
 # ── HTTP surface ─────────────────────────────────────────────────────────────
@@ -1020,6 +1443,7 @@ async def health():
     return {
         "status": "ok" if engine.browser and engine.browser.is_connected() else "down",
         "active": engine.active,
+        "windows": sum(len(p.windows) for p in engine.profiles.values()),
     }
 
 
@@ -1039,13 +1463,213 @@ def _attach_files(run: dict, files: dict | None) -> list[Path]:
     return paths
 
 
+async def list_tabs(run: dict) -> list[dict]:
+    tabs = []
+    for i, p in enumerate(run["pages"]):
+        title = ""
+        with contextlib.suppress(Exception):
+            title = (await p.title())[:120]
+        tabs.append({"index": i, "url": p.url, "title": title})
+    return tabs
+
+
+def _steps(raw) -> list:
+    steps = raw or []
+    if not isinstance(steps, list):
+        raise HTTPException(status_code=400, detail="steps must be a list")
+    if len(steps) > MAX_STEPS:
+        raise HTTPException(status_code=400, detail=f"at most {MAX_STEPS} steps per call")
+    return steps
+
+
+@app.post("/window")
+async def window(body: dict, x_browser_token: str | None = Header(default=None)):
+    """Act in the conversation's own browser window and return the page as it now is.
+
+    Body: profile, window, actions[], origins[] (where the caller holds a saved
+    login), login{…, origins, want} (the answer to a `login_needed`),
+    screenshot, files{name: base64}, dialog_policy, dialog_text, include_network.
+
+    When a login form we have credentials for appears, the call stops there and
+    returns `login_needed` with the actions it had left. The caller sends the
+    credentials and those actions back; nothing about it reaches the model.
+    """
+    check(x_browser_token)
+    name, key = (body.get("profile") or "").strip(), str(body.get("window") or "").strip()
+    if not name or not key:
+        raise HTTPException(status_code=400, detail="profile and window are required")
+    actions, origins = _steps(body.get("actions")), body.get("origins") or []
+    engine.active += 1
+    try:
+        async with engine.use(name) as profile:
+            run = await engine.window(profile, key)
+            async with run["lock"]:
+                try:
+                    return await _act(profile, key, run, actions, origins, body)
+                finally:
+                    run["used"] = time.time()
+    except Busy as e:
+        return {"error": str(e)}
+    finally:
+        engine.active -= 1
+
+
+async def _act(profile: Profile, key: str, run: dict, actions: list, origins: list, body: dict) -> dict:
+    out: dict[str, Any] = {"performed": [], "failed": None, "login": None}
+    run["dialog_policy"] = (body.get("dialog_policy") or "dismiss").strip().lower()
+    run["dialog_text"] = body.get("dialog_text") or ""
+    if not body.get("login"):
+        run["since"] = time.time()    # the follow-up call continues the first one
+    # Left on disk until the artifact reaper: the page reads the file when its
+    # form is submitted, which may be several calls from now.
+    _attach_files(run, body.get("files"))
+
+    if not run["pages"]:
+        first = (actions[0].get("action") if actions and isinstance(actions[0], dict) else "") or ""
+        last = engine.last_urls.pop((profile.name, key), "")
+        opens = first.strip().lower() in ("goto", "new_tab")
+        if not opens and not last:
+            return {**out, "error": "no page is open in this window yet; start with a goto"}
+        page = await profile.context.new_page()
+        wire_page(run, page)
+        run["pages"].append(page)
+        run["active"] = 0
+        if not opens:
+            # Refs from before mean nothing on a fresh load, so do nothing but
+            # put the page back and let the model look at it.
+            actions, out["reopened"] = [], True
+            try:
+                await goto(run, last)
+                await settle(page)
+            except Exception as e:  # noqa: BLE001
+                out["failed"] = f"reopening {last} → {str(e)[:300]}"
+
+    if body.get("login"):
+        out["login"] = await sign_in(profile, run, body["login"])
+        logger.info("login ok=%s", out["login"].get("ok"))
+        if not out["login"]["ok"]:
+            actions = []
+
+    want = active_page(run).url if out.get("reopened") else ""
+    for i, step in enumerate([None, *actions]):
+        if step is not None:
+            try:
+                out["performed"].append(await run_step(step, run))
+            except Exception as e:  # noqa: BLE001
+                out["failed"] = (f"{json.dumps(step, ensure_ascii=False)} → "
+                                 f"{type(e).__name__}: {str(e)[:300]}")
+                break
+            if not run["pages"]:
+                break
+            opened = (step.get("action") or "").lower() in ("goto", "new_tab")
+            want = str(step.get("target") or step.get("value") or "") if opened else ""
+        # A failed sign-in leaves its form on screen; that is the answer, not a
+        # reason to ask again.
+        if out["login"] and not out["login"]["ok"]:
+            break
+        # Before the first action, only when there is nothing else to do: a goto
+        # is allowed to walk away from a login page.
+        if step is None and actions:
+            continue
+        origin = await waiting_form(profile.name, active_page(run), origins)
+        if origin:
+            return {**out, "login_needed": {"origin": origin, "want": want},
+                    "remaining": actions[i:]}
+
+    if any(isinstance(a, dict) and (a.get("action") or "").lower() in ("click", "press", "click_at")
+           for a in actions):
+        await finish_downloads(run, wait_s=0.5)
+    await finish_downloads(run)
+
+    if run["pages"]:
+        page = active_page(run)
+        out["url"] = page.url
+        with contextlib.suppress(Exception):
+            out["title"] = (await page.title())[:200]
+        form = await find_login_frame(page)
+        out["login_form"] = form is not None
+        out["login_held"] = form is not None and on_hold(profile.name, frame_origin(form))
+        last_step = actions[-1] if actions and isinstance(actions[-1], dict) else {}
+        partial = not out["failed"] and run["outputs"] and (
+            (last_step.get("action") or "").lower() in ("read", "snapshot"))
+        if not partial:
+            tree = await ai_snapshot(page)
+            out["aria"] = tree[:MAX_WINDOW_ARIA]
+            out["aria_total"] = len(tree)
+            out["unchanged"] = bool(actions) and tree == run.get("shown")
+            run["shown"] = tree
+        if body.get("screenshot"):
+            with contextlib.suppress(Exception):
+                # CSS pixels, so a point on the picture is a point for click_at.
+                shot = await page.screenshot(type="jpeg", quality=70, scale="css")
+                out["screenshot_jpeg"] = base64.b64encode(shot).decode()
+    else:
+        profile.windows.pop(key, None)
+        out["closed"] = True
+    out.update({"tabs": await list_tabs(run), "active_tab": run["active"],
+                "outputs": run["outputs"], "downloads": run["downloads"],
+                "console_errors": run["errors"][:5], "dialogs": run["dialogs"]})
+    if body.get("include_network"):
+        out["network"] = run["network"][-20:]
+    # Each result reports what happened since the one before it.
+    run.update(outputs=[], downloads=[], errors=[], console=[], dialogs=[])
+    return out
+
+
+@app.post("/forget")
+async def forget(body: dict, x_browser_token: str | None = Header(default=None)):
+    """Remove every trace of some origins from every agent's profile: cookies,
+    site storage, open tabs, and any sign-in hold. Called when the owner removes
+    a portal or changes who may use it."""
+    check(x_browser_token)
+    origins = [str(o).lower().rstrip("/") for o in body.get("origins") or [] if o]
+    if not origins:
+        raise HTTPException(status_code=400, detail="origins are required")
+    hosts = {urlsplit(o).hostname or "" for o in origins} - {""}
+    cleared = []
+    for directory in sorted(p for p in PROFILE_DIR.iterdir() if p.is_dir()):
+        try:
+            async with engine.use(directory.name) as profile:
+                for run in list(profile.windows.values()):
+                    for page in list(run["pages"]):
+                        if any((urlsplit(f.url).hostname or "") in hosts for f in page.frames):
+                            with contextlib.suppress(Exception):
+                                await page.close()
+                for c in await profile.context.cookies():
+                    domain = c["domain"].lstrip(".")
+                    if any(h == domain or h.endswith("." + domain) for h in hosts):
+                        await profile.context.clear_cookies(name=c["name"], domain=c["domain"],
+                                                            path=c["path"])
+                page = await profile.context.new_page()
+                try:
+                    cdp = await profile.context.new_cdp_session(page)
+                    for origin in origins:
+                        await cdp.send("Storage.clearDataForOrigin",
+                                       {"origin": origin, "storageTypes": SITE_STORAGE})
+                finally:
+                    await page.close()
+                cleared.append(profile.name)
+        except Busy as e:
+            return {"ok": False, "cleared": cleared, "message": str(e)}
+    for held in [k for k in engine.held if k[1] in origins]:
+        engine.held.pop(held, None)
+    for where in [k for k, url in engine.last_urls.items()
+                  if (urlsplit(url).hostname or "") in hosts]:
+        engine.last_urls.pop(where, None)
+    logger.info("forgot origins=%d profiles=%d", len(origins), len(cleared))
+    return {"ok": True, "cleared": cleared}
+
+
 @app.post("/browse")
 async def browse(body: dict, x_browser_token: str | None = Header(default=None)):
-    """Open `url` in a fresh browser; log in if a login form shows up and
-    credentials came with the call; run `steps`; read the page; close.
+    """Open `url` in a tab of its own; log in if a login form shows up and
+    credentials came with the call; run `steps`; read the page; close the tab.
 
-    Body: url, steps[], login{username, password, selectors, extra_fields,
-    success_selector, success_url_contains}, aria, screenshot (a JPEG of the
+    With `profile` the tab opens in that agent's Chrome, so a portal it uses is
+    not signed into again for every page; without, in a throwaway context.
+
+    Body: url, profile, steps[], login{username, password, origins, selectors,
+    extra_fields, success_selector, success_url_contains}, aria, screenshot (a JPEG of the
     final viewport, inline as base64, for the model to see), wait_for,
     wait_ms, files{name: base64}, dialog_policy, dialog_text,
     include_network, locale.
@@ -1054,23 +1678,41 @@ async def browse(body: dict, x_browser_token: str | None = Header(default=None))
     url = (body.get("url") or "").strip()
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
-    steps = body.get("steps") or []
-    if not isinstance(steps, list):
-        raise HTTPException(status_code=400, detail="steps must be a list")
-    if len(steps) > MAX_STEPS:
-        raise HTTPException(status_code=400, detail=f"at most {MAX_STEPS} steps per call")
-    login = body.get("login") or None
+    steps = _steps(body.get("steps"))
+    if body.get("login") and not body.get("profile"):
+        raise HTTPException(status_code=400, detail="login needs a profile")
 
-    engine.reap_artifacts()
     engine.active += 1
-    context = await engine.new_context(body.get("locale") or "tr-TR")
-    run = new_run(context)
+    try:
+        if body.get("profile"):
+            async with engine.use(body["profile"]) as profile:
+                run = new_run(profile.context)
+                try:
+                    return await _browse(url, steps, run, body, profile)
+                finally:
+                    for page in list(run["pages"]):
+                        with contextlib.suppress(Exception):
+                            await page.close()
+        context = await engine.new_context(body.get("locale") or "tr-TR")
+        try:
+            return await _browse(url, steps, new_run(context), body, None)
+        finally:
+            with contextlib.suppress(Exception):
+                await context.close()
+    except Busy as e:
+        return {"error": str(e)}
+    finally:
+        engine.active -= 1
+
+
+async def _browse(url: str, steps: list, run: dict, body: dict, profile: Profile | None) -> dict:
+    login = body.get("login") or None
     run["dialog_policy"] = (body.get("dialog_policy") or "dismiss").strip().lower()
     run["dialog_text"] = body.get("dialog_text") or ""
     uploads: list[Path] = []
     try:
         uploads = _attach_files(run, body.get("files"))
-        page = await context.new_page()
+        page = await run["context"].new_page()
         wire_page(run, page)
         run["pages"].append(page)
 
@@ -1088,22 +1730,12 @@ async def browse(body: dict, x_browser_token: str | None = Header(default=None))
 
         # The whole of the login logic: is there a login form? Then log in.
         if await find_login_frame(page) is not None:
-            if not login:
+            if not login or profile is None:
                 out["login"] = {"required": True, "ok": False}
             else:
-                result = await do_login(page, login)
-                out["login"] = {"required": True, **result}
-                logger.info("login ok=%s", result.get("ok"))
-                if result.get("ok") and page.url.split("#")[0] != url.split("#")[0]:
-                    # Portals tend to land on their home page; go where we were asked.
-                    with contextlib.suppress(Exception):
-                        await goto(run, url)
-                        await settle(page, body.get("wait_for"))
-                        # A portal that bounces the deep link back to its login
-                        # form after a good sign-in gets one more try.
-                        if await find_login_frame(page) is not None:
-                            retry = await do_login(page, login)
-                            out["login"] = {"required": True, **retry}
+                out["login"] = {"required": True,
+                                **await sign_in(profile, run, {**login, "want": url})}
+                logger.info("login ok=%s", out["login"].get("ok"))
 
         stop_early = bool(out["login"] and not out["login"].get("ok"))
         if not stop_early:
@@ -1126,15 +1758,9 @@ async def browse(body: dict, x_browser_token: str | None = Header(default=None))
                 shot = await page.screenshot(type="jpeg", quality=70)
                 out["screenshot_jpeg"] = base64.b64encode(shot).decode()
         await finish_downloads(run)
-        tabs = []
-        for i, p in enumerate(run["pages"]):
-            title = ""
-            with contextlib.suppress(Exception):
-                title = (await p.title())[:120]
-            tabs.append({"index": i, "url": p.url, "title": title})
         out.update({"downloads": run["downloads"], "console_errors": run["errors"][:5],
                     "console": run["console"], "dialogs": run["dialogs"],
-                    "tabs": tabs, "active_tab": run["active"]})
+                    "tabs": await list_tabs(run), "active_tab": run["active"]})
         if body.get("include_network"):
             out["network"] = run["network"][-20:]
         return out
@@ -1142,9 +1768,6 @@ async def browse(body: dict, x_browser_token: str | None = Header(default=None))
         for p in uploads:
             with contextlib.suppress(OSError):
                 p.unlink()
-        with contextlib.suppress(Exception):
-            await context.close()
-        engine.active -= 1
 
 
 @app.post("/login")
@@ -1172,6 +1795,11 @@ async def login_check(body: dict, x_browser_token: str | None = Header(default=N
                     "message": "No login form at the login URL."}
         result = await do_login(page, body)
         logger.info("login_check ok=%s", result.get("ok"))
+        if result.get("ok"):
+            # The credentials work, so whatever failed earlier is over.
+            origin = "://".join(urlsplit(login_url)[:2]).lower()
+            for held in [k for k in engine.held if k[1] == origin]:
+                engine.held.pop(held, None)
         return {**result, "url": page.url, "title": (await page.title())[:200]}
     finally:
         with contextlib.suppress(Exception):

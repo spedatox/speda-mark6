@@ -23,7 +23,7 @@ from app.profiles.registry import UnknownPersona
 from app.schemas.coordination import Collaboration, SpendingPolicy
 from app.schemas.llm import PolicyDocument, ThinkingRequest, ProviderError
 from app.schemas.memory_runtime import MemoryBudget, MemoryPacket
-from app.schemas.sse import SSEEventType
+from app.schemas.sse import OWNER_WINDOWS, SSEEventType
 from app.schemas.tool_outcome import StepSuspended
 from app.services.coordination_budget import CoordinationError, digest, insert_for, run_expired, call_deadline
 from app.services.memory_store import capture_source
@@ -384,6 +384,12 @@ class Coordinator:
                 target_message = reply_target.payload.get('message_id')
                 if target_message and await db.get(HiddenMessage, (room.session_id, target_message)):
                     raise CoordinationError('reply_target', 'The referenced message is no longer visible', 422)
+            from app.services import house_party
+            party = await house_party.mode(db, room, origin, spending)
+            for member in self.profiles.profiles if party and party["summon"] else ():
+                if member not in room.members:
+                    self.change_members(room, "invite", member)
+                    await self.event(db, room, "membership", "owner", {"action": "invite", "agent_id": member})
             aid = self.input_agent(room.lead, body.agent_id, body.message)
             await self.preflight_shared_spending(owner, aid, body, origin=origin,
                 images=any('image' in a for a in attachments), db=db, snapshot=(revision, document))
@@ -399,6 +405,8 @@ class Coordinator:
                     "shared_call_cap_exempt": self.profiles.require(aid).shared_call_cap_exempt,
                     'origin':origin, 'output_mode':output_mode, 'trigger_payload':trigger_payload or {}},
                 limits=spending.model_dump(), deadline=time.time() + spending.run.seconds if spending.run.seconds else 0)
+            if party:
+                house_party.expand(run, party, spending)
             db.add(run)
             run.policy = {**run.policy, 'owner_instructions':body.owner_instructions}
             if room.project_id and self.projects:
@@ -875,6 +883,9 @@ class Coordinator:
             {"agent_id": aid, "name": run.profiles[aid]["name"]} for aid in room.members],
             "your_agent_id": step.agent_id, "exchange": step.mode,
             "returning_to_your_questions": step.operation_id.startswith("return:")}
+        if stored.get('house_party'):
+            from app.services.house_party import conduct
+            context.extra['house_party'] = conduct(stored['house_party'], leading=step.agent_id == room.lead)
         from app.models.coordination import SupervisorBoundary
         async with self.sessions() as db:
             boundary = await db.get(SupervisorBoundary, step.id)
@@ -1007,7 +1018,7 @@ class Coordinator:
                         pending, flushed = "", time.monotonic()
                 elif event.type == SSEEventType.ERROR:
                     error = event.data
-                elif event.type in {SSEEventType.TOOL, SSEEventType.POLICY, SSEEventType.TOOL_RESULT, SSEEventType.FILE}:
+                elif event.type in {SSEEventType.TOOL, SSEEventType.POLICY, SSEEventType.TOOL_RESULT, SSEEventType.FILE} | OWNER_WINDOWS:
                     if event.type == SSEEventType.TOOL:
                         context.extra.setdefault('display_tools', []).append({**event.data, 'afterChars':sum(map(len, chunks))})
                     elif event.type == SSEEventType.TOOL_RESULT:
@@ -1066,6 +1077,192 @@ class Coordinator:
                     if task_id in self.projects.signals:
                         self.projects.signals[task_id].set()
 
+    async def _claim_step(self, run_id):
+        """Admit the next queued contribution, or None when nobody is waiting to speak."""
+        while True:
+            async with write_session(self.sessions) as db:
+                run = await db.get(CoordinationRun, run_id)
+                room = await self.owned_room(db, run.user_id, run.room_id, lock=True)
+                user = await db.get(User, run.user_id)
+                if run.cancelled or run_expired(run):
+                    raise CoordinationError("stopped", "Run cancelled or deadline reached")
+                await self.release_replies(db, run_id)
+                await db.flush()
+                step = (await db.execute(select(AgentStep).where(AgentStep.run_id == run_id,
+                    AgentStep.status == "queued").order_by(AgentStep.ordinal).limit(1))).scalar_one_or_none()
+                if step is None:
+                    return None
+                if step.mode != "consult" and step.agent_id not in room.members:
+                    step.status = "cancelled"
+                    await self.event(db, room, "contribution_skipped", "system",
+                        {"reason": "participant dismissed"}, run.id, step.id)
+                    continue
+                step.status = "running"
+                members = list(room.members)
+                resuming = False
+                if getattr(self, "operation_waits", None):
+                    from app.models.operation_wait import ToolBoundary
+                    saved_boundary = await db.get(ToolBoundary, step.id)
+                    resuming = saved_boundary is not None and saved_boundary.status == "resume_ready"
+                await self.event(db, room, "step_resumed" if resuming else "speaker_started", step.agent_id,
+                    {"profile_revision": run.profiles[step.agent_id]["revision"], "mode": step.mode}, run.id, step.id)
+            return run, step, room, user, members
+
+    async def _contribute(self, run_id, claim):
+        """One persona's complete turn: speak, deliver, and route whoever it addressed."""
+        run, step, room, user, members = claim
+        context = await self.context_for(run, step, room, user)
+        reply_task = asyncio.create_task(self._speak(run_id, step, context))
+        self.replies[step.id] = reply_task
+        try:
+            text = await reply_task
+        except StepSuspended:
+            return context
+        except (asyncio.CancelledError, CoordinationError):
+            if asyncio.current_task().cancelling():
+                raise
+            async with write_session(self.sessions) as db:
+                current = await db.get(AgentStep, step.id)
+                if current.status != "cancel_requested":
+                    raise
+                current.status = "cancelled"
+                await self.persist_memory(db, context)
+            await self.emit(run_id, "contribution_stopped", step.agent_id,
+                {"reason": "Owner stopped this contribution; partial output is not a completed answer"}, step.id)
+            return context
+        finally:
+            self.replies.pop(step.id, None)
+        recipients = {}
+        if (step.mode != "consult" and len(members) > 1 and "collaborate" in context.allowed_tools
+                and text.strip()):
+            # Read who the reply speaks to before the write transaction: the model call takes seconds.
+            recipients = await self._recipients(context, step.agent_id, members, text)
+        trigger = context.trigger_payload
+        if (not text.strip() and context.output_mode == 'push' and step.operation_id == 'owner'
+                and (trigger.get('channel') == 'telegram' or trigger.get('mail_calendar_create') is True)):
+            raise CoordinationError('empty_reply', 'The model produced no reply')
+        async with write_session(self.sessions) as db:
+            room = await self.owned_room(db, context.user_id, context.room_id, lock=True)
+            current = await db.get(AgentStep, step.id)
+            if current.status == "cancel_requested":
+                current.status = "cancelled"
+                await self.persist_memory(db, context)
+                await self.event(db, room, "contribution_stopped", step.agent_id,
+                    {"reason": "Owner stopped this contribution before final delivery"}, run_id, step.id)
+                return context
+            active = await db.get(CoordinationRun, run_id)
+            if (active.cancelled or active.executor != self.identity or active.lease_until <= time.time()
+                    or run_expired(active)):
+                raise CoordinationError("inactive_run", "Run stopped before final delivery")
+            from app.services.watch_attention import disposition, is_attention_watch
+            if step.operation_id == "owner" and context.triggered_by == "n8n" and is_attention_watch(trigger):
+                raw_proposal = text
+                text, decision = await disposition(db, active, text)
+                await self.event(db, room, "attention_disposition", "system",
+                                 {"disposition": decision}, run_id, step.id)
+                if (trigger.get("inbox") is True and decision in {"notify", "ask", "digest", "would_notify",
+                        "would_ask", "would_digest"} and getattr(self, "open_loops", None)):
+                    # Important mail gets a check-back the agent asked for; the inbox poll fires it.
+                    from app.services.watch_attention import final_object
+                    proposal = final_object(raw_proposal) or {}
+                    sources = proposal.get("source_ids") if isinstance(proposal.get("source_ids"), list) else []
+                    # Like the disposition itself, fall back to the batch when every cited id was self-found.
+                    sources = [*sources, *(m.get("id") for m in (trigger.get("event_data") or {}).get(
+                        "messages", []) if isinstance(m, dict))]
+                    due = await self.open_loops.schedule_follow_up(db, run.user_id, trigger,
+                                                                   proposal.get("follow_up"), sources)
+                    if due:
+                        await self.event(db, room, "follow_up_scheduled", "system",
+                                         {"due_at": due.isoformat(timespec="minutes")}, run_id, step.id)
+            if (step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip()
+                    and trigger.get("include_attention_digest") and context.output_mode == "push"):
+                from app.services.watch_attention import active_items
+                deferred = await active_items(db, run.user_id, step.agent_id, "digest", run.created_at, lock=True)
+                for item in deferred:
+                    item.state = "included"
+                    text += "\n\n" + item.text
+            if step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip():
+                # Alive delivery: a notice that continues a conversation is also posted there.
+                from app.services.open_loops import split_thread
+                thread, text = split_thread(text, set(context.extra.get("thread_candidates") or ()))
+                if getattr(self, "open_loops", None):
+                    revision = context.persona_snapshot["revision"]
+                    if thread:
+                        await self.open_loops.post_into_session(self, db, run.user_id, thread, text,
+                                                                step.agent_id, step.id, revision)
+                    elif trigger.get("inbox") is True and is_attention_watch(trigger):
+                        await self.open_loops.post_into_loops(self, db, run.user_id, trigger, text,
+                                                              step.agent_id, step.id, revision)
+            current.result, current.status = text, "succeeded"
+            if not text and step.operation_id == "owner" and is_attention_watch(trigger):
+                await self.persist_memory(db, context)
+                await self._hide_undelivered_watch_chat(db, room.session_id)
+                return context
+            # Keep attributed assistant originals; never file an agent's
+            # contribution as a user assertion in Iacon.
+            delivered = Message(session_id=room.session_id, role="assistant", content=[
+                {"type": "text", "text": text}, {"type": "_speaker", "agent_id": step.agent_id,
+                 "room_id": room.id, "step_id": step.id}, {'type':'_speda_meta',
+                 'tools':context.extra.get('display_tools', []), 'files':context.extra.get('produced_files', [])}])
+            db.add(delivered)
+            await db.flush()
+            await self._record_actions(db, run.user_id, room.session_id, delivered.id, step.agent_id,
+                                       text, context.extra.get('display_tools', []))
+            if self.deliveries:
+                await self.deliveries.enqueue_run(db,active,room,step,text)
+            sequence = await self.event(db, room, "consult_result" if step.mode == "consult" else "message",
+                step.agent_id, {"text": text, 'message_id':delivered.id,
+                    "profile_revision": context.persona_snapshot["revision"]}, run_id, step.id)
+            if step.mode != "consult" and len(room.members) > 1 and "collaborate" in context.allowed_tools:
+                await self._address_from_message(db, room, active, current, recipients, sequence)
+            values = asdict(context.memory_budget)
+            values["seen"] = sorted(context.memory_budget.seen)
+            await db.execute(update(CoordinationRun).where(CoordinationRun.id == run_id)
+                .values(contributions=CoordinationRun.contributions + 1, memory_budget=values))
+        await self.notify()
+        return context
+
+    async def _contribute_all(self, run_id):
+        """Run every contribution of a round. Returns the last speaker's context.
+
+        A normal room has one speaker at a time. In a House Party the colleagues asked in the
+        same wave work side by side; a reply that waits for them is still released only after
+        all of them settle. If one fails, the others finish and are delivered before it is raised.
+        """
+        async with self.sessions() as db:
+            run = await db.get(CoordinationRun, run_id)
+        width = ((run.policy if run else {}).get("house_party") or {}).get("width", 1)
+        context = None
+        if width == 1:
+            while claim := await self._claim_step(run_id):
+                context = await self._contribute(run_id, claim)
+            return context
+        active, failure = set(), None
+        try:
+            while True:
+                while failure is None and len(active) < width:
+                    claim = await self._claim_step(run_id)
+                    if claim is None:
+                        break
+                    active.add(asyncio.create_task(self._contribute(run_id, claim)))
+                if not active:
+                    break
+                done, active = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    if task.cancelled():
+                        failure = failure or CoordinationError("stopped", "A contribution was interrupted")
+                    elif task.exception():
+                        failure = failure or task.exception()
+                    else:
+                        context = task.result()
+        finally:
+            for task in active:
+                task.cancel()
+            await asyncio.gather(*active, return_exceptions=True)
+        if failure:
+            raise failure
+        return context
+
     async def execute(self, run_id):
         context, heartbeat = None, None
         try:
@@ -1076,142 +1273,7 @@ class Coordinator:
                 if not claimed.rowcount:
                     return
             heartbeat = asyncio.create_task(self._heartbeat(run_id))
-            while True:
-                async with write_session(self.sessions) as db:
-                    run = await db.get(CoordinationRun, run_id)
-                    room = await self.owned_room(db, run.user_id, run.room_id, lock=True)
-                    user = await db.get(User, run.user_id)
-                    if run.cancelled or run_expired(run):
-                        raise CoordinationError("stopped", "Run cancelled or deadline reached")
-                    await self.release_replies(db, run_id)
-                    await db.flush()
-                    step = (await db.execute(select(AgentStep).where(AgentStep.run_id == run_id,
-                        AgentStep.status == "queued").order_by(AgentStep.ordinal).limit(1))).scalar_one_or_none()
-                    if step is None:
-                        break
-                    if step.mode != "consult" and step.agent_id not in room.members:
-                        step.status = "cancelled"
-                        await self.event(db, room, "contribution_skipped", "system",
-                            {"reason": "participant dismissed"}, run.id, step.id)
-                        continue
-                    step.status = "running"
-                    members = list(room.members)
-                    resuming = False
-                    if getattr(self, "operation_waits", None):
-                        from app.models.operation_wait import ToolBoundary
-                        saved_boundary = await db.get(ToolBoundary, step.id)
-                        resuming = saved_boundary is not None and saved_boundary.status == "resume_ready"
-                    await self.event(db, room, "step_resumed" if resuming else "speaker_started", step.agent_id,
-                        {"profile_revision": run.profiles[step.agent_id]["revision"], "mode": step.mode}, run.id, step.id)
-                context = await self.context_for(run, step, room, user)
-                reply_task = asyncio.create_task(self._speak(run_id, step, context))
-                self.replies[step.id] = reply_task
-                try:
-                    text = await reply_task
-                except StepSuspended:
-                    continue
-                except (asyncio.CancelledError, CoordinationError):
-                    if asyncio.current_task().cancelling():
-                        raise
-                    async with write_session(self.sessions) as db:
-                        current = await db.get(AgentStep, step.id)
-                        if current.status != "cancel_requested":
-                            raise
-                        current.status = "cancelled"
-                        await self.persist_memory(db, context)
-                    await self.emit(run_id, "contribution_stopped", step.agent_id,
-                        {"reason": "Owner stopped this contribution; partial output is not a completed answer"}, step.id)
-                    continue
-                finally:
-                    self.replies.pop(step.id, None)
-                recipients = {}
-                if (step.mode != "consult" and len(members) > 1 and "collaborate" in context.allowed_tools
-                        and text.strip()):
-                    # Read who the reply speaks to before the write transaction: the model call takes seconds.
-                    recipients = await self._recipients(context, step.agent_id, members, text)
-                trigger = context.trigger_payload
-                if (not text.strip() and context.output_mode == 'push' and step.operation_id == 'owner'
-                        and (trigger.get('channel') == 'telegram' or trigger.get('mail_calendar_create') is True)):
-                    raise CoordinationError('empty_reply', 'The model produced no reply')
-                async with write_session(self.sessions) as db:
-                    room = await self.owned_room(db, context.user_id, context.room_id, lock=True)
-                    current = await db.get(AgentStep, step.id)
-                    if current.status == "cancel_requested":
-                        current.status = "cancelled"
-                        await self.persist_memory(db, context)
-                        await self.event(db, room, "contribution_stopped", step.agent_id,
-                            {"reason": "Owner stopped this contribution before final delivery"}, run_id, step.id)
-                        continue
-                    active = await db.get(CoordinationRun, run_id)
-                    if (active.cancelled or active.executor != self.identity or active.lease_until <= time.time()
-                            or run_expired(active)):
-                        raise CoordinationError("inactive_run", "Run stopped before final delivery")
-                    from app.services.watch_attention import disposition, is_attention_watch
-                    if step.operation_id == "owner" and context.triggered_by == "n8n" and is_attention_watch(trigger):
-                        raw_proposal = text
-                        text, decision = await disposition(db, active, text)
-                        await self.event(db, room, "attention_disposition", "system",
-                                         {"disposition": decision}, run_id, step.id)
-                        if (trigger.get("inbox") is True and decision in {"notify", "ask", "digest", "would_notify",
-                                "would_ask", "would_digest"} and getattr(self, "open_loops", None)):
-                            # Important mail gets a check-back the agent asked for; the inbox poll fires it.
-                            from app.services.watch_attention import final_object
-                            proposal = final_object(raw_proposal) or {}
-                            sources = proposal.get("source_ids") if isinstance(proposal.get("source_ids"), list) else []
-                            # Like the disposition itself, fall back to the batch when every cited id was self-found.
-                            sources = [*sources, *(m.get("id") for m in (trigger.get("event_data") or {}).get(
-                                "messages", []) if isinstance(m, dict))]
-                            due = await self.open_loops.schedule_follow_up(db, run.user_id, trigger,
-                                                                           proposal.get("follow_up"), sources)
-                            if due:
-                                await self.event(db, room, "follow_up_scheduled", "system",
-                                                 {"due_at": due.isoformat(timespec="minutes")}, run_id, step.id)
-                    if (step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip()
-                            and trigger.get("include_attention_digest") and context.output_mode == "push"):
-                        from app.services.watch_attention import active_items
-                        deferred = await active_items(db, run.user_id, step.agent_id, "digest", run.created_at, lock=True)
-                        for item in deferred:
-                            item.state = "included"
-                            text += "\n\n" + item.text
-                    if step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip():
-                        # Alive delivery: a notice that continues a conversation is also posted there.
-                        from app.services.open_loops import split_thread
-                        thread, text = split_thread(text, set(context.extra.get("thread_candidates") or ()))
-                        if getattr(self, "open_loops", None):
-                            revision = context.persona_snapshot["revision"]
-                            if thread:
-                                await self.open_loops.post_into_session(self, db, run.user_id, thread, text,
-                                                                        step.agent_id, step.id, revision)
-                            elif trigger.get("inbox") is True and is_attention_watch(trigger):
-                                await self.open_loops.post_into_loops(self, db, run.user_id, trigger, text,
-                                                                      step.agent_id, step.id, revision)
-                    current.result, current.status = text, "succeeded"
-                    if not text and step.operation_id == "owner" and is_attention_watch(trigger):
-                        await self.persist_memory(db, context)
-                        await self._hide_undelivered_watch_chat(db, room.session_id)
-                        continue
-                    # Keep attributed assistant originals; never file an agent's
-                    # contribution as a user assertion in Iacon.
-                    delivered = Message(session_id=room.session_id, role="assistant", content=[
-                        {"type": "text", "text": text}, {"type": "_speaker", "agent_id": step.agent_id,
-                         "room_id": room.id, "step_id": step.id}, {'type':'_speda_meta',
-                         'tools':context.extra.get('display_tools', []), 'files':context.extra.get('produced_files', [])}])
-                    db.add(delivered)
-                    await db.flush()
-                    await self._record_actions(db, run.user_id, room.session_id, delivered.id, step.agent_id,
-                                               text, context.extra.get('display_tools', []))
-                    if self.deliveries:
-                        await self.deliveries.enqueue_run(db,active,room,step,text)
-                    sequence = await self.event(db, room, "consult_result" if step.mode == "consult" else "message",
-                        step.agent_id, {"text": text, 'message_id':delivered.id,
-                            "profile_revision": context.persona_snapshot["revision"]}, run_id, step.id)
-                    if step.mode != "consult" and len(room.members) > 1 and "collaborate" in context.allowed_tools:
-                        await self._address_from_message(db, room, active, current, recipients, sequence)
-                    values = asdict(context.memory_budget)
-                    values["seen"] = sorted(context.memory_budget.seen)
-                    await db.execute(update(CoordinationRun).where(CoordinationRun.id == run_id)
-                        .values(contributions=CoordinationRun.contributions + 1, memory_budget=values))
-                await self.notify()
+            context = await self._contribute_all(run_id)
             async with write_session(self.sessions) as db:
                 run = await db.get(CoordinationRun, run_id)
                 room = await self.owned_room(db, run.user_id, run.room_id, lock=True)

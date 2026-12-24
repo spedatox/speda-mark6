@@ -6,7 +6,7 @@ from app.skills.base import Skill
 class ToolSearchSkill(Skill):
     name = "tool_search"
     description = (
-        "Finds authorized domain tools by name or purpose and loads their schemas for this turn. "
+        "Finds authorized domain tools by name or purpose and loads their schemas for the rest of this chat. "
         "Use it when the requested capability is in the available domain index but its schema is absent. "
         "Pass the exact tool name when known, such as calendar_list_events for reading events. "
         "Do not use it for remembering personal history; use injected memory or memory_lookup. "
@@ -20,7 +20,5 @@ class ToolSearchSkill(Skill):
 
     async def execute(self, args, context):
         found = self.registry.search_tools(args["query"], context)
-        loaded = set(context.extra.get("loaded_tools", ()))
-        loaded.update(tool["name"] for tool in found)
-        context.extra["loaded_tools"] = loaded
+        self.registry.load_tools(context, [tool["name"] for tool in found])
         return json.dumps(found, ensure_ascii=False)

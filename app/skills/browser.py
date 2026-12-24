@@ -2,23 +2,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-The browser — two tools over the stateless Playwright sidecar (packages/browser).
+The browser — two tools over the Playwright sidecar (packages/browser).
 
-Both work the same way: a fresh browser opens the URL; if the page is a login
-form and one of the owner's saved portals covers that site, it signs in and
-carries on; then it reads (browse_page) or runs steps (browser_act); then it
-closes. There is no session to keep, resume, or lose, and no separate login
-tool — logging in is simply what happens when a login form shows up.
+`browser` is the agent's own Chrome. The conversation has a window whose tabs
+stay open between calls, so the agent works the way a person does: open a page,
+look, click, look again. Each result is the page as it now is, with a ref on
+every element.
 
-`browse_page` is the plan B beneath every other way this system reads the web:
-fetch, Tavily, Exa and the news reader take what a server says over HTTP, which
-is nothing on a JavaScript page and a challenge page on a fussy site.
+`browse_page` reads one address once, in a tab of its own. It is the plan B
+beneath every other way this system reads the web: fetch, Tavily, Exa and the
+news reader take what a server says over HTTP, which is nothing on a JavaScript
+page and a challenge page on a fussy site. It is read-only, so several can run
+at once and research workers may use it.
 
-`browser_act` is for pages that need clicking. Because every call starts from
-the URL, a multi-page path is sent whole, and going one step further means
-re-sending the path plus the next step — the browser replays it. Elements are
-targeted by the refs the previous result listed (e12), never by selectors the
-model has to invent.
+Neither has a login step, a session to manage, or a word to say about being
+signed in. A portal's login form is answered from the owner's saved credentials
+the moment it is on screen, below the level of anything the model sees.
 
 Rule 11 applies with force: these overlap with fetch and run_command, and the
 description is the only thing between the model and a browser render of a
@@ -41,7 +40,7 @@ def _portal_hint() -> str:
         rows = browser_svc.portal_catalogue()
     except Exception:  # noqa: BLE001
         return ""
-    return (f"\n\nThe owner's saved portals (signed into automatically on their own sites):\n{rows}"
+    return (f"\n\nThe owner's saved portals (their login forms are filled in for you):\n{rows}"
             if rows else "")
 
 
@@ -93,16 +92,6 @@ async def _deliver_files(result: dict, context: AgentContext) -> list[str]:
     return lines
 
 
-_PORTAL_ARG = {
-    "type": "string",
-    "description": (
-        "Optional, rarely needed. A saved portal's name, only when its login form lives on "
-        "a different site than the URL (single sign-on). A portal's own site is matched "
-        "automatically."
-    ),
-}
-
-
 class BrowsePageSkill(Skill):
     name = "browse_page"
     deferred = True
@@ -120,25 +109,18 @@ class BrowsePageSkill(Skill):
     @property
     def description(self) -> str:  # type: ignore[override]
         return (
-            "Opens a URL in a fresh, real Chromium browser and returns the page's readable "
-            "text, its links, its images, and optionally its clickable elements. If the page "
-            "turns out to be a login form and the site is one of the owner's saved portals, "
-            "it signs in by itself (captcha included) and then reads the page you asked for "
-            "— you never log in separately and never see a password. Use it when a plain "
-            "fetch failed, came back empty or truncated, when the content only exists after "
-            "JavaScript runs (dashboards, SPAs, most university and news sites), when a site "
-            "refused a plain HTTP client, or for any page on the owner's portals. Do NOT use "
-            "it first for ordinary articles or APIs — fetch and the search tools are far "
-            "faster — but it IS the fallback, so reach for it rather than telling the owner "
-            "a page can't be accessed. Each call is independent: nothing is remembered "
-            "between calls. Many portals (ASP.NET WebForms ones, most Turkish university "
-            "systems) give menu entries `href=\"#\"`, so their inner pages have no address; "
-            "set interactive=true here, then reach them with browser_act by clicking the "
-            "listed refs. A URL that serves a file (a PDF, a transcript) is captured and "
-            "delivered to the owner as a download. Content inside iframes is included under "
-            "an 'embedded frame' heading. Returns title, URL, text (truncated), links you "
-            "can pass back as the next URL, image addresses (the page's own lead image "
-            "first), and a note if it signed in or hit a login it could not pass."
+            "Opens one URL in a real Chromium browser, returns its readable text, links and "
+            "images, and closes it. Use it when a plain fetch failed, came back empty or "
+            "truncated, when the content only exists after JavaScript runs (dashboards, SPAs, "
+            "most university and news sites), when a site refused a plain HTTP client, or to "
+            "read a page on one of the owner's portals whose address you know. Do NOT use it "
+            "first for ordinary articles or APIs — fetch and the search tools are far faster — "
+            "but it IS the fallback, so reach for it rather than telling the owner a page can't "
+            "be accessed. To click, search, fill a form or walk through menus, use `browser` "
+            "instead: this tool's tab is gone when it returns. A URL that serves a file (a PDF, "
+            "a transcript) is delivered to the owner as a download. Content inside iframes is "
+            "included under an 'embedded frame' heading. Returns title, URL, text (truncated), "
+            "links, and image addresses (the page's own lead image first)."
             + _portal_hint()
         )
 
@@ -146,23 +128,14 @@ class BrowsePageSkill(Skill):
         "type": "object",
         "properties": {
             "url": {"type": "string", "description": "The full URL to open, including https://."},
-            "interactive": {
-                "type": "boolean",
-                "description": (
-                    "Also list the page's elements with refs (e12) for browser_act to click. "
-                    "Costs tokens; leave false if you only want to read."
-                ),
-                "default": False,
-            },
             "wait_for": {
                 "type": "string",
                 "description": (
-                    "Optional element to wait for before reading — a ref or a selector like "
+                    "Optional element to wait for before reading — a selector like "
                     "'table.grades' — when the interesting part loads after the rest."
                 ),
             },
             "screenshot": _SCREENSHOT_ARG,
-            "portal": _PORTAL_ARG,
         },
         "required": ["url"],
     }
@@ -171,12 +144,11 @@ class BrowsePageSkill(Skill):
         url = _normalize(args.get("url"))
         if not url:
             return "No URL given."
-        portal, refusal = browser_svc.portal_for(url, context.agent_id, args.get("portal") or None)
+        portal, refusal = browser_svc.portal_for(url, context.agent_id)
         if refusal:
             return refusal
-        interactive = bool(args.get("interactive"))
         try:
-            page = await browser_svc.browse(url, portal=portal, aria=interactive,
+            page = await browser_svc.browse(url, portal=portal, agent_id=context.agent_id,
                                             screenshot=bool(args.get("screenshot")),
                                             wait_for=args.get("wait_for") or None)
         except browser_svc.BrowserUnavailable as e:
@@ -190,101 +162,100 @@ class BrowsePageSkill(Skill):
             "login": (page.get("login") or {}).get("ok"),
         })
         parts = [browser_svc.login_note(page, portal), *(await _deliver_files(page, context)),
-                 browser_svc.format_page(page, include_aria=interactive)]
+                 browser_svc.format_page(page)]
         return _with_picture("\n\n".join(p for p in parts if p), page)
 
 
-class BrowserActSkill(Skill):
-    name = "browser_act"
+_ACTIONS = ["goto", "click", "double_click", "click_at", "fill", "type", "select", "check",
+            "uncheck", "press", "hover", "drag", "scroll", "read", "snapshot", "wait", "wait_for",
+            "back", "forward", "reload", "new_tab", "switch_tab", "close_tab", "upload_file",
+            "screenshot", "evaluate", "resize"]
+
+
+class BrowserSkill(Skill):
+    name = "browser"
     deferred = True
     search_keywords = (
-        "click type fill form button submit navigate browser interact menu "
-        "download portal automation login student grades transcript multi-step "
-        "drag drop tab tabs dialog alert confirm prompt evaluate javascript upload "
-        "file resize viewport network console debug screenshot "
-        "tıkla doldur form indir sekme sürükle dosya yükle"
+        "browser chrome open website go to page click type fill form button submit navigate "
+        "interact menu search box download portal student automation grades transcript "
+        "multi-step drag drop tab tabs dialog alert confirm prompt evaluate javascript upload "
+        "file resize viewport network console debug screenshot control "
+        "tarayıcı siteye gir aç tıkla doldur form indir sekme sürükle dosya yükle not listesi"
     )
     read_only = False
+    memoize = False           # the same click twice is two clicks
     requires_network = True
 
     @property
     def description(self) -> str:  # type: ignore[override]
         return (
-            "Opens a URL in a fresh browser, signs in automatically if a login form appears "
-            "on one of the owner's saved portals, performs a list of steps, and returns the "
-            "page it ended on plus any file the site downloaded. Use it when reading is not "
-            "enough: working through a portal's menus, submitting a search form, opening a "
-            "grade or transcript page that has no address of its own, or getting a PDF the "
-            "site only hands out after a click. Do NOT use it to read a page you could simply "
-            "open (browse_page), and never to type a password — logins happen by themselves. "
-            "EVERY CALL STARTS FRESH FROM `url`: nothing carries over between calls. So send "
-            "the whole path each time; to go one step deeper, re-send the same steps plus the "
-            "next one and the browser replays them. Target elements by the refs the last "
-            "result listed under 'Elements' (e.g. {\"action\":\"click\",\"target\":\"e12\"}); "
-            "a ref belongs to the exact path that produced it, so replaying that path makes it "
-            "line up again. Playwright selectors (text=Not Listesi, #btnAra) also work. If a "
-            "step fails, the result shows the page where it stopped with fresh refs. Menus "
-            "often need a category clicked before its item appears (two clicks). Step "
-            "vocabulary: goto, click, fill, type (real keystrokes, for autocomplete and date "
-            "pickers), select, check, press, hover, drag (value = destination ref), scroll, "
-            "resize ('390x844'), wait (ms), wait_for, back, screenshot, evaluate (runs JS; "
-            "never use it to read a password field), upload_file (value = the filename of a "
-            "file Igor already has), new_tab / switch_tab / close_tab (value = tab index). "
-            "Dialogs are dismissed unless dialog_policy='accept'. Returns the steps performed, "
-            "the step that failed and why, whether it signed in, the resulting page with its "
-            "elements, open tabs, console errors, dialogs, and downloads, which are delivered "
-            "to the owner as files."
+            "Your own Chrome. It has one window for this conversation, and the window stays open: "
+            "every call continues on the page exactly as the last call left it, so never repeat "
+            "earlier steps. Use it to work a site the way a person does — open it, look, click "
+            "through menus, search, fill in forms, switch tabs, get files. Do NOT use it to "
+            "merely read an article or an API (fetch, browse_page). Each result shows the page as "
+            "an element tree with refs; act on an element by its ref, e.g. "
+            "{\"action\":\"click\",\"target\":\"e12\"}. Refs come from the newest result; "
+            "after a page changes, use the new ones. Send one action when you need to see what "
+            "happens, or several when you already know them (fill, fill, click). Actions run in "
+            "order and stop at the first failure. Send an empty list to look at the page again. "
+            "On the owner's saved portals, just open the page you need and carry on: login "
+            "forms are filled in for you. There is no login step, so never look for one, never "
+            "type or ask for a password, and don't comment on being signed in; talk about it only "
+            "if a result says a login failed. Unless the owner asked for exactly that, check with "
+            "him before an action that submits, sends, buys or deletes something for real. "
+            "Actions: goto (target = URL), click, double_click, click_at (value 'x,y' from a "
+            "screenshot, for canvases and maps), fill, type (real keystrokes, for autocomplete "
+            "and date pickers), select, check, uncheck, press (value = key), hover, drag (value = "
+            "destination ref), scroll, read (the plain text of the page or of a ref; value = "
+            "offset to continue from), snapshot (target = a ref, to see inside one part of a big "
+            "page), wait (ms), wait_for, back, forward, reload, new_tab, switch_tab, close_tab, "
+            "upload_file (value = the name of a file already produced or received here), "
+            "screenshot (sends the owner a picture as a file; to look yourself, set "
+            "screenshot=true), evaluate (JavaScript), resize. Files the site hands over are "
+            "delivered to the owner. Returns the page as it now is, plus tabs, dialogs, and why "
+            "an action failed."
             + _portal_hint()
         )
 
     input_schema = {
         "type": "object",
         "properties": {
-            "url": {"type": "string", "description": "Where every call starts. Full URL."},
-            "steps": {
+            "actions": {
                 "type": "array",
-                "description": "Up to 40 steps, in order, stopping at the first failure.",
+                "description": "What to do, in order. At most 40. Empty = look at the current page.",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "action": {
-                            "type": "string",
-                            "enum": ["goto", "click", "fill", "type", "select", "check",
-                                     "press", "hover", "drag", "scroll", "resize", "wait",
-                                     "wait_for", "back", "screenshot", "evaluate",
-                                     "upload_file", "new_tab", "switch_tab", "close_tab"],
-                        },
+                        "action": {"type": "string", "enum": _ACTIONS},
                         "target": {
                             "type": "string",
                             "description": (
-                                "The element's ref from the last result (e12), or a "
-                                "Playwright selector. The URL for goto/new_tab."
+                                "The element's ref from the newest result (e12), or a Playwright "
+                                "selector such as text=Not Listesi. The URL for goto and new_tab."
                             ),
                         },
                         "value": {
                             "type": "string",
                             "description": (
                                 "Text for fill/type, option for select, key for press, "
-                                "destination ref for drag, '390x844' for resize, ms for wait, "
-                                "JS for evaluate, filename for upload_file, tab index for "
-                                "switch_tab/close_tab, 'full' for a full-page screenshot. "
-                                "Never a password."
+                                "destination ref for drag, 'x,y' for click_at, pixels for scroll, "
+                                "offset for read, ms for wait, tab index for switch_tab/close_tab, "
+                                "filename for upload_file, JS for evaluate, '390x844' for resize, "
+                                "'full' for a full-page screenshot. Never a password."
                             ),
                         },
                     },
                     "required": ["action"],
                 },
             },
-            "wait_for": {
-                "type": "string",
-                "description": "Optional element (ref or selector) to wait for after the last step.",
-            },
+            "screenshot": _SCREENSHOT_ARG,
             "dialog_policy": {
                 "type": "string",
                 "enum": ["dismiss", "accept"],
                 "description": (
-                    "How to answer an alert/confirm/prompt. Default 'dismiss' — never silently "
-                    "confirms something destructive."
+                    "How to answer an alert/confirm/prompt that these actions raise. Default "
+                    "'dismiss' — never silently confirms something destructive."
                 ),
             },
             "dialog_text": {"type": "string", "description": "Text for a prompt() when accepting."},
@@ -293,91 +264,74 @@ class BrowserActSkill(Skill):
                 "description": "Add recent network requests — for a click that silently did nothing.",
                 "default": False,
             },
-            "screenshot": _SCREENSHOT_ARG,
-            "portal": _PORTAL_ARG,
         },
-        "required": ["url", "steps"],
+        "required": ["actions"],
     }
 
     async def execute(self, args: dict, context: AgentContext) -> str:
-        url = _normalize(args.get("url"))
-        if not url:
-            return "No URL given — every browser_act call starts from a URL."
-        steps = args.get("steps") or []
-        if not isinstance(steps, list):
-            return "steps must be a list."
-        portal, refusal = browser_svc.portal_for(url, context.agent_id, args.get("portal") or None)
-        if refusal:
-            return refusal
+        actions = args.get("actions") or []
+        if not isinstance(actions, list) or not all(isinstance(a, dict) for a in actions):
+            return "actions must be a list of {action, target, value} objects."
 
-        # upload_file names a file Igor already has; resolve and read it here so
-        # the model's only handle on an upload is a known filename, never a path.
         files: dict[str, str] = {}
-        for step in steps:
-            if not isinstance(step, dict) or (step.get("action") or "").lower() != "upload_file":
-                continue
-            name = str(step.get("value") or "").strip()
-            if not name or name in files:
-                continue
-            from app.core.files import safe_output_path
-
-            path = safe_output_path(name)
-            if not path or not path.exists():
-                return (f"upload_file names '{name}', but no such file is known to me. It has "
-                        f"to be something already generated or downloaded, not a path.")
-            try:
-                data = path.read_bytes()
-            except OSError as e:
-                return f"Could not read '{name}' to upload it: {e}"
-            if len(data) > 15 * 1024 * 1024:
-                return f"'{name}' is over the 15MB upload cap."
-            files[name] = base64.b64encode(data).decode()
+        sent = []
+        for action in (dict(a) for a in actions):
+            kind = (action.get("action") or "").lower()
+            if kind in ("goto", "new_tab") and (action.get("target") or action.get("value")):
+                action["target"] = _normalize(action.get("target") or action.get("value"))
+                _, refusal = browser_svc.portal_for(action["target"], context.agent_id)
+                if refusal:
+                    return refusal
+            if kind == "upload_file":
+                name = str(action.get("value") or "").strip()
+                data = _known_file(name)
+                if isinstance(data, str):
+                    return data
+                files[name] = base64.b64encode(data).decode()
+            sent.append(action)
 
         try:
-            result = await browser_svc.browse(
-                url, steps=steps, portal=portal, aria=True,
-                wait_for=args.get("wait_for") or None, files=files or None,
+            result = await browser_svc.drive(
+                context.agent_id, str(context.session_id or context.request_id), sent,
+                files=files or None,
                 dialog_policy=args.get("dialog_policy") or None,
                 dialog_text=args.get("dialog_text") or None,
-                include_network=bool(args.get("include_network")),
                 screenshot=bool(args.get("screenshot")),
+                include_network=bool(args.get("include_network")),
             )
         except browser_svc.BrowserUnavailable as e:
             return str(e)
         if result.get("error"):
-            return f"The browser could not load that page: {result['error']}"
+            return f"The browser could not do that: {result['error']}"
 
-        lines = [browser_svc.login_note(result, portal)]
-        if result.get("performed"):
-            lines.append("Performed:\n" + "\n".join(f"  {i+1}. {s}"
-                                                    for i, s in enumerate(result["performed"])))
-        if result.get("failed"):
-            lines.append(f"STOPPED at: {result['failed']}\nThe page below is where it stopped; "
-                         f"its elements carry fresh refs for this same path.")
-        tabs = result.get("tabs") or []
-        if len(tabs) > 1:
-            lines.append(f"{len(tabs)} tabs open (active: {result.get('active_tab')}):\n"
-                         + "\n".join(f"  {t['index']}: {t.get('title') or t.get('url')}"
-                                     for t in tabs))
-        if result.get("dialogs"):
-            lines.append("Dialog(s) seen: " + "; ".join(
-                f"{d.get('type')}: {d.get('message')}" for d in result["dialogs"]))
-        if result.get("console_errors"):
-            lines.append("Page console errors: " + "; ".join(result["console_errors"]))
-        if result.get("network"):
-            lines.append("Recent network:\n" + "\n".join(
-                f"  {n.get('method')} {n.get('status')} {n.get('url')}" for n in result["network"]))
-        lines.extend(await _deliver_files(result, context))
-
-        logger.info("browser_act", extra={
-            "request_id": context.request_id, "url": url, "steps": len(steps),
+        logger.info("browser", extra={
+            "request_id": context.request_id, "url": result.get("url"), "actions": len(sent),
             "failed": bool(result.get("failed")), "login": (result.get("login") or {}).get("ok"),
         })
-        lines.append(browser_svc.format_page(result, include_aria=True))
+        lines = [*(await _deliver_files(result, context)),
+                 browser_svc.format_window(result, requested=len(sent))]
         return _with_picture("\n\n".join(p for p in lines if p), result)
 
 
-BROWSER_SKILLS = (BrowsePageSkill, BrowserActSkill)
+def _known_file(name: str) -> bytes | str:
+    """The bytes of a file Igor already has, or a sentence saying why not. A
+    known filename is the model's only handle on an upload, never a path."""
+    from app.core.files import safe_output_path
+
+    path = safe_output_path(name) if name else None
+    if not path or not path.exists():
+        return (f"upload_file names '{name}', but no such file is known to me. It has "
+                f"to be something already generated or downloaded, not a path.")
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        return f"Could not read '{name}' to upload it: {e}"
+    if len(data) > 15 * 1024 * 1024:
+        return f"'{name}' is over the 15MB upload cap."
+    return data
+
+
+BROWSER_SKILLS = (BrowsePageSkill, BrowserSkill)
 
 
 def browser_available() -> bool:

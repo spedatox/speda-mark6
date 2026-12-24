@@ -31,7 +31,7 @@ from forge.runtime import ExecutionSpec, execute
 from forge.workshop import Workshop
 
 
-IGNORED = {".git", ".forge", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
+IGNORED = {".git", ".forge", ".autobot-cache", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
 
 
 def inventory(root):
@@ -81,7 +81,11 @@ async def revision_of(path, *, tolerant=False):
     try:
         return (await asyncio.to_thread(inventory, path))[0]
     except CoordinationError as exc:
-        if tolerant and exc.code in {"linked_workspace", "snapshot_limit"}:
+        if tolerant and exc.code in {"linked_workspace", "snapshot_limit", "workspace_escape"}:
+            return "unindexed"
+        raise
+    except OSError:
+        if tolerant:  # a build still writing or removing files behind the walk
             return "unindexed"
         raise
 
@@ -651,6 +655,8 @@ class Projects:
                 task_role="worker", effective_policy=replace(effective, fallbacks=()), room_id=room.id,
                 run_id=run.id, step_id=task.id, project_id=project.id, coordination=self.coordinator,
                 budget_handle=self.coordinator.budget, output_token_cap=policy_data["output_tokens"])
+            if office:
+                ctx.extra["office_round"] = True
             if protocol:
                 ctx.extra["incident_worker_role"] = task.role
                 incident = protocol.begin(ctx)
@@ -699,12 +705,16 @@ class Projects:
                     'and any AGENTS.md files between the root and the file being changed. Preserve existing work.', workspace=target,
                 model_ref=ctx.model, max_iterations=office['steps'] if office else min(30, worker.max_iterations),
                 timeout_s=office['command_seconds'] if office else 120,
-                allow_network=cell_network(self.settings, worker, office), cell_backend="docker", cell_image=image)
+                allow_network=cell_network(self.settings, worker, office), cell_backend="docker", cell_image=image,
+                **({"cpus": office.get("cpus", 2.0), "memory_mb": office.get("memory_mb", 2560),
+                    "pids_limit": office.get("pids", 1024)} if office else {}))
             runtime_settings = ForgeSettings(workspace_root=self.state, cell_backend="docker", retry_attempts=0,
                 max_tokens=ctx.output_token_cap)
             async with asyncio.timeout(run_timeout(run)):
                 from app.services.task_inbox import TaskInbox
                 kwargs = {"inbox": TaskInbox(ctx, self.sessions)} if self.executor is execute else {}
+                if office and self.executor is execute:
+                    kwargs["handoff"] = handoff  # this folder's claim is held above, for the whole round
                 if protocol and self.executor is execute:
                     from app.services.forge_adapter import ForgeIncidentProvider
                     from forge.warden.toolsource import BuiltinToolProvider

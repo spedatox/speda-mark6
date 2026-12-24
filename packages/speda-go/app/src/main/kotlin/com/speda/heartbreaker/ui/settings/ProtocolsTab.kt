@@ -102,9 +102,6 @@ fun ProtocolsTab(
     // Lockdown engage — inline, never a nested modal (same rule as the rest of
     // this pane). The passphrase never touches the transcript or a log line.
     var engaging by remember { mutableStateOf(false) }
-    var passphrase by remember { mutableStateOf("") }
-    var authBusy by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
 
     suspend fun refresh() {
         lockdown = graph.api.fetchLockdown(config)
@@ -143,8 +140,8 @@ fun ProtocolsTab(
             desc = when {
                 lock == null -> ""
                 !lock.reachable -> p.unreachableHint
-                !lock.enabled -> p.lockdownDisabled
-                lock.engaged -> p.portsSealed
+                !lock.enabled -> lock.report ?: p.lockdownDisabled
+                lock.engaged -> listOfNotNull(p.portsSealed, lock.until?.let { p.liftsItself(liftTime(it)) }).joinToString(" ")
                 else -> p.acceptingNormally
             },
         ) {
@@ -159,9 +156,9 @@ fun ProtocolsTab(
                     onClick = {
                         busy = true
                         scope.launch {
-                            graph.api.standDownLockdown(config)
+                            val lifted = graph.api.standDownLockdown(config) != null
                             refresh()
-                            note = p.containmentStoodDown
+                            note = if (lifted) p.containmentStoodDown else p.standDownFailed
                             busy = false
                         }
                     },
@@ -171,7 +168,7 @@ fun ProtocolsTab(
             } else if (lock != null && lock.reachable && lock.enabled) {
                 SettingsButton(
                     p.engage,
-                    onClick = { engaging = true; authError = null; passphrase = "" },
+                    onClick = { engaging = true },
                     enabled = !engaging,
                     tint = palette.red,
                 )
@@ -189,44 +186,10 @@ fun ProtocolsTab(
         if (engaging) {
             Spacer(Modifier.height(10.dp))
             Panel {
-                HbText(p.engagePassphraseHint, style = HbType.readout.copy(fontSize = 11.5.sp), color = palette.textFaint)
-                Spacer(Modifier.height(10.dp))
-                GlassField(
-                    passphrase,
-                    { passphrase = it; authError = null },
-                    placeholder = p.passphrasePlaceholder,
-                    singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                )
-                authError?.let {
-                    Spacer(Modifier.height(8.dp))
-                    HbText(it, style = HbType.readout.copy(fontSize = 11.sp), color = palette.red)
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsButton(
-                        if (authBusy) p.authorizing else p.authorize,
-                        enabled = !authBusy && passphrase.isNotBlank(),
-                        tint = palette.red,
-                        onClick = {
-                            authBusy = true
-                            authError = null
-                            scope.launch {
-                                val ok = graph.api.engageLockdown(config, passphrase.trim())
-                                authBusy = false
-                                if (ok) {
-                                    engaging = false
-                                    passphrase = ""
-                                    note = p.containmentEngaged
-                                    refresh()
-                                } else {
-                                    authError = p.authorizationFailed
-                                    passphrase = ""
-                                }
-                            }
-                        },
-                    )
-                    SettingsButton(t.common.cancel, onClick = { engaging = false; passphrase = "" }, tint = palette.textDim)
+                LockdownPassphrase(config, graph.api, onCancel = { engaging = false }) {
+                    engaging = false
+                    note = p.containmentEngaged
+                    scope.launch { refresh() }
                 }
             }
         }
@@ -269,7 +232,7 @@ fun ProtocolsTab(
                     "${fmt(boat.readings.memPct)}%  ·  ${fmt(boat.readings.memAvailableGb)} GB",
                     levelColor(boat.byResource["memory"], palette.textFaint),
                 )
-                ReadoutLine("docker reclaimable", "${fmt(boat.readings.dockerReclaimableGb)} GB",
+                ReadoutLine("docker reclaimable", boat.readings.dockerReclaimableGb?.let { "${fmt(it)} GB" } ?: "—",
                     palette.textFaint)
             }
         }

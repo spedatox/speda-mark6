@@ -232,7 +232,6 @@ fun ConnectionsTab(config: AppConfig, graph: AppGraph) {
                         portal = p,
                         canLogin = browser.status == "ok",
                         onLogin = { scope.launch { api.portalLogin(config, p.name); reloadPortals() } },
-                        onForget = { scope.launch { api.portalForget(config, p.name); reloadPortals() } },
                         onDelete = { scope.launch { api.deletePortal(config, p.name); reloadPortals() } },
                     )
                 }
@@ -395,27 +394,21 @@ private fun PortalRow(
     portal: Portal,
     canLogin: Boolean,
     onLogin: () -> Unit,
-    onForget: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val palette = LocalHbPalette.current
     val t = LocalStrings.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatusDot(ok = portal.session == true, warnColor = palette.textFaint)
         Column(Modifier.weight(1f)) {
             HbText(portal.label.ifEmpty { portal.name }, style = HbType.read.copy(fontSize = 13.5.sp), color = palette.text, maxLines = 1)
             HbText(
-                if (portal.session == true) t.settingsConnections.hasSession else t.settingsConnections.noSession,
+                portal.username,
                 style = HbType.readout.copy(fontSize = 10.sp),
                 color = palette.textFaint,
                 maxLines = 1,
             )
         }
-        if (portal.session == true) {
-            SettingsButton(t.settingsConnections.forgetSession, onClick = onForget, tint = palette.textDim)
-        } else {
-            SettingsButton(t.settingsConnections.signIn, enabled = canLogin, onClick = onLogin)
-        }
+        SettingsButton(t.settingsConnections.testPortal, enabled = canLogin, onClick = onLogin)
         SettingsButton(t.common.delete, onClick = onDelete, tint = palette.red)
     }
 }

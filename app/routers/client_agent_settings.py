@@ -13,26 +13,62 @@ class GroupMode(BaseModel):
     engaged: bool
     passphrase: str | None = Field(default=None, max_length=1024)
     platform: str | None = Field(default=None, max_length=32)
+    objective: str = Field(default='', max_length=300)
 
 
 @router.get('/house-party')
 async def group_mode():
-    from app.core.runtime_state import get_house_party
-    return {'engaged': get_house_party()}
+    from app.core.runtime_state import get_house_party_state
+    state = get_house_party_state()
+    return {'engaged': state['engaged'], 'objective': state['objective']}
 
 
 @router.post('/house-party')
 async def set_group_mode(body: GroupMode):
-    import hmac
-    from app.config import settings
     from app.core.runtime_state import set_house_party
+    from app.services.lockdown import authorised
     if body.engaged:
         if (body.platform or '').lower().strip() not in {'desktop', 'web'}:
             raise HTTPException(409, 'House Party can be engaged from the desktop app or web app.')
-        expected, supplied = settings.house_party_passphrase.strip(), (body.passphrase or '').strip()
-        if not supplied or not expected or not hmac.compare_digest(supplied, expected):
+        if not authorised(body.passphrase):
             raise HTTPException(403, 'Invalid authorization passphrase.')
-    return {'engaged': set_house_party(body.engaged)}
+    return {'engaged': set_house_party(body.engaged, body.objective)}
+
+
+class Containment(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    engaged: bool
+    passphrase: str | None = Field(default=None, max_length=1024)
+    hours: float | None = Field(default=None, ge=0.25, le=168)
+
+
+@router.get('/lockdown')
+async def lockdown_state():
+    from app.services import lockdown
+    try:
+        return await lockdown.status()
+    except lockdown.LockdownUnavailable as exc:
+        # Never an all-clear: the clients keep their last confirmed state on an error.
+        raise HTTPException(503, str(exc)) from None
+
+
+@router.post('/lockdown')
+async def set_lockdown(body: Containment):
+    from app.config import settings
+    from app.services import lockdown
+    if body.engaged:
+        if not settings.lockdown_protocol_enabled:
+            raise HTTPException(409, "Lockdown is switched off in this server's settings.")
+        if not lockdown.authorised(body.passphrase):
+            raise HTTPException(403, 'Invalid authorization passphrase.')
+        result = await lockdown.engage(body.hours)
+    else:
+        # The way out needs no passphrase, so a lockdown can never outlive the owner's ability to end it.
+        result = await lockdown.lift()
+    if result.get('status') != 'ok':
+        raise HTTPException(409, lockdown.report(result))
+    return {'engaged': result['engaged'], 'until': result.get('until'), 'rules': result.get('rules', {}),
+            'report': lockdown.report(result)}
 
 
 class AgentModel(BaseModel):

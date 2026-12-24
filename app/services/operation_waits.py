@@ -55,6 +55,7 @@ class OperationWaits:
         snapshot = dict(messages=messages, iterations=iterations, continuations=continuations,
             cursor=cursor, prior_results=list(prior_results), schemas=self.c.orchestrator._registry.list_tools(context),
             model_call_index=context.model_call_index, loaded_tools=sorted(context.extra.get('loaded_tools', [])),
+            tool_order=list(context.extra.get('tool_order', ())),
             produced_files=context.extra.get('produced_files', []), display_tools=context.extra.get('display_tools', []),
             partial_text=context.extra.get('operation_partial_text', ''), model=context.model,
             material_findings=context.extra.get('material_findings', []),
@@ -321,7 +322,8 @@ class OperationWaits:
                 raise ProviderError('resume_provider_changed', 'Saved continuation requires its original provider route')
             context.extra['operation_boundary'] = saved
             context.model_call_index = saved['model_call_index']
-            context.extra.update(loaded_tools=set(saved['loaded_tools']), produced_files=saved['produced_files'],
+            context.extra.update(loaded_tools=set(saved['loaded_tools']),
+                tool_order=list(saved.get('tool_order', ())), produced_files=saved['produced_files'],
                 display_tools=saved['display_tools'], operation_partial_text=saved['partial_text'],
                 material_findings=saved.get('material_findings', []))
             if self.c.orchestrator._registry.list_tools(context) != saved['schemas']:

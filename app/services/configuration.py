@@ -23,7 +23,7 @@ def _config_value(value):
 # built from them at startup: a save takes effect in this process at once. The
 # reply language is the client's language switch, so a restart gate made agents
 # answer in the language the switch had before.
-LIVE_KEYS=frozenset({'agent_language'})
+LIVE_KEYS=frozenset({'agent_language','dead_zone_mode'})
 
 
 class Configuration:

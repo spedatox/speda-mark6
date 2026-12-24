@@ -160,10 +160,22 @@ class Settings(BaseSettings):
     optimus_github_org: str = Field(default='', description="Optimus's own GitHub organization. Apps he builds from scratch get a repository there, and he pushes to those directly instead of opening pull requests. Install the Optimus GitHub App on it with Administration write.")
     optimus_office_cell_network: bool = Field(default=True, description='Office worker Cells reach the internet for package installs and documentation. No credential is ever inside a Cell; pushes go through the backend.')
     decepticon_cell_network: bool = Field(default=True, description='Decepticon (security) Cells reach the internet for tool installs, advisories and authorized external checks. No credential is ever inside a Cell.')
-    optimus_office_round_minutes: int = Field(default=60, ge=5, le=360, description='Wall-clock limit of one background office round.')
-    optimus_office_round_steps: int = Field(default=80, ge=10, le=300, description='Worker steps (model turns) in one office round.')
+    optimus_office_round_minutes: int = Field(default=120, ge=5, le=360, description='Wall-clock limit of one background office round.')
+    optimus_office_round_steps: int = Field(default=200, ge=10, le=500, description='Worker steps (model turns) in one office round.')
     optimus_office_command_seconds: int = Field(default=600, ge=60, le=600, description='Longest single command an office worker may run (installs, builds, test suites).')
     optimus_office_max_rounds: int = Field(default=20, ge=1, le=200, description='Rounds Optimus may chain on one job by himself before he checks with the owner. A runaway guard, not a budget.')
+
+    optimus_office_cell_memory_mb: int = Field(default=2560, ge=512, le=65536, description='Memory ceiling of an office worker Cell. Type checkers, bundlers and test suites need more than the 1 GB default of other Cells.')
+    optimus_office_cell_cpus: float = Field(default=2.0, ge=0.5, le=64, description='CPU cores an office worker Cell may use.')
+    optimus_office_cell_pids: int = Field(default=1024, ge=128, le=32768, description='Process limit of an office worker Cell; parallel builds and browsers start hundreds.')
+    optimus_hands_minutes: int = Field(default=60, ge=5, le=360, description='How long a chat turn may continue after each of Optimus\'s own hands-on coding steps; ordinary turns keep the normal limit.')
+    optimus_hands_steps: int = Field(default=150, ge=30, le=500, description='Tool steps a turn may take once Optimus works hands-on in a repository folder.')
+    optimus_review_minutes: int = Field(default=20, ge=2, le=120, description='Wall-clock limit of one second opinion.')
+    optimus_ci_watch_enabled: bool = Field(default=True, description='After publishing, wait for CI on that commit and give Optimus the result, with the failing logs.')
+    optimus_ci_watch_minutes: int = Field(default=90, ge=5, le=720, description='How long to wait for CI on one commit before telling Optimus it is still unfinished.')
+    optimus_ci_poll_seconds: float = Field(default=30, ge=0.01, le=600, description='Seconds between CI status reads.')
+    optimus_ci_grace_seconds: float = Field(default=180, ge=0, le=3600, description='How long CI may take to appear on a commit before it counts as having none.')
+    optimus_ci_fix_attempts: int = Field(default=3, ge=1, le=20, description='Failed CI commits in a row Optimus may answer with another round before he asks the owner.')
 
     # Auth
     speda_api_key: str = "dev-key"
@@ -179,6 +191,8 @@ class Settings(BaseSettings):
     cors_allowed_origins: str = ""
     fcm_credentials_file: str = ""
     fcm_project_id: str = ""
+    agent_calls_quiet_start: int = Field(default=23, ge=0, le=23, description="Hour (owner time zone) from which background work may not ring the owner's phone unless the call is critical. Same value as the end hour turns quiet hours off. Applies on restart.")
+    agent_calls_quiet_end: int = Field(default=8, ge=0, le=23, description="Hour (owner time zone) at which quiet hours for agent calls end. Applies on restart.")
     google_maps_api_key: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
@@ -232,6 +246,15 @@ class Settings(BaseSettings):
     lifeboat_disk_critical_pct: float = 95.0
     lifeboat_memory_watch_pct: float = 90.0
     lifeboat_memory_critical_pct: float = 97.0
+
+    lifeboat_auto_reclaim: bool = Field(default=True, description="Let the Lifeboat watch clear garbage by itself when the host is critically full: build cache, stopped one-off containers, dangling images, old logs and expired outputs.")
+
+    # Lockdown Protocol: inbound containment. Engaging always needs the passphrase and always ends by itself.
+    lockdown_protocol_enabled: bool = True
+    lockdown_hours: float = Field(default=24, ge=0.25, le=168, description="How long a lockdown lasts before the server lifts it by itself.")
+
+    # Dead Zone Protocol: what to do when the server has no internet connection.
+    dead_zone_mode: str = Field(default="auto", pattern="^(auto|on|off)$", description="auto checks the connection; on forces offline work; off disables it. Applies on save.")
 
     # MCP API keys (optional — servers degrade gracefully if missing)
     notion_api_key: str = ""

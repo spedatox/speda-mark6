@@ -18,6 +18,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 
 data class QueuedCommand(val operationId: String, val tool: String, val deadline: Double)
 
@@ -113,6 +114,24 @@ class BridgeClient(
     suspend fun resolve(operationId: String): JsonObject =
         call("POST", "/device-bridge/enrollments/$enrollmentId/commands/$operationId/resolve", signed = false)
 
+    /** Download what the agent says on a claimed call. */
+    suspend fun recording(operationId: String, into: File): File = withContext(Dispatchers.IO) {
+        val url = "${apiBase.trimEnd('/')}/device-bridge/commands/$operationId/recording".toHttpUrl()
+        val request = signed(Request.Builder().url(url).header("X-API-Key", apiKey), "GET", url.encodedPath, ByteArray(0)).get().build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw BridgeHttpError(response.code, null, "HTTP ${response.code}")
+            into.outputStream().use { out -> response.body!!.byteStream().copyTo(out) }
+        }
+        into
+    }
+
+    private fun signed(builder: Request.Builder, method: String, path: String, raw: ByteArray): Request.Builder {
+        val timestamp = clock().toString()
+        return builder.header("X-Device-Enrollment", enrollmentId)
+            .header("X-Device-Timestamp", timestamp)
+            .header("X-Device-Signature", signer.sign(BridgeProtocol.signingPayload(enrollmentId, method, path, timestamp, raw)))
+    }
+
     private suspend fun call(
         method: String,
         path: String,
@@ -123,13 +142,7 @@ class BridgeClient(
         val url = ("${apiBase.trimEnd('/')}$path" + (query?.let { "?$it" } ?: "")).toHttpUrl()
         val raw = body?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
         val builder = Request.Builder().url(url).header("X-API-Key", apiKey)
-        if (signed) {
-            val timestamp = clock().toString()
-            val signature = signer.sign(BridgeProtocol.signingPayload(enrollmentId, method, url.encodedPath, timestamp, raw))
-            builder.header("X-Device-Enrollment", enrollmentId)
-                .header("X-Device-Timestamp", timestamp)
-                .header("X-Device-Signature", signature)
-        }
+        if (signed) signed(builder, method, url.encodedPath, raw)
         when (method) {
             "GET" -> builder.get()
             else -> builder.method(method, raw.toRequestBody(media))

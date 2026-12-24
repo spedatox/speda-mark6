@@ -1,6 +1,6 @@
 ---
 name: generate-document
-description: Quick, low-effort office file (PDF, DOCX, or PPTX) converted from Markdown — plain memos, notes, short briefs, exports of chat text. Not the default for documents; real decks, reports and workbooks are built with document-studio. Do not use for charts, diagrams, dashboards, or any visual output.
+description: Quick, low-effort office file (PDF, DOCX, or PPTX) converted from Markdown, only when the owner asks for quick or plain. Not the default for documents; those are built with document_studio. Do not use for charts, diagrams, dashboards, or any visual output.
 ---
 
 # generate_document
@@ -8,22 +8,23 @@ description: Quick, low-effort office file (PDF, DOCX, or PPTX) converted from M
 Generates a plain downloadable file from structured Markdown. It is the
 **low-effort path**, not the default.
 
-**Default:** any document the owner will present, send or judge by its look —
-a deck, report, proposal, one-pager, CV, letter on letterhead, workbook — is
-built from code with the `document-studio` skill. Load it with `read_skill`.
+**Default:** every other document is built from code: call `document_studio`.
 
 **Use this tool only when:**
-- the owner wants it quick or plain ("just put this in a PDF", "export these
-  notes", "a quick Word copy of that");
-- the content is already written in the chat and only needs to be a file;
-- the sandbox is unavailable.
+- the owner asks for it quick or plain ("just dump this in a PDF", "a quick
+  Word copy of that") — `reason: "owner_asked_quick_or_plain"`;
+- the sandbox is unavailable — `reason: "sandbox_unavailable"`, which is
+  checked.
+
+A request for a "nice" file, or for anything the owner will submit, send or
+present, is not quick, even when its text is already in the chat.
 
 ## When to use
 
 The user must explicitly ask for a **file** — not a visual — and it must be one
 of the low-effort cases above:
-- "put this summary in a PDF"
-- "export these notes as Word"
+- "just dump this summary in a PDF"
+- "export these notes as plain Word"
 - "a quick deck of these five points, nothing fancy"
 
 If the user wants to **see** something in chat → use `inline-rendering` instead.
@@ -90,7 +91,8 @@ own slide and a slide with too much text continues on the next.
 {
   "format": "pptx" | "docx" | "pdf",
   "title": "Document title (used as cover and filename)",
-  "content": "Full Markdown body as described above"
+  "content": "Full Markdown body as described above",
+  "reason": "owner_asked_quick_or_plain" | "sandbox_unavailable"
 }
 ```
 
@@ -102,7 +104,7 @@ a slide is overloaded or a table is unreadable, change the Markdown and call
 again without `reviewed`. When the pages are right, call again with the same
 arguments plus `"reviewed": "<review_token>"` to deliver.
 
-Anything beyond a quick, plain file belongs to `document-studio`.
+Anything beyond a quick, plain file belongs to `document_studio`.
 
 ## Signature
 

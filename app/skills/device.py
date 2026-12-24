@@ -5,8 +5,15 @@ waits briefly for the phone, then suspends and resumes when the phone reports.
 Results are device observations, not owner assertions.
 """
 import json
+import logging
+import time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from app.skills.base import Skill
+
+logger = logging.getLogger(__name__)
 
 
 class DeviceSkill(Skill):
@@ -149,3 +156,84 @@ class DeviceOpenSkill(DeviceSkill):
 CALL_LINES = {agent: f'+1202555{100 + n:04d}' for n, agent in enumerate(
     ('speda', 'ultron', 'optimus', 'scourge', 'friday', 'orion', 'sentinel', 'atomix'), 1)}
 UNLISTED_LINE = '+12025550199'
+
+
+def in_quiet_hours(hour, start, end):
+    if start == end:
+        return False
+    return start <= hour < end if start < end else hour >= start or hour < end
+
+
+class DeviceCallSkill(DeviceSkill):
+    name = 'device_call'
+    capability = 'device.call'
+    read_only = False
+    # Unclaimed until then is a definite "never rang"; the phone also stops ringing late calls itself.
+    timeout = 600
+    ring_window = 300
+    search_keywords = 'phone call ring me voice call urgent important alert notify ara beni telefon et arama acil haber ver'
+    description = (
+        "Rings the owner's phone as a real incoming call from you and speaks `message` in your own voice when they "
+        "answer. Use it when the owner asks to be called, or for something important enough that a person would "
+        "phone about it: time-critical, costly or a safety matter. Everything else belongs in a normal message, "
+        "because a phone that rings for small things stops being answered. Write the message as speech, in the "
+        "owner's language: who you are, what happened, what they need to do, in a few sentences. You may ask for a "
+        "key, such as 'press 1 to approve the reminder'; pressed keys come back in `keys`. Star replays the "
+        "message, so do not assign it. A key press is not proof of identity: never use one to authorise a payment, "
+        "a deletion or a message sent as the owner. urgency `critical` also rings during quiet hours and tries a second time if missed; "
+        "reserve it for emergencies. The result's `outcome` is answered, declined, missed or busy, with "
+        "`heard_all` telling whether they listened to the end. If the call is not answered, the same recording "
+        "goes to the owner's linked Telegram by itself, so do not send it again or call repeatedly."
+    )
+    input_schema = {'type': 'object', 'properties': {
+        'message': {'type': 'string', 'minLength': 1, 'maxLength': 900, 'description': 'What you say when they answer.'},
+        'urgency': {'type': 'string', 'enum': ['important', 'critical'], 'default': 'important'},
+        'locale': {'type': 'string', 'maxLength': 16, 'description': "Language tag of the message, e.g. tr-TR; defaults to the owner's voice language."},
+        'device': _DEVICE_ARG}, 'required': ['message'], 'additionalProperties': False}
+
+    def available(self, context):
+        # A silent run only stores its result; it never reaches out to the owner.
+        return (super().available(context) and getattr(context, 'output_mode', 'respond') != 'silent'
+                and getattr(context.coordination, 'voice', None) is not None)
+
+    @staticmethod
+    def _quiet(context, config, now=None):
+        # The owner asking for a call in the conversation is not an interruption.
+        if context.task_role != 'background':
+            return False
+        zone = ZoneInfo(config.owner_timezone)
+        return in_quiet_hours((now or datetime.now(zone)).astimezone(zone).hour,
+            config.agent_calls_quiet_start, config.agent_calls_quiet_end)
+
+    async def execute(self, args, context):
+        bridge = self._bridge(context)
+        target = self._target(bridge, args, context) if bridge else None
+        if target is None:
+            return json.dumps({'status': 'unavailable', 'code': 'no_capable_phone',
+                'message': 'No enabled phone currently accepts calls from agents.'})
+        from app.config import settings
+        from app.schemas.llm import ProviderError
+        from app.schemas.voice import SpeakRequest
+        from app.services.coordination_budget import CoordinationError
+        from app.services.device_bridge import call_speech_scope
+        urgency = args.get('urgency') or 'important'
+        if urgency != 'critical' and self._quiet(context, settings):
+            return json.dumps({'status': 'denied', 'code': 'quiet_hours',
+                'message': 'It is quiet hours for the owner, so the phone was not rung. Send a normal message instead.'})
+        executor = bridge.executor(target)
+        operation_id = executor.identity(args, context)
+        message, locale = args['message'].strip(), args.get('locale')
+        try:
+            # One paid recording per call. The Telegram copy of an unanswered call reuses it.
+            speech = await context.coordination.voice.speak(context.user_id, SpeakRequest(text=message,
+                agent_id=context.agent_id, locale=locale), cache_scope=call_speech_scope(operation_id))
+        except (CoordinationError, ProviderError, ValueError, OSError) as exc:
+            logger.warning('agent_call_speech_failed', extra={'agent': context.agent_id, 'code': getattr(exc, 'code', type(exc).__name__)})
+            return json.dumps({'status': 'failed', 'code': 'voice_unavailable',
+                'message': 'The spoken message could not be recorded, so the phone was not rung. Tell the owner in text.'})
+        profile = context.persona_snapshot if isinstance(getattr(context, 'persona_snapshot', None), dict) else {}
+        return await context.coordination.operation_waits.submit({'tool': self.name, 'timeout': self.timeout, 'arguments': {
+            'call_id': operation_id, 'agent': context.agent_id, 'caller': profile.get('name') or context.agent_id.upper(),
+            'number': CALL_LINES.get(context.agent_id, UNLISTED_LINE), 'clip': Path(speech['path']).name,
+            'message': message, 'locale': locale, 'urgency': urgency,
+            'ring_before': int(time.time()) + self.ring_window}}, context, executor=executor)

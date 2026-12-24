@@ -19,7 +19,7 @@ const en = load('lib/i18n/en.ts').default, tr = load('lib/i18n/tr.ts').default
 const event = (sequence, kind, payload = {}) => ({ schema_version: 1, room_id: 'room', sequence, run_id: 'run',
   step_id: 'step', speaker: 'orion', kind, payload, created_at: '2026-12-24T09:00:00Z' })
 const play = events => events.reduce((rows, item) => foldRoomMessages(rows, item, '', 1), [])
-const STATES = ['waiting', 'push_failed', 'done', 'declined', 'not_reached', 'withdrawn', 'timed_out', 'failed', 'unknown']
+const STATES = ['waiting', 'push_failed', 'done', 'declined', 'missed', 'not_reached', 'withdrawn', 'timed_out', 'failed', 'unknown']
 
 test('every phone state is written in both languages', () => {
   for (const dict of [en, tr]) assert.deepEqual(Object.keys(dict.phoneBridge.states).sort(), [...STATES].sort())

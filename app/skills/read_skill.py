@@ -37,7 +37,7 @@ class ReadSkillSkill(Skill):
                 "type": "string",
                 "description": (
                     "Name of the skill to load, exactly as listed in the skills manifest "
-                    "(e.g. 'inline-rendering', 'generate-document', 'system-info')."
+                    "(e.g. 'inline-rendering', 'document-studio', 'system-info')."
                 ),
             }
         },

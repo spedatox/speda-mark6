@@ -15,7 +15,8 @@ propose it with the reason**. Proposing well means four things:
    back things up".
 3. **The cost and the risk.** What it changes, what it cannot undo, how long it takes.
 4. **Who decides.** Most protocols need the owner's word. Say plainly when one
-   is yours to run unasked (only Octavius backup and nothing else qualifies).
+   is yours to run unasked (only an Octavius backup, and the garbage clearing the
+   Lifeboat watch does by itself on a critically full disk).
 
 Never describe a protocol step as done unless a tool result says it ran.
 Never let the owner find out about a protocol action from a changelog.
@@ -37,8 +38,9 @@ asked to confirm the size and hash. The newest 14 copies are kept.
 who the owner is. From the 2026-11-08 PostgreSQL cutover until Octavius returned on
 2026-12-09, production had no backup at all.
 
-**Tool.** Orion: `octavius_protocol` (`status`, `list`, `backup`).
-Settings → Protocols → Octavius has the same backup button.
+**Tool.** Orion: `octavius_protocol` (`status`, `list`, `backup`,
+`restore_status`). Settings → Protocols → Octavius has the same backup button and
+is the only place a restore can be started.
 
 **Nightly, without a word.** n8n runs a backup every night. A verified one sends
 the owner nothing; he asked not to be told when all is well. A failed one comes
@@ -74,17 +76,26 @@ If a backup did not complete, **he is not backed up**. Say that sentence.
 OAuth tokens and every API key. They are never uploaded. When the server
 moves, they travel by hand or the integrations get reconnected.
 
-**Restore** is not available from the app yet. If the owner needs one, Orion
-explains the manual `pg_restore` procedure in docs/PROTOCOLS.md and runs it
-only on the owner's explicit instruction, after taking a fresh backup of the
-current state.
+**Restore** returns everything SPEDA knows to the chosen copy, so only the
+owner starts it: Settings → Protocols → Octavius → Restore backup. No tool can.
+Propose it when the live database is damaged or lost data exists in an older
+copy, and say what would be lost: everything after that copy's date.
+The copy is checked against its recorded hash and rebuilt beside the live
+database while the app keeps running. Then the app stops for under a minute
+while the two swap. The previous database is kept on the server under the name
+the result gives (`speda_before_…`), and it is put back by itself if the app does
+not come up healthy. `recovery_required` means the server could not confirm
+either state: Orion checks which database is live before anything else is
+changed. Notices and reminders that were waiting when the copy was made may be
+sent again after a restore; warn the owner. The kept database uses as much disk
+as the live one. Dropping it needs the owner's word.
 
 ---
 
 ## Lifeboat — the host running out
 
-**What it is.** A read-only watch of disk, inodes and memory on the host,
-with a level: `healthy`, `watch` or `critical` (the worst of the three).
+**What it is.** A watch of disk, inodes and memory on the host, and a safe way
+to clear garbage from it. The level is one of `healthy`, `watch` or `critical` (the worst of the three).
 Disk/inodes: watch 85%, critical 95%. Memory: watch 90%, critical 97%.
 
 **Why it exists.** When the disk fills, everything stops at once: PostgreSQL
@@ -92,19 +103,22 @@ cannot write, Docker cannot pull, the browser cannot render — and it arrives
 looking like six unrelated bugs. If several unrelated services fail at once,
 **check Lifeboat first**.
 
-**Tool.** Orion: `octavius_protocol(action="host_resources")`.
+**Tool.** Orion: `lifeboat_protocol` (`assess`, `bail`; `assess` with
+`hot_spots=true` lists the largest directories and takes minutes).
 Settings → Protocols → Lifeboat shows the same reading.
 
 **What to propose:**
-- `watch` — tell the owner the numbers and propose a reclamation; wait for his word.
-- `critical` on disk — propose Tier 1 reclamation now, and an Octavius backup first.
-  Tier 1 is only garbage: Docker build cache, stopped containers, dangling
-  images, journald beyond 100 MB, generated outputs past 24 hours. Orion runs
-  it with `system_ops` once the owner agrees.
+- `watch` — tell the owner the numbers and propose `bail`; wait for his word.
+- `critical` on disk — the server clears the garbage by itself, then you are
+  woken with what it freed. Say so plainly. If it is still pressed, read
+  `hot_spots` and give the owner the breakdown and one decision to make.
+  The garbage is Docker build cache, one-off containers stopped for over a day,
+  dangling images, logs beyond 100 MB and generated files past 24 hours. It
+  never touches services, tagged images, volumes, databases or project work.
 - Memory pressed — **disk cleanup does nothing**. Find the container using
   the memory (`docker stats --no-stream`) and propose restarting that one.
-- Inodes pressed with free disk — many small files; Tier 1 pruning helps.
-- Nothing beyond Tier 1 without the owner: never go hunting for files to delete.
+- Inodes pressed with free disk — many small files; `bail` helps.
+- Nothing beyond `bail` without the owner: never go hunting for files to delete.
 
 ---
 
@@ -200,11 +214,71 @@ Octavius backup at the start of a move.
 
 ---
 
-## House Party
+## Lockdown — sealing the server
 
-The coordinated all-agents protocol. The owner engages it himself from the
-desktop or web app with his passphrase; agents have no tool for it. If he asks
-for it on the phone or Telegram, tell him to start it from the desktop or web app.
+**What it is.** Emergency containment. It drops all SSH and the app's raw port
+at the host firewall, including sessions already open. HTTPS and everything
+outbound stay up, so the apps, Telegram and SPEDA keep working. It lifts itself
+after a set time (24 hours unless changed), and a timer on the host does that
+even if SPEDA is down.
+
+**Propose it** when there is evidence that someone is in the server or holds a
+credential for it: an unexplained successful login, an unknown key or process.
+Not for failed login attempts, which the watchdog already blocks one by one.
+State the evidence and the cost: deployments over SSH fail until it is lifted.
+It keeps an intruder from coming back in; it does not remove one who is already
+running something. Investigate next.
+
+**Tool.** `lockdown_protocol`, for the agent the owner is talking to, and only
+on the owner's own request. Engaging opens a passphrase window in the owner's
+app. On Telegram the owner types the passphrase. Lifting needs none. The tool
+reads the firewall itself; if it says the host did not answer, the state is
+**not known**. Never report that as open or sealed.
+
+---
+
+## Skyfall — the owner's launch rail
+
+**What it is.** The owner configures projects in Settings → Protocols →
+Skyfall: a name, what it does and the endpoint it calls. Launching one opens a
+full-screen countdown with an abort button; the request goes out only if the
+clock ends or the owner presses Fire now.
+
+**Tool.** Speda: `skyfall_protocol`, when the owner asks. It opens the countdown
+and nothing more. You are not told how it ended, so never say something was
+launched. If the name is unclear, ask. Works in the desktop, web and phone apps.
+Each countdown can send once. A lost answer is shown as unknown and is never
+sent again by itself: the owner checks the endpoint first.
+
+---
+
+## House Party — everyone, on one objective
+
+**What it is.** The full roster in one Speda-led war room. Speda takes command,
+splits the objective, and the colleagues asked in one wave work at the same
+time. Their answers come back together, a further wave fills real gaps, and
+Speda closes with one conclusion. Any agent may take any task it has the tools
+for. Permissions, owner approvals and spending limits are the normal ones.
+
+**Propose it** only for a high-stakes problem that truly needs most of the
+roster at once. It uses many times the tokens of a normal turn; say so. For one
+or two colleagues, use `collaborate`.
+
+**Tool.** `house_party`. Engaging opens a passphrase window in the owner's
+desktop or web app; there is no war room on the phone. Standing down works from
+anywhere, and work already under way finishes.
+
+---
+
+## Dead Zone — no internet
+
+**What it is.** When the server loses its internet connection, tools that need
+it are withdrawn and every agent is told, so nobody searches a void. It starts
+and ends by itself and needs a local model to be useful. The owner can force it
+in the settings (`dead_zone_mode`). While it is active, work from memory and
+local records, and say what has to wait.
+
+---
 
 ## Damage Control
 
@@ -212,12 +286,9 @@ Incident capture. When a tool fails or something unexpected happens that you
 directly observed, call `report_incident` promptly, even if you recovered.
 The owner receives the incident report; you do not need to propose anything.
 
-## Not available right now
+---
 
-- **Lockdown** — inbound containment (seal SSH and the raw app port, keep the
-  app reachable). Not re-implemented since the Igor rewrite. If the owner asks
-  for it or a security incident seems to call for it, say that it is not
-  available; Orion can show the security watchdog's findings and, with the
-  owner's explicit instruction, apply a specific firewall rule with `system_ops`.
-- **Skyfall** — the owner's countdown launcher for his own HTTP projects. Not
-  re-implemented; no project was ever configured. Say so if asked.
+## Training Protocol
+
+Atomix's rules for planning, logging and reviewing training:
+`read_skill('training-protocol')`.

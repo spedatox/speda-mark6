@@ -17,6 +17,7 @@ from app.models.coordination import Project
 from app.models.session import Session
 from app.models.message import Message
 from app.schemas.coordination import RoomInput
+from app.schemas.sse import OWNER_WINDOWS
 from app.services.coordination_budget import CoordinationError, digest
 
 
@@ -250,6 +251,16 @@ class ClientCompatibility:
         return {"request_id": request_id, "session_id": mapping.session_id, **result}
 
     @staticmethod
+    def window_is_live(event):
+        opened = datetime.fromisoformat(event["created_at"].replace("Z", "+00:00"))
+        if (datetime.now(timezone.utc) - opened).total_seconds() > 60:
+            return False
+        if event["kind"] == "skyfall_arm":
+            from app.services.skyfall import live
+            return live(event["payload"]["data"]["project_id"])
+        return True
+
+    @staticmethod
     def text(content):
         if isinstance(content, str):
             return content
@@ -304,6 +315,10 @@ class ClientCompatibility:
                     yield encode("chunk", payload["text"])
                 elif kind in {"tool", "tool_result", "file", "thinking", "policy"}:
                     yield encode(kind, payload["data"])
+                elif kind in OWNER_WINDOWS:
+                    # A reconnecting app replays the run. An old window must not open a second time.
+                    if self.window_is_live(event):
+                        yield encode(kind, payload["data"])
                 elif self.coordinator.workers and (kind == 'worker_event' or kind.startswith('project_')
                         or kind in {'task_cancel_requested','task_input_queued','task_input_delivered'}):
                     execution_id=payload.get('execution_id',payload.get('task_id'))
