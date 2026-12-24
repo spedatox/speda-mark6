@@ -162,6 +162,9 @@ export interface ChatMessage {
   uploads?: UploadedFile[]  // non-image files the user attached (display chips)
   trigger?: TriggerMeta     // set when an automation, not the owner, sent this turn
   status?: string     // live status line while streaming (real phase, not looped filler)
+  /** What a phone command is doing (`waiting`, `declined`, `unknown`…), as named by the
+   *  server. Shown in the owner's language in place of `status`. */
+  phone?: string
   sessionId?: number  // which session a STREAMING bubble belongs to — lets
                       // SELECT_SESSION preserve an in-flight tail instead of
                       // wiping it in the history-load race

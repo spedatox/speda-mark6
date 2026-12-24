@@ -109,6 +109,10 @@ class BridgeClient(
     /** Owner route: every enrollment, for the settings screen. */
     suspend fun enrollments(): JsonObject = call("GET", "/device-bridge/enrollments", signed = false)
 
+    /** Owner route: stop listing a command whose outcome is unknown, once the owner has checked. */
+    suspend fun resolve(operationId: String): JsonObject =
+        call("POST", "/device-bridge/enrollments/$enrollmentId/commands/$operationId/resolve", signed = false)
+
     private suspend fun call(
         method: String,
         path: String,

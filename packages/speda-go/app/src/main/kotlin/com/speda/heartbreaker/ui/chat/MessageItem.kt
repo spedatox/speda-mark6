@@ -75,6 +75,7 @@ import com.speda.heartbreaker.domain.Segment
 import com.speda.heartbreaker.domain.ToolBadge
 import com.speda.heartbreaker.domain.ToolStatus
 import com.speda.heartbreaker.domain.buildSegments
+import com.speda.heartbreaker.domain.liveStatus
 import com.speda.heartbreaker.domain.showTurnProgress
 import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.HbText
@@ -356,12 +357,12 @@ private fun AssistantRow(
                 // Suppressed while thinking panel above is already open and showing
                 // the live thinking text.
                 if (!showThinking || message.thinking.isNullOrEmpty()) {
-                    WorkingStatus(lastTool = message.tools.lastOrNull(), status = message.status)
+                    WorkingStatus(lastTool = message.tools.lastOrNull(), status = liveStatus(message, t.chatMain.phoneStates))
                 }
             }
 
             if (showTurnProgress(message)) {
-                BasicText(message.status.orEmpty(), style = TextStyle(fontSize = 14.sp, color = palette.textDim),
+                BasicText(liveStatus(message, t.chatMain.phoneStates).orEmpty(), style = TextStyle(fontSize = 14.sp, color = palette.textDim),
                     modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
             }
 

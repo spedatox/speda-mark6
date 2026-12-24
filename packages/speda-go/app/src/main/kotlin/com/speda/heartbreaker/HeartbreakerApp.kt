@@ -30,5 +30,9 @@ class HeartbreakerApp : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             graph.push.register()
         }
+        // A force stop clears AlarmManager without any broadcast; opening the app repairs it.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { graph.alarms.rearm() }.onFailure { android.util.Log.e("PhoneAlarms", "re-arm failed", it) }
+        }
     }
 }

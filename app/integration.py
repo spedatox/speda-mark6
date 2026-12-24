@@ -35,7 +35,7 @@ DOMAIN_SKILLS = {
     "transit": ("BusArrivalsSkill",),
     "octavius": ("OctaviusProtocolSkill",),
     "doormat": ("DoormatProtocolSkill",),
-    "device": ("DeviceStatusSkill",),
+    "device": ("DeviceStatusSkill", "DeviceAlarmSkill", "DeviceMediaSkill", "DeviceOpenSkill"),
 }
 
 

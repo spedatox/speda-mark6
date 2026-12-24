@@ -301,10 +301,14 @@ val En = AppStrings(
         noSession = "no session",
         deviceBridge = "This phone",
         deviceBridgeToggle = "Let agents use this phone",
-        deviceBridgeOn = "On — agents can read this phone's status. Messages they send as you always ask here first.",
+        deviceBridgeOn = "On — agents can read this phone's status, set alarms, control media and open apps. Messages they send as you always ask here first.",
         deviceBridgeOff = "Off — agents cannot run anything on this phone.",
         deviceBridgeNoPush = "This build has no push, which the bridge needs to reach the phone in seconds.",
         deviceBridgeWaiting = { n -> if (n == 1) "1 request waiting" else "$n requests waiting" },
+        deviceBridgeUnknown = { n -> (if (n == 1) "1 request has" else "$n requests have") + " an unknown outcome. Check this phone; nothing will be run again." },
+        deviceBridgeChecked = "I checked",
+        deviceBridgeNeedsNotifications = "Alarms, directions and opening apps need notifications from SPEDA Go.",
+        deviceBridgeAllowNotifications = "Allow notifications",
     ),
     settingsAutomations = AppStrings.SettingsAutomations(
         pipeline = "Pipeline",
@@ -729,6 +733,32 @@ val En = AppStrings(
         timeoutNoStream = { modelName, waited ->
             "$modelName accepted the request but streamed nothing for ${waited}s — almost always rate-limited, overloaded, or queued upstream. Cancelled; try again in a moment."
         },
+        phoneStates = mapOf(
+            "waiting" to "Waiting for your phone",
+            "push_failed" to "Could not wake your phone. The request stays queued until it checks in",
+            "done" to "Done on your phone",
+            "declined" to "Declined on your phone",
+            "not_reached" to "Your phone could not be reached. Nothing ran",
+            "withdrawn" to "Cancelled before it ran on your phone",
+            "timed_out" to "Your phone did not finish in time",
+            "failed" to "Your phone could not do it",
+            "unknown" to "Outcome unknown. Check your phone; it will not be run again",
+        ),
+    ),
+    phoneTools = AppStrings.PhoneTools(
+        alarmChannel = "Alarms and timers",
+        missedChannel = "Missed alarms",
+        requestChannel = "Requests from agents",
+        alarm = "Alarm",
+        timer = "Time's up",
+        dismiss = "Dismiss",
+        snooze = "Snooze 9 min",
+        missed = { what -> "Missed: $what" },
+        navigateTo = { where -> "Directions to $where" },
+        openApp = { app -> "Open $app" },
+        openLink = { host -> "Open $host" },
+        playMusic = { what -> "Play $what" },
+        tapToOpen = "Tap to open",
     ),
     toolStatus = AppStrings.ToolStatus(
         labels = mapOf(

@@ -34,6 +34,9 @@ data class RoomPage(val room: RoomInfo, val events: List<RoomEvent>, @SerialName
 fun canonicalRoomAgent(id: String) = if (id == "nightcrawler") "friday" else id
 fun showTurnProgress(message: ChatMessage) = !message.status.isNullOrEmpty() &&
     (!message.isStreaming || message.content.isNotEmpty() || message.tools.isNotEmpty())
+/** The live status line. A phone state this build knows is localized; anything else keeps the server's text. */
+fun liveStatus(message: ChatMessage, phoneStates: Map<String, String>): String? =
+    message.status?.ifEmpty { null }?.let { phoneStates[message.phone] ?: it }
 fun JsonObject.roomText(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
 fun updateRoom(current: RoomInfo?, next: RoomInfo): RoomInfo =
@@ -99,14 +102,14 @@ fun foldRoomMessages(messages: List<ChatMessage>, event: RoomEvent, placeholderI
     if (existing == null && event.kind == "step_waiting") return messages + ChatMessage(
         id = "coord:$step", role = Role.Assistant, content = p.roomText("text").orEmpty(),
         speaker = event.speaker, coordinationStepId = step, sessionId = sessionId,
-        isStreaming = false, status = p.roomText("status") ?: "Command running", roomSequence = event.sequence, roomOrder = event.sequence,
+        isStreaming = false, status = p.roomText("status") ?: "Command running", phone = p.roomText("phone"), roomSequence = event.sequence, roomOrder = event.sequence,
         roomEventSequence = event.sequence)
     if (existing == null) return messages
     val data = p["data"] ?: JsonNull
     val next = when (event.kind) {
-        "progress" -> existing.copy(status = p.roomText("text") ?: existing.status)
-        "step_waiting" -> existing.copy(isStreaming = false, status = p.roomText("status") ?: "Command running")
-        "operation_finished" -> existing.copy(status = "Command ${p.roomText("status") ?: "finished"}")
+        "progress" -> existing.copy(status = p.roomText("text") ?: existing.status, phone = p.roomText("phone"))
+        "step_waiting" -> existing.copy(isStreaming = false, status = p.roomText("status") ?: "Command running", phone = p.roomText("phone"))
+        "operation_finished" -> existing.copy(status = "Command ${p.roomText("status") ?: "finished"}", phone = p.roomText("phone"))
         "step_resumed" -> existing.copy(isStreaming = true, status = null)
         "delta" -> existing.copy(content = existing.content + p.roomText("text").orEmpty(), status = null)
         "message" -> existing.copy(content = p.roomText("text").orEmpty(), isStreaming = false,

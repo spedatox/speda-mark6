@@ -18,6 +18,7 @@ import ConfigTab from './ConfigTab'
 import PersonalityTab from './PersonalityTab'
 import McpServersPanel from './McpServersPanel'
 import PortalsPanel from './PortalsPanel'
+import PhoneBridgePanel from './PhoneBridgePanel'
 import GlassSelect from './GlassSelect'
 import ScreenLockSettings from './ScreenLockSettings'
 import { SkeletonList, SkeletonText } from './Skeleton'
@@ -757,6 +758,9 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
 
                 <SettingsSection title={t.settingsConnections.webPortals} />
                 <PortalsPanel config={config} />
+
+                <SettingsSection title={t.phoneBridge.title} />
+                <PhoneBridgePanel config={config} />
               </div>
             )}
 

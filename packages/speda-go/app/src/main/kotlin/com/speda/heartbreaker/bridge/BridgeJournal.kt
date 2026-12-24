@@ -137,6 +137,9 @@ class BridgeJournal(private val store: JournalStore) {
         const val STATE_FINISHED = "finished"
         private const val KEEP_ACKED = 50
 
+        /** Eight hex characters: short enough for an agent to repeat back. */
+        fun shortId(): String = java.util.UUID.randomUUID().toString().take(8)
+
         fun outcome(status: String, code: String? = null, message: String? = null): JsonObject = buildJsonObject {
             put("status", status)
             code?.let { put("code", JsonPrimitive(it)) }

@@ -301,10 +301,14 @@ val Tr = AppStrings(
         noSession = "oturum yok",
         deviceBridge = "Bu telefon",
         deviceBridgeToggle = "Ajanlar bu telefonu kullanabilsin",
-        deviceBridgeOn = "Açık — ajanlar telefonun durumunu okuyabilir. Sizin adınıza gönderilecek mesajlar her zaman önce burada onayınızı ister.",
+        deviceBridgeOn = "Açık — ajanlar telefonun durumunu okuyabilir, alarm kurabilir, medyayı yönetebilir ve uygulama açabilir. Sizin adınıza gönderilecek mesajlar her zaman önce burada onayınızı ister.",
         deviceBridgeOff = "Kapalı — ajanlar bu telefonda hiçbir şey çalıştıramaz.",
         deviceBridgeNoPush = "Bu sürümde push yok; köprünün telefona saniyeler içinde ulaşması için push gerekli.",
         deviceBridgeWaiting = { n -> "$n istek bekliyor" },
+        deviceBridgeUnknown = { n -> "$n isteğin sonucu belirsiz. Telefonunuzu kontrol edin; hiçbiri yeniden çalıştırılmayacak." },
+        deviceBridgeChecked = "Kontrol ettim",
+        deviceBridgeNeedsNotifications = "Alarm, yol tarifi ve uygulama açma için SPEDA Go bildirimlerine izin vermeniz gerekiyor.",
+        deviceBridgeAllowNotifications = "Bildirimlere izin ver",
     ),
     settingsAutomations = AppStrings.SettingsAutomations(
         pipeline = "Boru hattı",
@@ -729,6 +733,32 @@ val Tr = AppStrings(
         timeoutNoStream = { modelName, waited ->
             "$modelName, isteği kabul etti ama $waited saniyedir hiçbir şey akıtmadı — genelde hız sınırına takılma, aşırı yüklenme ya da kuyrukta bekleme yüzünden olur. İptal edildi; biraz sonra tekrar deneyin."
         },
+        phoneStates = mapOf(
+            "waiting" to "Telefonunuz bekleniyor",
+            "push_failed" to "Telefonunuza bildirim ulaşmadı. İstek, telefon bağlanana kadar sırada kalacak",
+            "done" to "Telefonunuzda tamamlandı",
+            "declined" to "Telefonda reddettiniz",
+            "not_reached" to "Telefonunuza ulaşılamadı. Hiçbir işlem yapılmadı",
+            "withdrawn" to "Telefonunuzda çalışmadan iptal edildi",
+            "timed_out" to "Telefonunuz işlemi zamanında tamamlayamadı",
+            "failed" to "Telefonunuz işlemi yapamadı",
+            "unknown" to "Sonuç belirsiz. Telefonunuzu kontrol edin; yeniden çalıştırılmayacak",
+        ),
+    ),
+    phoneTools = AppStrings.PhoneTools(
+        alarmChannel = "Alarmlar ve zamanlayıcılar",
+        missedChannel = "Kaçırılan alarmlar",
+        requestChannel = "Ajanlardan gelen istekler",
+        alarm = "Alarm",
+        timer = "Süre doldu",
+        dismiss = "Kapat",
+        snooze = "9 dk ertele",
+        missed = { what -> "Kaçırılan alarm: $what" },
+        navigateTo = { where -> "Yol tarifi: $where" },
+        openApp = { app -> "$app uygulamasını aç" },
+        openLink = { host -> "$host adresini aç" },
+        playMusic = { what -> "Çal: $what" },
+        tapToOpen = "Açmak için dokunun",
     ),
     toolStatus = AppStrings.ToolStatus(
         labels = mapOf(

@@ -5,6 +5,7 @@ package com.speda.heartbreaker
 
 import android.content.Context
 import com.speda.heartbreaker.bridge.DeviceBridge
+import com.speda.heartbreaker.bridge.PhoneAlarms
 import com.speda.heartbreaker.data.Downloader
 import com.speda.heartbreaker.data.HealthPoller
 import com.speda.heartbreaker.data.IgorApi
@@ -74,5 +75,6 @@ class AppGraph(context: Context) {
         .build()
 
     /** Device bridge — agent tools that run on this phone (docs/architecture/device/BRIDGE_DESIGN.md). */
-    val bridge: DeviceBridge = DeviceBridge(appContext, uplink, bridgeClient)
+    val alarms: PhoneAlarms = PhoneAlarms(appContext, settings)
+    val bridge: DeviceBridge = DeviceBridge(appContext, uplink, bridgeClient, settings, alarms)
 }

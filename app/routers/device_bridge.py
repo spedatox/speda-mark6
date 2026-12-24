@@ -77,6 +77,15 @@ async def revoke(enrollment_id: str, request: Request):
         return _fail(exc)
 
 
+@router.post('/enrollments/{enrollment_id}/commands/{operation_id}/resolve')
+async def resolve(enrollment_id: str, operation_id: str, request: Request):
+    """The owner checked the phone for a command whose outcome is unknown."""
+    try:
+        return await _bridge(request).resolve(OWNER, enrollment_id, operation_id)
+    except BridgeError as exc:
+        return _fail(exc)
+
+
 # ── phone ────────────────────────────────────────────────────────────────────
 
 @router.post('/enroll')

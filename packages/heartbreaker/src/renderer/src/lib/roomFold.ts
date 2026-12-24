@@ -27,6 +27,13 @@ export function updateRoom(current: RoomInfo | null, next: RoomInfo): RoomInfo {
   return next
 }
 
+const phoneOf = (event: RoomEvent) => typeof event.payload.phone === 'string' ? event.payload.phone : undefined
+
+/** The live status line. A phone state this build knows is localized; anything else keeps the server's
+ *  text. The phone state only ever describes a live `status`, so clearing that clears both. */
+export const liveStatus = (message: Pick<ChatMessage, 'status' | 'phone'>, phoneStates: Record<string, string>) =>
+  message.status && message.phone && Object.hasOwn(phoneStates, message.phone) ? phoneStates[message.phone] : message.status
+
 /** Fold the server's public speaking slot. Replays restart a step, never concatenate twice. */
 export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, placeholderId: string, sessionId?: number): ChatMessage[] {
   if (event.kind === 'run_stopped' && event.run_id && event.payload.status === 'reconciling') {
@@ -66,7 +73,7 @@ export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, plac
     const next: ChatMessage = { ...existing, id: roomMessageId(step), role: 'assistant', speaker: event.speaker,
       coordinationStepId: step, sessionId, content: '', tools: [], files: [], thinking: undefined,
       thinkingDone: false, thinkingRedacted: false, isStreaming: true, isError: false,
-      errorNote: undefined, status: undefined, roomSequence: event.sequence, roomOrder: event.sequence, createdAt: event.created_at }
+      errorNote: undefined, status: undefined, phone: undefined, roomSequence: event.sequence, roomOrder: event.sequence, createdAt: event.created_at }
     // Replace a history row in place by step ID; preserve attached worker cards.
     if (index >= 0) return orderedRoomRows(messages.map((message, at) => at === index ? next : message).filter(message => message.id !== placeholderId))
     return orderedRoomRows([...messages.filter(message => message.id !== placeholderId), next])
@@ -74,18 +81,18 @@ export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, plac
   if (!existing && event.kind === 'step_waiting') return [...messages, {
     id: roomMessageId(step), role: 'assistant', content: String(event.payload.text ?? ''), tools: [],
     speaker: event.speaker, coordinationStepId: step, sessionId, isStreaming: false, isError: false,
-    status: String(event.payload.status ?? 'Command running'), roomSequence: event.sequence, roomOrder: event.sequence,
+    status: String(event.payload.status ?? 'Command running'), phone: phoneOf(event), roomSequence: event.sequence, roomOrder: event.sequence,
   }]
   if (!existing) return messages
   let next = existing
   switch (event.kind) {
-    case 'progress': next = { ...existing, status: String(event.payload.text ?? '') }; break
-    case 'step_waiting': next = { ...existing, isStreaming: false, status: String(event.payload.status ?? 'Command running') }; break
-    case 'operation_finished': next = { ...existing, status: `Command ${String(event.payload.status ?? 'finished')}` }; break
-    case 'step_resumed': next = { ...existing, isStreaming: true, status: undefined }; break
+    case 'progress': next = { ...existing, status: String(event.payload.text ?? ''), phone: phoneOf(event) }; break
+    case 'step_waiting': next = { ...existing, isStreaming: false, status: String(event.payload.status ?? 'Command running'), phone: phoneOf(event) }; break
+    case 'operation_finished': next = { ...existing, status: `Command ${String(event.payload.status ?? 'finished')}`, phone: phoneOf(event) }; break
+    case 'step_resumed': next = { ...existing, isStreaming: true, status: undefined, phone: undefined }; break
     case 'delta': next = { ...existing, content: existing.content + String(event.payload.text ?? '') }; break
     case 'message': next = { ...existing, content: String(event.payload.text ?? ''), isStreaming: false,
-      serverMessageId: Number(event.payload.message_id), roomSequence: event.sequence, status: undefined, thinkingDone: true }; break
+      serverMessageId: Number(event.payload.message_id), roomSequence: event.sequence, status: undefined, phone: undefined, thinkingDone: true }; break
     case 'thinking': {
       const data = event.payload.data as { text?: string; redacted?: boolean }
       next = { ...existing, thinking: (existing.thinking ?? '') + (data.text ?? ''),
@@ -100,7 +107,7 @@ export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, plac
     case 'file': next = { ...existing, files: [...(existing.files ?? []), event.payload.data as FileMeta] }; break
     case 'contribution_stopped': case 'contribution_skipped':
       next = { ...existing, isStreaming: false, isError: true, thinkingDone: true,
-        errorNote: String(event.payload.reason ?? 'Contribution stopped'), status: undefined }; break
+        errorNote: String(event.payload.reason ?? 'Contribution stopped'), status: undefined, phone: undefined }; break
   }
   return next === existing ? messages : messages.map((message, at) => at === index ? { ...next, roomSequence: event.sequence } : message)
 }

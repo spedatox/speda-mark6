@@ -113,6 +113,9 @@ data class ChatMessage(
     val subagents: PersistentList<SubagentRun>? = null,
     /** Live status line while streaming (real phase, not looped filler). */
     val status: String? = null,
+    /** What a phone command is doing (`waiting`, `declined`, `unknown`…), as named by the
+     *  server. Only meaningful alongside a live [status]; see [liveStatus]. */
+    val phone: String? = null,
     /** Which session a STREAMING bubble belongs to — lets SELECT_SESSION preserve
      *  an in-flight tail instead of wiping it in the history-load race. */
     val sessionId: Int? = null,

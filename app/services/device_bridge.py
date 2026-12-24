@@ -74,9 +74,21 @@ def verify_signature(public_key, enrollment_id, method, path, timestamp, body, s
         raise BridgeError('bad_signature', 'The device signature does not verify.', 401) from None
 
 
+def phone_state(state, reply):
+    """waiting, done, declined, not_reached, withdrawn, timed_out, unknown or failed."""
+    code = reply.get('code')
+    if code == 'owner_declined':
+        return 'declined'
+    if code in {'not_claimed', 'not_dispatched'}:
+        return 'not_reached'
+    return {'waiting': 'waiting', 'succeeded': 'done', 'cancelled': 'withdrawn', 'timed_out': 'timed_out',
+            'reconciling': 'unknown'}.get(state, 'failed')
+
+
 class DeviceExecutor:
     """One enrollment's executor. Its operations are queued commands the phone claims."""
 
+    waiting_text = 'Waiting for the phone.'
     pending_text = 'The phone has not reported back yet. The command stays queued and will not run twice.'
 
     def __init__(self, bridge, enrollment_id):
@@ -88,6 +100,10 @@ class DeviceExecutor:
 
     def is_inspection(self, args):
         return False
+
+    def presentation(self, state, reply=None):
+        """`phone` names what happened, so each client can say it in the owner's language."""
+        return {'phone': phone_state(state, reply or {})}
 
     async def dispatch(self, args, context):
         return await self.bridge.dispatch(self, args, context)
@@ -212,13 +228,39 @@ class DeviceBridge:
             for row in rows:
                 item = self.describe(row)
                 item['push'] = await self._push_identity(db, row.device_id)
+                # A command whose outcome is held is `unknown`: the owner has to look at the phone.
                 item['open_commands'] = [
-                    {'operation_id': c.operation_id, 'tool': c.tool, 'status': c.status}
-                    for c in await db.scalars(select(DeviceCommand).where(
+                    {'operation_id': c.operation_id, 'tool': c.tool,
+                     'status': 'unknown' if state == 'reconciling' else c.status}
+                    for c, state in await db.execute(select(DeviceCommand, OperationBinding.state).outerjoin(
+                        OperationBinding, (OperationBinding.executor == DeviceCommand.executor)
+                        & (OperationBinding.operation_id == DeviceCommand.operation_id)).where(
                         DeviceCommand.enrollment_id == row.id,
-                        DeviceCommand.status.in_(['queued', 'claimed'])))]
+                        DeviceCommand.status.in_(['queued', 'claimed'])).order_by(DeviceCommand.id))]
                 out.append(item)
             return out
+
+    async def resolve(self, user_id, enrollment_id, operation_id):
+        """The owner has checked the phone, so stop listing an unknown command.
+
+        This acknowledges; it does not claim an outcome, resume the held turn or re-send anything.
+        """
+        async with write_session(self.sessions) as db:
+            row = await self._owned(db, user_id, enrollment_id)
+            command = (await db.scalars(select(DeviceCommand).where(
+                DeviceCommand.executor == executor_name(row.id),
+                DeviceCommand.operation_id == operation_id).with_for_update())).one_or_none()
+            if command is None:
+                raise BridgeError('not_found', 'No such command for this device.', 404)
+            state = await db.scalar(select(OperationBinding.state).where(
+                OperationBinding.executor == command.executor,
+                OperationBinding.operation_id == operation_id))
+            if command.status == 'resolved':
+                return {'operation_id': operation_id, 'status': 'resolved'}
+            if command.status != 'claimed' or state != 'reconciling':
+                raise BridgeError('not_unknown', 'Only a command with an unknown outcome can be marked checked.', 409)
+            command.status = 'resolved'
+            return {'operation_id': operation_id, 'status': 'resolved'}
 
     @staticmethod
     def describe(row):
@@ -409,7 +451,7 @@ class DeviceBridge:
             room = await coordinator.owned_room(db, context.user_id, context.room_id, lock=True)
             await coordinator.event(db, room, 'progress', context.agent_id,
                 {'text': f'Push to the phone failed ({detail[:120]}). The command stays queued until the phone checks in or its deadline passes.',
-                 'mode': step.mode if step else 'respond'}, context.run_id, context.step_id)
+                 'mode': step.mode if step else 'respond', 'phone': 'push_failed'}, context.run_id, context.step_id)
 
     async def status(self, executor, binding):
         """Saved state for reconciliation. Never re-sends; only settles what is certain."""

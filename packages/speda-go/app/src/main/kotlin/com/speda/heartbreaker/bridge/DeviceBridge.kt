@@ -17,6 +17,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.speda.heartbreaker.BuildConfig
+import com.speda.heartbreaker.data.SettingsStore
 import com.speda.heartbreaker.data.UplinkState
 import com.speda.heartbreaker.data.UplinkStore
 import com.speda.heartbreaker.push.PushRegistrar
@@ -25,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -43,6 +46,8 @@ data class BridgeStatus(
     val enabled: Boolean = false,
     val push: Boolean = BuildConfig.PUSH_ENABLED,
     val openCommands: Int = 0,
+    /** Operation ids whose outcome is unknown until the owner looks. */
+    val unknown: List<String> = emptyList(),
     val message: String? = null,
 )
 
@@ -54,12 +59,22 @@ class DeviceBridge(
     context: Context,
     private val uplink: UplinkStore,
     private val http: OkHttpClient,
+    settings: SettingsStore,
+    alarms: PhoneAlarms,
 ) {
     private val app = context.applicationContext
+    /** Whether SPEDA Go is on screen, which decides if Android lets it open another one. */
+    @Volatile var inFront = false
+    private val manifestLock = Mutex()
     private val prefs = app.getSharedPreferences("device_bridge", Context.MODE_PRIVATE)
     private val signer = KeystoreBridgeSigner()
     private val journal = BridgeJournal(AtomicJournalStore(File(app.filesDir, "device_bridge_journal.json")))
-    private val tools: Map<String, DeviceTool> = listOf(DeviceStatusTool(app)).associateBy { it.name }
+    private val tools: Map<String, DeviceTool> = listOf(
+        DeviceStatusTool(app),
+        DeviceAlarmTool(alarms),
+        DeviceMediaTool(app),
+        DeviceOpenTool(app, settings) { inFront },
+    ).associateBy { it.name }
     val executor = BridgeExecutor(journal, tools)
 
     private val _status = MutableStateFlow(BridgeStatus(enrolled = enrollmentId != null, enabled = enabledLocally))
@@ -127,10 +142,27 @@ class DeviceBridge(
             }
             val enabled = mine["enabled"]?.jsonPrimitive?.content == "true"
             prefs.edit().putBoolean(KEY_ENABLED, enabled).commit()
-            publish(openCommands = mine["open_commands"]?.jsonArray?.size ?: 0)
+            val open = mine["open_commands"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+            val unknown = open.filter { it["status"]?.jsonPrimitive?.content == "unknown" }
+                .map { it["operation_id"]!!.jsonPrimitive.content }
+            publish(openCommands = open.size - unknown.size, unknown = unknown)
         } catch (error: Exception) {
             publish(message = error.message)
         }
+    }
+
+    /** The owner has looked at the phone: stop listing the commands with an unknown outcome. */
+    suspend fun resolveUnknown(): BridgeStatus = try {
+        val client = client()
+        status.value.unknown.forEach { client?.resolve(it) }
+        refresh()
+    } catch (error: Exception) {
+        publish(message = error.message)
+    }
+
+    /** Tell the server right away that a permission changed, instead of at the next pass. */
+    suspend fun permissionsChanged() {
+        if (enabledLocally) runCatching { client()?.let { syncManifest(it) } }
     }
 
     /** One pass: what a push wake and the recovery worker run. */
@@ -160,14 +192,14 @@ class DeviceBridge(
     }
 
     /** Publish the manifest when what the phone can do has changed. Versions only grow. */
-    private suspend fun syncManifest(client: BridgeClient) {
+    private suspend fun syncManifest(client: BridgeClient) = manifestLock.withLock {
         val capabilities = buildJsonObject {
             executor.capabilities().toSortedMap().forEach { (key, granted) ->
                 put(key, buildJsonObject { put("granted", JsonPrimitive(granted)) })
             }
         }
         val fingerprint = BridgeProtocol.digest(capabilities)
-        if (fingerprint == prefs.getString(KEY_MANIFEST_HASH, null)) return
+        if (fingerprint == prefs.getString(KEY_MANIFEST_HASH, null)) return@withLock
         val version = prefs.getInt(KEY_MANIFEST_VERSION, 0) + 1
         client.publishManifest(version, capabilities, BuildConfig.VERSION_NAME)
         prefs.edit().putInt(KEY_MANIFEST_VERSION, version).putString(KEY_MANIFEST_HASH, fingerprint).commit()
@@ -192,9 +224,10 @@ class DeviceBridge(
         WorkManager.getInstance(app).enqueueUniquePeriodicWork(RECOVERY_WORK, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
-    private fun publish(openCommands: Int = _status.value.openCommands, message: String? = null): BridgeStatus =
+    private fun publish(openCommands: Int = _status.value.openCommands,
+                        unknown: List<String> = _status.value.unknown, message: String? = null): BridgeStatus =
         BridgeStatus(enrolled = enrollmentId != null, enabled = enabledLocally,
-            openCommands = openCommands, message = message).also { _status.value = it }
+            openCommands = openCommands, unknown = unknown, message = message).also { _status.value = it }
 
     companion object {
         private const val TAG = "DeviceBridge"

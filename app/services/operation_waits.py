@@ -177,10 +177,13 @@ class OperationWaits:
             room = await self.c.owned_room(db, context.user_id, context.room_id, lock=True)
             await self.c.event(db, room, 'operation_started', context.agent_id,
                 {'operation_id':pending.operation_id, 'tool_receipt_id':pending.receipt_id}, run.id, step.id)
+            executor, findings = self.executors[pending.executor], context.extra.get('material_findings', [])
             await self.c.event(db, room, 'step_waiting', context.agent_id,
                 {'operation_id':pending.operation_id, 'mode':step.mode,
-                 'status':'\n'.join([*context.extra.get('material_findings', []), 'The next server check is running.']),
-                 'text':context.extra.get('operation_partial_text', '')}, run.id, step.id)
+                 'status':'\n'.join([*findings, executor.waiting_text]),
+                 'text':context.extra.get('operation_partial_text', ''),
+                 # Findings only exist as text, so they win over the localized state.
+                 **({} if findings else executor.presentation('waiting'))}, run.id, step.id)
             await self.ready(db, step.id)
         await self.c.notify()
 
@@ -229,7 +232,8 @@ class OperationWaits:
                     run = await db.get(CoordinationRun, binding.run_id)
                     room = await self.c.owned_room(db, binding.user_id, run.room_id, lock=True)
                     await self.c.event(db, room, 'operation_finished', 'system',
-                        {'operation_id':binding.operation_id, 'status':binding.state}, run.id, binding.step_id)
+                        {'operation_id':binding.operation_id, 'status':binding.state,
+                         **self.executors[name].presentation(binding.state, event['result'])}, run.id, binding.step_id)
                 else:
                     disposition = 'stale'
             db.add(ExecutorInbox(executor=name, event_id=event['event_id'], sequence=event['sequence'],
@@ -387,7 +391,8 @@ class OperationWaits:
                     run = await db.get(CoordinationRun, current.run_id)
                     room = await self.c.owned_room(db, current.user_id, run.room_id, lock=True)
                     await self.c.event(db, room, 'operation_finished', 'system',
-                        {'operation_id':current.operation_id, 'status':current.state}, run.id, current.step_id)
+                        {'operation_id':current.operation_id, 'status':current.state,
+                         **executor.presentation(current.state, reply)}, run.id, current.step_id)
                 await self.c.notify()
             elif binding.id not in self.reported_waits:
                 async with write_session(self.sessions) as db:
@@ -402,7 +407,8 @@ class OperationWaits:
                     await self.c.event(db, room, 'progress', step.agent_id,
                         {'text': '\n'.join([*boundary.snapshot.get('material_findings', []),
                             executor.pending_text]),
-                         'mode':step.mode}, run.id, step.id)
+                         'mode':step.mode, **({} if boundary.snapshot.get('material_findings')
+                                              else executor.presentation('waiting'))}, run.id, step.id)
                     self.reported_waits.add(binding.id)
                 await self.c.notify()
 

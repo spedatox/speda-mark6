@@ -16,18 +16,21 @@ from sqlalchemy.exc import SQLAlchemyError
 
 class OperationExecutor(Protocol):
     executor: str
+    waiting_text: str
     pending_text: str
 
     def identity(self, args, context) -> str: ...
     def is_inspection(self, args) -> bool: ...
     async def dispatch(self, args, context) -> dict: ...
     async def status(self, binding) -> dict: ...
+    def presentation(self, state, reply=None) -> dict: ...   # extra payload for the clients' waiting display
 
 
 class HostExecutor:
     """Orion's root host broker, reached over the mounted Unix sockets."""
 
     executor = 'orion-host-v1'
+    waiting_text = 'The next server check is running.'
     pending_text = 'The server command is still pending. I’m checking its saved receipt so it can continue without running twice.'
 
     @property
@@ -45,6 +48,9 @@ class HostExecutor:
 
     def is_inspection(self, args):
         return args.get('action') == 'operation_status'
+
+    def presentation(self, state, reply=None):
+        return {}
 
     async def dispatch(self, args, context):
         # Resolved at call time: tests and the broker client replace it in place.

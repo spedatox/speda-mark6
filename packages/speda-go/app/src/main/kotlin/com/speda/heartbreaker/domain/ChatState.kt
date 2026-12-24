@@ -178,7 +178,7 @@ fun reduce(state: ChatState, action: ChatAction): ChatState = when (action) {
 
     is ChatAction.SetStatus -> state.copy(
         messages = state.messages.updateMessage(action.id) { m ->
-            if (m.id == action.id) m.copy(status = action.status) else m
+            if (m.id == action.id) m.copy(status = action.status, phone = null) else m
         },
     )
 

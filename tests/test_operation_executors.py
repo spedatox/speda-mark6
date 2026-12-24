@@ -17,6 +17,7 @@ from tests.test_coordination import setup, reply
 
 class ProbeExecutor:
     executor = 'probe:device-one'
+    waiting_text = 'Waiting for the probe.'
     pending_text = 'The probe has not answered yet.'
 
     def __init__(self, dispatch_reply=None, status_reply=None):
@@ -30,6 +31,9 @@ class ProbeExecutor:
 
     def is_inspection(self, args):
         return False
+
+    def presentation(self, state, reply=None):
+        return {}
 
     async def dispatch(self, args, context):
         self.dispatched.append(args)

@@ -3,6 +3,7 @@
 
 import { Children, isValidElement, Fragment, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { TurnProgress } from './TurnProgress'
+import { liveStatus } from '../lib/roomFold'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -1530,11 +1531,11 @@ export default function Message({ message, showAttribution = true, onDelete, onR
           // UNLESS the status has moved on to a real watchdog escalation like
           // "waiting on model 45s", which stays visible no matter what.
           (!settings.showThinking || !message.thinking) && (
-            <WorkingStatus tools={message.tools} status={message.status} />
+            <WorkingStatus tools={message.tools} status={liveStatus(message, t.phoneBridge.states)} />
           )
         ) : null}
 
-        <TurnProgress status={message.status} streaming={message.isStreaming}
+        <TurnProgress status={liveStatus(message, t.phoneBridge.states)} streaming={message.isStreaming}
           hasContent={!!message.content || message.tools.length > 0} />
 
         {/* What this turn delegated. Deliberately OUTSIDE the prose block: a

@@ -44,6 +44,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as HeartbreakerApp).graph.bridge.inFront = true
+    }
+
+    override fun onStop() {
+        (application as HeartbreakerApp).graph.bridge.inFront = false
+        super.onStop()
+    }
+
     /** Re-assert on resume: leaving and returning otherwise restores the bar. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)

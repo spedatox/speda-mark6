@@ -2,10 +2,14 @@
 
 Status: server side and the SPEDA Go executor implemented (enrollment,
 signed transport, journal, claims, push wake, foreground long-poll, recovery
-worker, `device_status`, the Settings ▸ Connections ▸ This phone switch).
-Not yet: Heartbreaker's settings and "waiting on phone" presentation,
-notification/alarm/media tools, and the live signed-release gate.
-Date: 16 December 2026. Wire protocol: §14.
+worker, the Settings ▸ Connections ▸ This phone switch), Heartbreaker's phone
+settings, the "waiting on phone" presentation on both clients, and the tools
+`device_status`, `device_alarm`, `device_media` and `device_open` (§15).
+Not yet: notification reading and replying (with the on-device confirmation
+they need), per-capability toggles, the cancel frame for claimed commands, and
+the live signed-release gate. The tools ran on an Android 16 emulator; nothing
+here has run on a real phone or received a real push.
+Date: 24 December 2026. Wire protocol: §14.
 
 ## 1. Problem
 
@@ -352,6 +356,7 @@ lowercase hex SHA-256 of the raw body (empty body → hash of zero bytes).
 | `GET /device-bridge/enrollments` | owner | for both clients' settings: capabilities, push, open commands |
 | `POST /device-bridge/enrollments/{id}/enabled` | owner | `{enabled}`; enabling without a push identity → 409 `push_required` |
 | `DELETE /device-bridge/enrollments/{id}` | owner | revoke; the key never authenticates again |
+| `POST /device-bridge/enrollments/{id}/commands/{op}/resolve` | owner | "I checked": stop listing a command whose outcome is `unknown`; 409 `not_unknown` otherwise. It claims no outcome, resumes no turn and re-sends nothing |
 
 Push wake: FCM data `{"type": "device_command_ready"}`, high priority, no
 command content. Timing: the turn waits up to 6 s inline, then suspends.
@@ -379,3 +384,30 @@ Shared vectors: `app/src/test/resources/fixtures/device_bridge_v1.json`,
 generated from the server's `digest` and `signing_payload`, consumed by
 `BridgeProtocolTest` and `tests/test_device_bridge_vectors.py`. Result numbers
 are integers only: Python and Kotlin print fractions differently.
+
+### What the clients show
+
+Room events about a phone command carry `phone`, one of `waiting`,
+`push_failed`, `done`, `declined`, `not_reached`, `withdrawn`, `timed_out`,
+`failed`, `unknown` (`phone_state` in `app/services/device_bridge.py`). It is on
+`step_waiting`, `operation_finished` and the related `progress` events. Both
+clients translate it and fall back to the event's own text for a state they do
+not know. It is omitted when Orion's saved findings are part of the text.
+Evidence: `packages/heartbreaker/tests/phone-bridge.test.cjs`, `RoomParityTest.kt`.
+
+## 15. Local tools
+
+| tool | how it works | what the result can honestly say |
+|---|---|---|
+| `device_alarm` | `AlarmBook` file is the record; `AlarmManager.setAlarmClock` is re-armed from it at boot, app update, app start and clock or zone changes. Rings through `AlarmService` (a system-exempted foreground service playing on the alarm stream) with a full-screen page; Android 16 mutes grouped notifications, so the sound cannot come from one | the id and the exact moment it is armed for |
+| `device_media` | media key events and the media volume | whether audio was playing afterwards; a key press has no reply |
+| `device_open` | directions, app, link or music search. Opens directly only while SPEDA Go is on screen, otherwise a tap-to-open notification | `delivered`: `opened` or `notification`. `opened` for music search does not mean it is playing |
+
+`device_alarm` and `device_open` need the notification permission; the phone's
+settings section asks for it and the manifest reports them as not granted until
+then. An app name must match exactly; otherwise the installed apps are returned
+and the agent chooses. Only http and https links are opened.
+
+Known limits: after a reboot, alarms are re-armed only once the phone has been
+unlocked. Do Not Disturb set to total silence also silences these alarms. An
+unanswered alarm stops after 10 minutes and leaves a "missed" notification.

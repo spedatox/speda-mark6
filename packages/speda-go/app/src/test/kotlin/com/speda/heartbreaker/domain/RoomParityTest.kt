@@ -32,6 +32,29 @@ class RoomParityTest {
         assertTrue(pending.status.orEmpty().contains("208.7 Mbps"))
         assertTrue(showTurnProgress(pending))
     }
+    /** Mirrors Heartbreaker's phone-bridge.test.cjs. */
+    @Test fun a_turn_waiting_on_the_phone_says_so_then_clears_when_it_resumes() {
+        fun event(sequence: Long, kind: String, phone: String? = null, status: String? = null) = RoomEvent("room", sequence,
+            stepId = "step", speaker = "orion", kind = kind,
+            payload = buildJsonObject { phone?.let { put("phone", it) }; status?.let { put("status", it) } })
+        fun play(vararg events: RoomEvent) = events.fold(emptyList<ChatMessage>()) { rows, e -> foldRoomMessages(rows, e, "", 1) }.last()
+        val states = listOf("waiting", "push_failed", "done", "declined", "not_reached", "withdrawn", "timed_out", "failed", "unknown")
+        val tr = com.speda.heartbreaker.i18n.Tr.chatMain.phoneStates
+        val en = com.speda.heartbreaker.i18n.En.chatMain.phoneStates
+        assertEquals(states.toSet(), tr.keys)
+        assertEquals(states.toSet(), en.keys)
+
+        val start = event(1, "speaker_started")
+        val waiting = event(2, "step_waiting", "waiting", "Waiting for the phone.")
+        val declined = event(3, "operation_finished", "declined", "failed")
+        assertEquals("Telefonunuz bekleniyor", liveStatus(play(start, waiting), tr))
+        assertEquals("Telefonunuz bekleniyor", liveStatus(play(waiting), tr))
+        assertEquals("Declined on your phone", liveStatus(play(start, waiting, declined), en))
+        assertNull(liveStatus(play(start, waiting, declined, event(4, "step_resumed")), en))
+        assertEquals("The next server check is running.",
+            liveStatus(play(start, event(2, "step_waiting", status = "The next server check is running.")), en))
+        assertEquals("Server text", liveStatus(play(start, event(2, "step_waiting", "something_new", "Server text")), en))
+    }
     private val json = Json { ignoreUnknownKeys = true }
     private fun trace(): List<RoomEvent> = json.decodeFromString(javaClass.classLoader!!.getResource("fixtures/room_v1.json")!!.readText())
     private fun begin() = ChatState(activeSessionId = 1, isStreaming = true, messages = persistentListOf(

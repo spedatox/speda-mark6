@@ -287,7 +287,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         messages: state.messages.map(m =>
           m.id === action.payload.id
             ? {
-                ...m, content: '', tools: [], files: [], status: action.payload.status, isError: false,
+                ...m, content: '', tools: [], files: [], status: action.payload.status, phone: undefined, isError: false,
                 thinking: undefined, thinkingDone: false, thinkingMs: undefined, thinkingRedacted: false,
               }
             : m
@@ -326,7 +326,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...state,
         messages: state.messages.map(m =>
-          m.id === action.payload.id ? { ...m, status: action.payload.status } : m
+          m.id === action.payload.id ? { ...m, status: action.payload.status, phone: undefined } : m
         ),
       }
 

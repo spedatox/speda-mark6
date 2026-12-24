@@ -1041,6 +1041,52 @@ export async function deletePortal(config: AppConfig, name: string): Promise<voi
   })
 }
 
+// ── Device bridge — the owner's phones as tools for the agents ──────────────
+
+export interface PhoneEnrollment {
+  id: string
+  device_id: string
+  label: string
+  enabled: boolean
+  revoked: boolean
+  capabilities: Record<string, { granted?: boolean }>
+  app_version: string
+  /** UTC without an offset, as the server stores it. */
+  last_seen: string | null
+  /** Whether the phone has a push registration; the server refuses to enable without one. */
+  push: boolean
+  open_commands: { operation_id: string; tool: string; status: string }[]
+}
+
+/** Throws with the server's own reason, so a refusal is shown as it was given. */
+async function phoneRequest(config: AppConfig, path: string, init: RequestInit = {}) {
+  const res = await fetch(`${config.apiBase}/device-bridge/enrollments${path}`, init)
+  const body = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`)
+  return body
+}
+
+export async function getPhones(config: AppConfig): Promise<PhoneEnrollment[]> {
+  const body = await phoneRequest(config, '', { headers: authHeaders(config) })
+  return (body.enrollments as PhoneEnrollment[]).filter(phone => !phone.revoked)
+}
+
+export const setPhoneEnabled = (config: AppConfig, id: string, enabled: boolean) =>
+  phoneRequest(config, `/${encodeURIComponent(id)}/enabled`, {
+    method: 'POST',
+    headers: authHeaders(config, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ enabled }),
+  })
+
+export const revokePhone = (config: AppConfig, id: string) =>
+  phoneRequest(config, `/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders(config) })
+
+/** Clear a command whose outcome is unknown, once the owner has looked at the phone. */
+export const resolvePhoneCommand = (config: AppConfig, id: string, operation: string) =>
+  phoneRequest(config, `/${encodeURIComponent(id)}/commands/${encodeURIComponent(operation)}/resolve`, {
+    method: 'POST', headers: authHeaders(config),
+  })
+
 export async function notionLoginUrl(config: AppConfig): Promise<{ auth_url?: string; error?: string }> {
   const res = await fetch(`${config.apiBase}/connections/notion/login`, { headers: authHeaders(config)})
   if (!res.ok) return { error: `HTTP ${res.status}` }

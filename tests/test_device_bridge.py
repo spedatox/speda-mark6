@@ -22,7 +22,7 @@ from app.schemas.llm import Block, LLMMessage
 from app.services.coordination_budget import digest
 from app.services.device_bridge import BridgeError, DeviceBridge, executor_name, signing_payload
 from app.services.operation_waits import OperationWaits
-from app.skills.device import DeviceStatusSkill
+from app.skills.device import DeviceAlarmSkill, DeviceMediaSkill, DeviceOpenSkill, DeviceStatusSkill
 from tests.test_coordination import setup, reply
 
 PHONE = 'speda-go-google-pixel-8'
@@ -113,6 +113,13 @@ async def binding_of(memory):
 async def command_of(memory):
     async with memory.sessions() as db:
         return (await db.scalars(select(DeviceCommand))).one()
+
+
+async def phone_states(memory, run_id):
+    """(event kind, `phone`) for every event that tells the clients about the phone."""
+    async with memory.sessions() as db:
+        rows = await db.scalars(select(RoomEvent).where(RoomEvent.run_id == run_id).order_by(RoomEvent.sequence))
+        return [(e.kind, e.payload['phone']) for e in rows if 'phone' in e.payload]
 
 
 def tool_result(bits):
@@ -208,6 +215,17 @@ async def test_status_suspends_then_resumes_from_the_phone_report(memory):
     assert tool_result(t.bits)['battery'] == 81
     assert (await command_of(memory)).status == 'finished'
     assert await t.bridge.cursor(row) == {'executor': executor_name(t.phone.enrollment), 'sequence': 1}
+    assert await phone_states(memory, t.run_id) == [('step_waiting', 'waiting'), ('operation_finished', 'done')]
+
+
+async def test_a_decline_on_the_phone_is_shown_as_declined(memory):
+    t = await start_status(memory)
+    binding = await binding_of(memory)
+    row = await signed(t.bridge, t.phone, 'GET', '/device-bridge/commands')
+    claimed = await t.bridge.claim(row, binding.operation_id)
+    await t.bridge.complete(row, t.phone.envelope(claimed['operation_id'], claimed['fingerprint'],
+        {'status': 'denied', 'code': 'owner_declined'}))
+    assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', 'declined')
 
 
 async def test_a_fast_phone_answers_inside_the_inline_wait_without_suspending(memory):
@@ -244,6 +262,7 @@ async def test_unclaimed_command_expires_as_a_definite_no_op(memory):
     await t.bits.coordinator.live[t.run_id]
     result = tool_result(t.bits)
     assert (result['status'], result['code']) == ('cancelled', 'not_claimed')
+    assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', 'not_reached')
 
 
 async def test_a_lapsed_claim_is_unknown_and_held_never_resent(memory):
@@ -262,6 +281,40 @@ async def test_a_lapsed_claim_is_unknown_and_held_never_resent(memory):
         assert (await db.get(OperationBinding, binding.id)).state == 'reconciling'
     assert len(t.fcm.sent) == sent and len(t.bits.client.calls) == 1
     assert (await t.bridge.pending(row)) == []
+    assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', 'unknown')
+
+    # The owner sees it in settings, checks the phone and clears it. Nothing resumes or is re-sent.
+    [listed] = (await t.bridge.enrollments(1))[0]['open_commands']
+    assert listed == {'operation_id': binding.operation_id, 'tool': 'device_status', 'status': 'unknown'}
+    for _ in range(2):
+        assert (await t.bridge.resolve(1, t.phone.enrollment, binding.operation_id))['status'] == 'resolved'
+    assert (await t.bridge.enrollments(1))[0]['open_commands'] == []
+    await t.waits.drain()
+    async with memory.sessions() as db:
+        assert (await db.get(OperationBinding, binding.id)).state == 'reconciling'
+    assert len(t.fcm.sent) == sent and len(t.bits.client.calls) == 1
+
+
+async def test_only_an_unknown_command_can_be_marked_checked(memory):
+    t = await start_status(memory)
+    binding = await binding_of(memory)
+    for owner, operation, code in ((1, binding.operation_id, 'not_unknown'), (1, 'f' * 32, 'not_found'),
+                                   (2, binding.operation_id, 'not_found')):
+        with pytest.raises(BridgeError) as refused:
+            await t.bridge.resolve(owner, t.phone.enrollment, operation)
+        assert refused.value.code == code
+    assert (await command_of(memory)).status == 'queued'
+
+
+@pytest.mark.parametrize('skill,args,sent', [
+    (DeviceAlarmSkill, {'action': 'set_alarm', 'time': '07:30', 'days': [1, 5], 'label': 'Gym', 'device': 'x'},
+     {'action': 'set_alarm', 'time': '07:30', 'days': [1, 5], 'label': 'Gym'}),
+    (DeviceMediaSkill, {'action': 'volume', 'percent': 0}, {'action': 'volume', 'percent': 0}),
+    (DeviceOpenSkill, {'action': 'play', 'query': 'Sezen Aksu', 'app': ''}, {'action': 'play', 'query': 'Sezen Aksu'}),
+])
+async def test_phone_tools_send_only_their_own_arguments(skill, args, sent):
+    assert skill().arguments(args) == sent
+    assert skill.read_only is False
 
 
 async def test_disabled_bridge_refuses_claims_and_foreign_envelopes(memory):
