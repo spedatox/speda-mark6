@@ -25,7 +25,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -146,9 +146,10 @@ class OctaviusProtocol:
             raise Stage("snapshot", f"SQLite database not found at {source}")
 
         def copy():
-            with sqlite3.connect(f"file:{source}?mode=ro", uri=True) as src, sqlite3.connect(dest) as out:
+            # A connection's own `with` only ends the transaction; an open handle keeps Windows from deleting the file.
+            with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as src, closing(sqlite3.connect(dest)) as out:
                 src.backup(out)
-            with sqlite3.connect(dest) as check:
+            with closing(sqlite3.connect(dest)) as check:
                 return check.execute("PRAGMA integrity_check").fetchone()[0]
         try:
             verdict = await asyncio.to_thread(copy)
