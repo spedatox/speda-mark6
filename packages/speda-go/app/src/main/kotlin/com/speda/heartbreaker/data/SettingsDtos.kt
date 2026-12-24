@@ -342,8 +342,6 @@ data class Portal(
     @SerialName("added_at") val addedAt: String? = null,
     @SerialName("last_login") val lastLogin: String? = null,
     @SerialName("last_status") val lastStatus: String? = null,
-    /** Whether the browser container currently holds cookies for this portal. */
-    val session: Boolean? = null,
 )
 
 /** Whether the Playwright container is up at all. `off` means the deployment

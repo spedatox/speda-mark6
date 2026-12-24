@@ -31,7 +31,7 @@ DOMAIN_SKILLS = {
     "fill_document": ("FillDocumentSkill",),
     "edit_document": ("EditDocumentSkill",),
     "health_data": ("HealthDataSkill",),
-    "browser": ("BrowsePageSkill", "BrowserActSkill"),
+    "browser": ("BrowsePageSkill", "BrowserSkill"),
     "news": ("NewsHeadlinesSkill", "NewsWatchSkill", "NewsDeepDiveSkill", "ReadArticleSkill"),
     "hisar": ("HisarSkill",),
     "transit": ("BusArrivalsSkill",),

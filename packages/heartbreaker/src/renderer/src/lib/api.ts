@@ -983,8 +983,6 @@ export interface Portal {
   added_at?: string
   last_login?: string
   last_status?: string
-  /** Whether the browser container currently holds cookies for this portal. */
-  session?: boolean
 }
 
 export interface BrowserStatus {

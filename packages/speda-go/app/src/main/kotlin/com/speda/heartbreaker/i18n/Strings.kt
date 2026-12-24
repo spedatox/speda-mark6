@@ -398,10 +398,7 @@ data class AppStrings(
          *  unreachable right now. */
         val browserContainerOff: String,
         val browserContainerDown: (String) -> String,
-        val signIn: String,
-        val forgetSession: String,
-        val hasSession: String,
-        val noSession: String,
+        val testPortal: String,
         /** Device bridge: agent tools that run on this phone (BRIDGE_DESIGN.md). */
         val deviceBridge: String,
         val deviceBridgeToggle: String,
