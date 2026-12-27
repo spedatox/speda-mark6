@@ -361,9 +361,12 @@ interface Props {
   /** Layout set this while a just-selected session's history is in flight and
    *  no local cache existed to show meanwhile — see handleSelectSession. */
   historyLoading?: boolean
+  /** A message another surface wants sent as the first of a new chat. */
+  firstMessage?: string | null
+  onFirstMessageSent?: () => void
 }
 
-export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged, historyLoading, onSelectSession }: Props) {
+export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged, historyLoading, onSelectSession, firstMessage, onFirstMessageSent }: Props) {
   const workerFeed = useWorkerStreams(config)
   const t = useT()
   const { state, dispatch } = useChatContext()
@@ -1021,6 +1024,14 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
   // it without listing it as a dependency (which would make them change identity
   // every chunk and defeat the memoized message rows).
   sendRef.current = send
+
+  // The store follows an agent switch a moment later and resets the view when it does.
+  const freshChat = state.config?.agentId === config.agentId && state.activeSessionId === null && state.messages.length === 0 && !state.isStreaming
+  useEffect(() => {
+    if (!firstMessage || !freshChat) return
+    onFirstMessageSent?.()
+    void sendRef.current?.(firstMessage)
+  }, [firstMessage, freshChat, onFirstMessageSent])
 
   // Stop: cancel the detached run on the backend (dropping the socket alone no
   // longer stops it), then abort the local fetch. The backend persists whatever

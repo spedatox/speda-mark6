@@ -297,8 +297,10 @@ function GroupLabel({ label }: { label: string }) {
    away, and the rest should be behind a list. Pinned rows are scoped to the
    current agent because the fetch is (see lib/api's project functions), so
    switching agents swaps this block wholesale. */
-function ProjectsNav({ config, active, onOpen }: {
+function ProjectsNav({ config, active, onOpen, pinnedOnly }: {
   config: AppConfig; active: boolean; onOpen: (projectId?: number) => void
+  /** On the phone the bottom bar opens Projects, so the drawer keeps only the pinned ones. */
+  pinnedOnly?: boolean
 }) {
   const t = useT()
   const [hover, setHover] = useState(false)
@@ -321,7 +323,7 @@ function ProjectsNav({ config, active, onOpen }: {
 
   return (
     <div style={{ padding: '0 16px 4px' }}>
-      <button
+      {!pinnedOnly && <button
         onClick={() => onOpen()}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
@@ -341,7 +343,7 @@ function ProjectsNav({ config, active, onOpen }: {
           <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
         </svg>
         {t.projects.nav}
-      </button>
+      </button>}
 
       {pinned.map(p => (
         <button
@@ -362,6 +364,37 @@ function ProjectsNav({ config, active, onOpen }: {
           </span>
         </button>
       ))}
+    </div>
+  )
+}
+
+/* ── News ─────────────────────────────────────────────────────────────────────
+   The desk, and under it the topics the owner follows with what is new on each. */
+function NewsNav({ news, mobile }: { news: NewsNavProps; mobile?: boolean }) {
+  const t = useT().news
+  const row = (on: boolean): React.CSSProperties => ({
+    width: '100%', height: 34, padding: '0 10px', display: 'flex', alignItems: 'center', gap: '0.6rem',
+    cursor: 'pointer', textAlign: 'left', color: on ? 'var(--hb-text)' : 'var(--hb-text-dim)',
+    fontFamily: 'var(--font-chat)', fontSize: '0.885rem', fontWeight: on ? 500 : 400,
+  })
+  const deskOn = news.at !== null && news.at.topicId === null
+  return (
+    <div style={{ padding: '0 16px 4px' }}>
+      {!mobile && <button className={deskOn ? 'hb-row hb-row-active' : 'hb-row'} style={row(deskOn)} onClick={() => news.onOpen(null)}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+          style={{ color: deskOn ? 'var(--hb-cyan-bright)' : 'var(--hb-icon-dim)', flexShrink: 0 }}><path d={NEWS_ICON} /></svg>
+        {t.title}
+      </button>}
+      {news.topics.length > 0 && <>
+        <GroupLabel label={t.followed} />
+        {news.topics.map(topic => {
+          const on = news.at?.topicId === topic.id
+          return <button key={topic.id} className={on ? 'hb-row hb-row-active' : 'hb-row'} style={row(on)} onClick={() => news.onOpen(topic.id)}>
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{topic.name}</span>
+            {topic.new > 0 && <b style={{ marginLeft: 'auto', flexShrink: 0, fontWeight: 600, fontSize: '0.8rem' }}>{t.newCount(topic.new)}</b>}
+          </button>
+        })}
+      </>}
     </div>
   )
 }
@@ -837,8 +870,18 @@ function SidebarFooter({ profile, onOpenSettings }: { profile: AppProfile; onOpe
   )
 }
 
+export const NEWS_ICON = 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.5 9h6M7.5 12.5h6M7.5 16h3.5'
+
+interface NewsNavProps {
+  /** Where the desk is: closed, on the front page, or on one followed topic. */
+  at: { topicId: number | null } | null
+  topics: { id: number; name: string; new: number }[]
+  onOpen: (topicId: number | null) => void
+}
+
 /* ── Main component ───────────────────────────────────────────────────────── */
 interface Props {
+  news: NewsNavProps
   profile: AppProfile
   config: AppConfig
   isOpen: boolean
@@ -856,7 +899,7 @@ interface Props {
   projectsOpen: boolean
 }
 
-export default function Sidebar({ profile, config, isOpen, mobile, onSelectSession, onToggle, onNewChat, onOpenSettings, switchAgent, onOpenProjects, projectsOpen }: Props) {
+export default function Sidebar({ profile, config, isOpen, mobile, onSelectSession, onToggle, onNewChat, onOpenSettings, switchAgent, onOpenProjects, projectsOpen, news }: Props) {
   const t = useT()
   const { state, dispatch } = useChatContext()
   const [search, setSearch]         = useState('')
@@ -990,7 +1033,8 @@ export default function Sidebar({ profile, config, isOpen, mobile, onSelectSessi
         {/* Projects — the workspace surface, above the loose chat history for
             the same reason it sits there in every client that has one: a
             project is where work lives, the list below is where it lands. */}
-        <ProjectsNav config={config} active={projectsOpen} onOpen={onOpenProjects} />
+        <ProjectsNav config={config} active={projectsOpen} onOpen={onOpenProjects} pinnedOnly={mobile} />
+        <NewsNav news={news} mobile={mobile} />
 
         {/* Session list */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '0.25rem 16px 0.5rem' }}>
@@ -1019,7 +1063,7 @@ export default function Sidebar({ profile, config, isOpen, mobile, onSelectSessi
                   <SessionItem
                     key={session.id}
                     session={session}
-                    active={state.activeSessionId === session.id}
+                    active={!news.at && state.activeSessionId === session.id}
                     onSelect={() => onSelectSession(session.id)}
                     config={config}
                     running={runningSessions.has(session.id)}

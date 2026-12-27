@@ -6,7 +6,7 @@ News desk skills (Tier 1 read + Tier 2 analyst).
 
 Four tools over the two-tier news architecture:
   - news_headlines  — read the always-on RSS store (Tier 1, free)
-  - news_watch      — manage the breaking-news keyword watchlist
+  - news_watch      — manage the followed and muted topics
   - news_deep_dive  — NewsData.io corroboration/history (Tier 2, quota-budgeted)
   - read_article    — free full-text extraction from an article URL (trafilatura)
 
@@ -57,7 +57,7 @@ class NewsHeadlinesSkill(Skill):
         "analysis — that is news_deep_dive's job. Returns recent headlines newest-"
         "first with outlet, category, a one-line summary, and how many other "
         "outlets ran the same story (a free corroboration signal); flagged items "
-        "(matched a watched keyword) are marked."
+        "(on a topic the owner follows) are marked."
     )
     read_only = True
     input_schema = {
@@ -65,7 +65,7 @@ class NewsHeadlinesSkill(Skill):
         "properties": {
             "since_hours": {"type": "integer", "description": "Look-back window in hours (default 24).", "default": 24},
             "category": {"type": "string", "description": "Optional outlet category filter, e.g. 'ekonomi', 'dunya', 'teknoloji'."},
-            "flagged_only": {"type": "boolean", "description": "Only headlines that matched a watched keyword.", "default": False},
+            "flagged_only": {"type": "boolean", "description": "Only headlines on a topic the owner follows.", "default": False},
             "limit": {"type": "integer", "description": "Max headlines (default 40, cap 120).", "default": 40},
         },
         "required": [],
@@ -111,72 +111,63 @@ class NewsHeadlinesSkill(Skill):
         return "\n".join(lines)
 
 
-# ── Tier 1: manage the watchlist ─────────────────────────────────────────────
+# ── Tier 1: followed and muted topics ────────────────────────────────────────
 
 class NewsWatchSkill(Skill):
     name = "news_watch"
     deferred = True
-    search_keywords = "news watch monitor topic alert subscribe follow"
+    search_keywords = "news watch monitor topic alert subscribe follow mute"
     description = (
-        "Manages the breaking-news keyword watchlist — the terms (a company, a "
-        "place like 'OSTİM', a topic like 'siber') that get flagged the instant "
-        "they appear in the RSS stream and escalated to a push notification. Use "
-        "it when the owner says things like 'X geçen haberleri anında bildir' or "
-        "'stop tracking Y'. Do NOT use it to search existing news — that is "
-        "news_headlines. Actions: 'add' a keyword, 'remove' (deactivate) one, or "
-        "'list' the current watchlist with hit counts. Matching is case- and "
-        "Turkish-diacritic-insensitive. Returns a confirmation or the current list."
+        "Manages the topics the owner follows or has muted on the news desk. New "
+        "headlines are matched to a followed topic by meaning, collected under it "
+        "on the desk, and a real development sends the owner a notification. Use "
+        "it when the owner says things like 'X ile ilgili haberleri bildir', 'stop "
+        "tracking Y' or 'I don't want to see Z in the news'. Do NOT use it to "
+        "search existing news — that is news_headlines. Actions: 'add' (follow), "
+        "'mute' (keep it off the front page), 'remove' (neither), or 'list'. Name "
+        "one topic plainly, as a person would say it. Returns a confirmation or "
+        "the current list."
     )
     read_only = False
     input_schema = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["add", "remove", "list"], "description": "What to do with the watchlist."},
-            "keyword": {"type": "string", "description": "The keyword for add/remove (ignored for list)."},
+            "action": {"type": "string", "enum": ["add", "mute", "remove", "list"], "description": "What to do."},
+            "keyword": {"type": "string", "description": "The topic for add/mute/remove (ignored for list)."},
         },
         "required": ["action"],
     }
 
     async def execute(self, args: dict, context: AgentContext) -> str:
+        from app.news.desk import set_topic
         action = (args.get("action") or "").strip().lower()
         keyword = (args.get("keyword") or "").strip()
         async with AsyncSessionLocal() as db:
             if action == "list":
-                rows = list((await db.execute(select(NewsWatch).order_by(NewsWatch.id))).scalars().all())
+                rows = list((await db.execute(
+                    select(NewsWatch).where(NewsWatch.active.is_(True)).order_by(NewsWatch.id))).scalars().all())
                 if not rows:
-                    return "The news watchlist is empty. Add a keyword to get flagged the moment it hits the wire."
-                out = ["News watchlist:"]
-                for w in rows:
-                    state = "active" if w.active else "off"
-                    out.append(f"- '{w.keyword}' ({state}, {w.hit_count} hits)")
-                return "\n".join(out)
+                    return "The owner follows no news topics and has muted none."
+                return "\n".join(["News topics:"] + [
+                    f"- '{w.keyword}' ({'muted' if w.muted else f'followed, {w.hit_count} notifications'})" for w in rows])
 
             if not keyword:
-                return "A 'keyword' is required for add/remove."
-            norm = normalize_text(keyword)
-            existing = (
-                await db.execute(select(NewsWatch).where(NewsWatch.keyword_norm == norm))
-            ).scalar_one_or_none()
-
-            if action == "add":
-                if existing is not None:
-                    existing.active = True
-                    existing.keyword = keyword
-                    await db.commit()
-                    return f"'{keyword}' is now being watched (reactivated). New matching headlines will flag and notify."
-                db.add(NewsWatch(keyword=keyword, keyword_norm=norm,
-                                 created_by=context.agent_id, active=True))
-                await db.commit()
-                return f"Now watching '{keyword}'. The next matching headline flags and pushes a flash."
+                return "A 'keyword' is required for add, mute and remove."
+            if action in ("add", "mute"):
+                await set_topic(db, keyword, muted=action == "mute", created_by=context.agent_id)
+                return (f"'{keyword}' will stay off the front page." if action == "mute" else
+                        f"Now following '{keyword}'. New reports appear on the news desk and a real development notifies the owner.")
 
             if action == "remove":
+                existing = (await db.execute(select(NewsWatch).where(
+                    NewsWatch.keyword_norm == normalize_text(keyword)).limit(1))).scalar_one_or_none()
                 if existing is None or not existing.active:
-                    return f"'{keyword}' was not on the active watchlist."
+                    return f"'{keyword}' was not followed or muted. Use 'list' for the exact names."
                 existing.active = False
                 await db.commit()
-                return f"Stopped watching '{keyword}'."
+                return f"'{keyword}' is no longer followed or muted."
 
-            return "Unknown action. Use 'add', 'remove', or 'list'."
+            return "Unknown action. Use 'add', 'mute', 'remove', or 'list'."
 
 
 # ── Tier 2: NewsData.io analyst ──────────────────────────────────────────────

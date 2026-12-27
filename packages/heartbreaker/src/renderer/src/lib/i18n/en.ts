@@ -73,6 +73,21 @@ const en = {
       older: 'Older',
     },
   },
+  news: {
+    title: 'News', chat: 'Chat', systems: 'Systems', tabs: 'Main screens',
+    listen: 'Listen', stop: 'Stop', followed: 'Following', newCount: (n: number) => `${n} new`,
+    sources: (n: number) => (n === 1 ? '1 source' : `${n} sources`),
+    end: (n: number, all: string) => `That's it for today. ${n} out of ${all} headlines.`,
+    fromDay: (day: string) => `This page is from ${day}.`,
+    rest: 'See the rest', frontPage: 'Front page', more: 'Show more', noMore: "That's every headline from the last two days.", retry: 'Try again',
+    known: 'What is known', unfolded: 'How it unfolded',
+    follow: 'Follow', following: 'Following', unfollow: 'Stop following', mute: "Don't show this topic", undo: 'Undo',
+    muted: (topic: string) => `“${topic}” will stay off your front page.`, mutedTopics: 'Muted topics', unmute: (topic: string) => `Show ${topic} again`,
+    ask: 'Ask Friday about this', send: 'Send', isNew: 'New', quiet: 'Nothing new on this yet.',
+    loading: 'Loading…', offline: "Couldn't reach the server.", none: "Today's page isn't written yet.",
+    writing: "Friday is writing today's page…", failed: "Friday couldn't finish today's page.", writeNow: 'Write it now',
+    actionFailed: "That didn't go through. Try again.",
+  },
   projects: {
     workspace: {
       "folder": "Project folder",

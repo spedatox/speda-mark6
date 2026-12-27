@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.data
 
+import com.speda.heartbreaker.domain.NewsDesk
+import com.speda.heartbreaker.domain.NewsHeadline
+import com.speda.heartbreaker.domain.NewsTopic
 import com.speda.heartbreaker.domain.AircraftSpec
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.domain.ChatMessage
@@ -393,6 +396,33 @@ class IgorApi(
             }
         }.getOrDefault(false)
     }
+
+    // ── The news desk ─────────────────────────────────────────────────────────
+
+    suspend fun fetchNewsDesk(config: AppConfig): NewsDesk? = news { getString(config, "/news/desk")?.let { json.decodeFromString<NewsDesk>(it) } }
+
+    suspend fun writeNewsEdition(config: AppConfig): Boolean = news { postEmpty(config, "/news/edition") } != null
+
+    /** Follow, or mute, the topic of a front-page story. */
+    suspend fun markNewsStory(config: AppConfig, editionId: Int, storyId: Int, muted: Boolean): Boolean = news {
+        postJson(config, "/news/topics", buildJsonObject { put("edition_id", editionId); put("story_id", storyId); put("muted", muted) })
+    } != null
+
+    suspend fun fetchNewsTopic(config: AppConfig, id: Int): NewsTopic? =
+        news { getString(config, "/news/topics/$id")?.let { json.decodeFromString<NewsTopic>(it) } }
+
+    suspend fun markNewsTopicSeen(config: AppConfig, id: Int): Boolean = news { postEmpty(config, "/news/topics/$id/seen") } != null
+
+    suspend fun dropNewsTopic(config: AppConfig, id: Int): Boolean = news { deleteRequest(config, "/news/topics/$id") } != null
+
+    /** Headlines of the last two days, newest first, [NEWS_PAGE] at a time. */
+    suspend fun fetchNewsHeadlines(config: AppConfig, before: Int?): List<NewsHeadline>? = news {
+        val page = before?.let { "&before_id=$it" }.orEmpty()
+        getString(config, "/news/items?since_hours=48&limit=$NEWS_PAGE$page")?.let { json.decodeFromString<List<NewsHeadline>>(it) }
+    }
+
+    /** Null when the server refused or could not be reached. */
+    private suspend fun <T> news(call: () -> T?): T? = withContext(Dispatchers.IO) { runCatching(call).getOrNull() }
 
     // ── Sessions / messages / welcome ─────────────────────────────────────────
 
@@ -1930,5 +1960,9 @@ class IgorApi(
         @SerialName("created_at") val createdAt: String = "",
     ) {
         fun toModel() = ProjectFile(id, name, mediaType, size, chars, createdAt)
+    }
+
+    companion object {
+        const val NEWS_PAGE = 60
     }
 }

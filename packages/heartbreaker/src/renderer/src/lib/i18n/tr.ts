@@ -67,6 +67,21 @@ const tr: Dict = {
       older: 'Daha eski',
     },
   },
+  news: {
+    title: 'Haberler', chat: 'Sohbet', systems: 'Sistemler', tabs: 'Ana ekranlar',
+    listen: 'Dinle', stop: 'Durdur', followed: 'Takip ettiklerin', newCount: (n: number) => `${n} yeni`,
+    sources: (n: number) => `${n} kaynak`,
+    end: (n: number, all: string) => `Bugünlük bu kadar. ${all} başlıktan ${['hiçbiri', 'biri', 'ikisi', 'üçü', 'dördü', 'beşi', 'altısı', 'yedisi'][n] ?? `${n} tanesi`}.`,
+    fromDay: (day: string) => `Bu sayfa ${day} gününden.`,
+    rest: 'Kalanlara göz at', frontPage: 'Ön sayfa', more: 'Daha fazla göster', noMore: 'Son iki günün bütün başlıkları bu kadar.', retry: 'Tekrar dene',
+    known: 'Bilinenler', unfolded: 'Nasıl gelişti',
+    follow: 'Takip et', following: 'Takip ediliyor', unfollow: 'Takibi bırak', mute: 'Bu konuyu gösterme', undo: 'Geri al',
+    muted: (topic: string) => `“${topic}” artık ön sayfanda çıkmayacak.`, mutedTopics: 'Gizlenen konular', unmute: (topic: string) => `${topic} konusunu yeniden göster`,
+    ask: "Bu haberi Friday'e sor", send: 'Gönder', isNew: 'Yeni', quiet: 'Bu konuda henüz yeni bir şey yok.',
+    loading: 'Yükleniyor…', offline: 'Sunucuya ulaşılamadı.', none: 'Bugünün sayfası henüz yazılmadı.',
+    writing: 'Friday bugünün sayfasını yazıyor…', failed: 'Friday bugünün sayfasını tamamlayamadı.', writeNow: 'Şimdi yaz',
+    actionFailed: 'İşlem tamamlanamadı. Tekrar dene.',
+  },
   projects: {
     workspace: {
       "folder": "Proje klasörü",

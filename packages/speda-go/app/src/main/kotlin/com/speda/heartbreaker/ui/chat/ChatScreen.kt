@@ -7,6 +7,21 @@ import androidx.activity.compose.BackHandler
 import com.speda.heartbreaker.ui.projects.ProjectsScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.speda.heartbreaker.ui.news.NEWS_AGENT
+import com.speda.heartbreaker.ui.news.NewsScreen
+import com.speda.heartbreaker.ui.news.rememberNewsDesk
+import com.speda.heartbreaker.ui.shell.HomeTab
+import com.speda.heartbreaker.ui.shell.HomeTabs
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -100,7 +115,8 @@ private const val STICK_SLACK_PX = 96
  * off-canvas sidebar drawer overlaid (Layout.tsx's slot arrangement at the
  * mobile breakpoint).
  *
- * COMMS and SYS open the agent comms tray and systems board (M4 surfaces).
+ * The tab bar under the composer swaps in the news desk, projects and the
+ * systems board; COMMS opens the agent comms tray.
  *
  * There is no war room here. The House Party Protocol is a desktop surface —
  * see the note on HeartbreakerRoot.
@@ -282,13 +298,12 @@ fun ChatScreen(
         armedBySpeda?.let { skyfallArm = it; vm.clearSkyfall() }
     }
     var commsOpen by remember { mutableStateOf(false) }
-    var boardOpen by remember { mutableStateOf(false) }
+    // The main screens under the composer. The chat stays composed beneath the
+    // others, so a draft and a running answer are there on the way back.
+    var tab by remember { mutableStateOf(HomeTab.Chat) }
+    val news = rememberNewsDesk(graph.api, config.apiBase, config.apiKey)
+    var newsTopic by remember { mutableStateOf<Int?>(null) }
     var switcherOpen by remember { mutableStateOf(false) }
-    // The projects surface. A full-screen sheet over the transcript rather than
-    // a tab: it is a place you go and come back from, and back is what leaves.
-    // Two pieces of state rather than one nullable id, because "closed" and
-    // "open on the grid" are both meaningful and a lone Int? cannot say both.
-    var projectsOpen by remember { mutableStateOf(false) }
     var projectsInitialId by remember { mutableStateOf<Int?>(null) }
     val brand = Brands.BRANDS[agentId] ?: Brands.BRANDS.getValue(Brands.DEFAULT_AGENT)
     val activeTitle = state.sessions.firstOrNull { it.id == state.activeSessionId }?.title
@@ -359,6 +374,18 @@ fun ChatScreen(
             graph.api.saveConfigPreferences(config, mapOf("agent_language" to JsonPrimitive(next)))
         }
     }
+    // A question about a story opens a new chat with Friday, once that chat is up.
+    var pendingAsk by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingAsk, state.config, state.activeSessionId, state.messages.isEmpty(), state.isStreaming) {
+        val ask = pendingAsk ?: return@LaunchedEffect
+        val ready = agentId == NEWS_AGENT && state.config == config && state.activeSessionId == null && state.messages.isEmpty()
+        if (ready && !state.isStreaming) { pendingAsk = null; sendTurn(ask, emptyList(), emptyList(), null) }
+    }
+    val focus = LocalFocusManager.current
+    val openTab: (HomeTab) -> Unit = { next -> focus.clearFocus(); newsTopic = null; projectsInitialId = null; tab = next }
+    // The keyboard needs the room more than the tabs do, and voice mode is a place of its own.
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val tabs = !typing && !(voiceOn && tab == HomeTab.Chat)
     // A heard utterance goes out as soon as no turn is in the way. Leaving
     // voice mode drops it: it was spoken to a mode that is no longer listening.
     LaunchedEffect(heard, state.isStreaming, voiceOn) {
@@ -381,7 +408,7 @@ fun ChatScreen(
     val listUnderComposer = glass && !voiceOn && state.messages.isNotEmpty()
 
     Box(modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().imePadding()) {
+        Column(Modifier.fillMaxSize().then(if (tab == HomeTab.Chat) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}).imePadding()) {
             HudStrip(
                 health = health,
                 agentName = brand.name,
@@ -582,11 +609,66 @@ fun ChatScreen(
                             mentionMembers = state.room?.members,
                             onSend = sendTurn,
                             onStop = { vm.stop() },
-                            modifier = Modifier.navigationBarsPadding(),
+                            modifier = if (tabs) Modifier else Modifier.navigationBarsPadding(),
                         )
+                        if (tabs) HomeTabs(HomeTab.Chat, openTab)
                     }
                 },
             )
+        }
+
+        if (tab != HomeTab.Chat) {
+            BackHandler { openTab(HomeTab.Chat) }
+            Column(
+                Modifier.fillMaxSize()
+                    .then(if (tab == HomeTab.News) Modifier else Modifier.background(palette.base))
+                    // The hidden chat must not take taps that land between controls.
+                    .pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                // The tabs already stand clear of the system bar, so the screen above must not.
+                Box(Modifier.weight(1f).then(if (tabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+                    when (tab) {
+                        HomeTab.News -> NewsScreen(
+                            news = news,
+                            api = graph.api,
+                            audioSessionId = graph.voiceLevels.sessionId,
+                            turkish = settings.locale == "tr",
+                            topicId = newsTopic,
+                            onTopic = { newsTopic = it },
+                            onMenu = { drawerOpen = true },
+                            onAsk = { ask ->
+                                openTab(HomeTab.Chat)
+                                vm.setVoice(false)
+                                pendingAsk = ask
+                                if (agentId == NEWS_AGENT) vm.newChat() else onAgentChange(NEWS_AGENT)
+                            },
+                            modifier = Modifier.imePadding().navigationBarsPadding(),
+                        )
+                        HomeTab.Projects -> ProjectsScreen(
+                            config = config,
+                            api = graph.api,
+                            initialProjectId = projectsInitialId,
+                            onClose = { openTab(HomeTab.Chat) },
+                            onOpenChat = { sessionId, projectId ->
+                                openTab(HomeTab.Chat)
+                                vm.selectSession(sessionId, projectId)
+                            },
+                            onNewChat = { projectId ->
+                                openTab(HomeTab.Chat)
+                                vm.newChat(projectId)
+                            },
+                        )
+                        else -> SystemsBoardScreen(
+                            config = config,
+                            graph = graph,
+                            settings = settings,
+                            sessionCount = state.sessions.size,
+                            onClose = { openTab(HomeTab.Chat) },
+                        )
+                    }
+                }
+                if (tabs) HomeTabs(tab, openTab)
+            }
         }
 
         // The drawer slides over the transcript, so with glass on it refracts it.
@@ -599,12 +681,14 @@ fun ChatScreen(
             sessions = state.sessions,
             activeSessionId = state.activeSessionId,
             userName = settings.userName,
-            onSelectSession = { vm.selectSession(it) },
-            onNewChat = { vm.newChat() },
+            onSelectSession = { openTab(HomeTab.Chat); pendingAsk = null; vm.selectSession(it) },
+            onNewChat = { openTab(HomeTab.Chat); pendingAsk = null; vm.newChat() },
             onOpenProjects = { projectId ->
+                openTab(HomeTab.Projects)
                 projectsInitialId = projectId
-                projectsOpen = true
             },
+            topics = news.desk?.topics.orEmpty(),
+            onOpenTopic = { id -> openTab(HomeTab.News); newsTopic = id },
             onRenameSession = { id, title -> vm.renameSession(id, title) },
             onDeleteSession = { vm.deleteSession(it) },
             onClose = { drawerOpen = false },
@@ -613,30 +697,10 @@ fun ChatScreen(
             onOpenSettings = { drawerOpen = false; settingsOpen = true },
             // Moved off the header (note #3) — these live in the profile menu now.
             onToggleComms = { drawerOpen = false; commsOpen = true },
-            onToggleBoard = { drawerOpen = false; boardOpen = true },
         )
         }
         if (roomActions) RoomActions(state.room, state.isStreaming || membershipBusy, roomError, settings.locale == "tr",
             { action, id -> vm.changeMember(action, id) }, { roomActions = false })
-
-        // Full-screen projects sheet; back closes it, exactly like settings.
-        if (projectsOpen) {
-            BackHandler { projectsOpen = false }
-            ProjectsScreen(
-                config = config,
-                api = graph.api,
-                initialProjectId = projectsInitialId,
-                onClose = { projectsOpen = false },
-                onOpenChat = { sessionId, projectId ->
-                    projectsOpen = false
-                    vm.selectSession(sessionId, projectId)
-                },
-                onNewChat = { projectId ->
-                    projectsOpen = false
-                    vm.newChat(projectId)
-                },
-            )
-        }
 
         // Full-screen settings sheet over everything; back closes it.
         if (settingsOpen) {
@@ -661,18 +725,6 @@ fun ChatScreen(
         // AGENT_COMMS — the inter-agent traffic tray, a full-width bottom slab.
         if (commsOpen) {
             AgentCommsScreen(config = config, api = graph.api, onClose = { commsOpen = false })
-        }
-
-        // SYSTEMS 56A. — uplink, routing matrix, budget, RTT trace, knowledge bank.
-        if (boardOpen) {
-            BackHandler { boardOpen = false }
-            SystemsBoardScreen(
-                config = config,
-                graph = graph,
-                settings = settings,
-                sessionCount = state.sessions.size,
-                onClose = { boardOpen = false },
-            )
         }
 
         // SKYFALL — the launch countdown. Last in the stack so it covers every

@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import { workspaceTour } from './sidePaneDemoData'
+import { newsDesk, newsHeadlines, newsTopic } from './newsDemoData'
 
 export function sidePaneFixture(): Plugin {
   const executionId = workspaceTour.executionId
@@ -48,7 +49,10 @@ export function sidePaneFixture(): Plugin {
           owner_agent: 'optimus', execution_type: 'forge', model: 'Demo worker', can_interrupt: false, can_message: false, last_sequence: 2 }
         const body = path === `/legion/executions/${executionId}` ? execution
           : path === '/legion/executions' ? [execution]
-          : path === '/sessions/1/room' ? null
+          : path === '/news/desk' ? newsDesk
+          : path === '/news/items' ? newsHeadlines
+          : path.startsWith('/news/topics/') ? newsTopic
+          : /^\/sessions\/\d+\/room$/.test(path) ? null
           : path.endsWith('/snapshot') ? { session_id: 1, sequence: 2, omitted: 0, cards: [
               { parent_step_id: parentStepId, parent_message_id: 'response', run: workspaceTour },
             ] }

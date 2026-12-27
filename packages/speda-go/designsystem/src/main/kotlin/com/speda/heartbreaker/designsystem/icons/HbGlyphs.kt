@@ -118,6 +118,38 @@ object HbGlyphs {
         line(9f, 6f, 15f, 12f, color); line(15f, 12f, 9f, 18f, color)
     }
 
+    /** Chevron pointing left — back. */
+    @Composable
+    fun ChevronLeft(color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) = Glyph(size, modifier, stroke = 1.8f) {
+        line(15f, 5f, 8f, 12f, color); line(8f, 12f, 15f, 19f, color)
+    }
+
+    /** A folded newspaper — the news desk. Same path as the desktop's NEWS_ICON. */
+    @Composable
+    fun News(color: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) = Glyph(size, modifier, stroke = 1.6f) {
+        pathString("M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.5 9h6M7.5 12.5h6M7.5 16h3.5", color)
+    }
+
+    /** Round speech bubble — the chat tab. */
+    @Composable
+    fun ChatRound(color: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) = Glyph(size, modifier, stroke = 1.6f) {
+        pathString("M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.4A7.5 7.5 0 1 1 20 11.5z", color)
+    }
+
+    /** Four tiles — the systems tab. */
+    @Composable
+    fun Grid(color: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) = Glyph(size, modifier, stroke = 1.6f) {
+        rect(4f, 4f, 6f, 6f, color); rect(14f, 4f, 6f, 6f, color); rect(4f, 14f, 6f, 6f, color); rect(14f, 14f, 6f, 6f, color)
+    }
+
+    /** Filled play triangle. */
+    @Composable
+    fun Play(color: Color, size: Dp = 15.dp, modifier: Modifier = Modifier) = Glyph(size, modifier) { fill("M7 4.5v15l12-7.5z", color) }
+
+    /** Filled square — stop playback. */
+    @Composable
+    fun Halt(color: Color, size: Dp = 15.dp, modifier: Modifier = Modifier) = Glyph(size, modifier) { fill("M7 6h10v12H7z", color) }
+
     /** A document — the sheet with its corner turned. Same path the deck's
      *  file-read tool step and the desktop's memory rail use. */
     @Composable
@@ -263,6 +295,12 @@ object HbGlyphs {
             val p = PathParser().parsePathString(d).toPath()
             p.transform(Matrix().apply { scale(k, k) })
             ds.drawPath(p, color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+
+        fun fill(d: String, color: Color) {
+            val p = PathParser().parsePathString(d).toPath()
+            p.transform(Matrix().apply { scale(k, k) })
+            ds.drawPath(p, color)
         }
     }
 }

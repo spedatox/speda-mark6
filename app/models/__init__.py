@@ -21,7 +21,7 @@ from app.models import academic, route, place, owner_place
 from app.models import client_compat
 from app.models import health_sample
 from app.models import automation_admission
-from app.models import news_item, news_watch, news_quota
+from app.models import news_item, news_watch, news_quota, news_desk
 from app.models import client_memory
 from app.models import oauth
 from app.models import legion

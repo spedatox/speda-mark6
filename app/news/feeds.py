@@ -45,13 +45,23 @@ FEEDS: list[tuple[str, str, str]] = [
     ("Yeni Akit", "dunya", "https://www.yeniakit.com.tr/rss/haber/dunya"),
     ("Yeni Akit", "teknoloji", "https://www.yeniakit.com.tr/rss/haber/teknoloji"),
     # ── English outlets ──────────────────────────────────────────────────────
-    ("Daily Sabah", "world", "https://www.dailysabah.com/rss/world"),
     ("Yeni Şafak EN", "news", "https://www.yenisafak.com/en/rss"),
     # ── Additional Turkish outlets ───────────────────────────────────────────
     # /rss 404s — the outlet moved its feed to the CDN host it advertises in
     # the homepage <link rel="alternate">. The old URL failed every poll.
     ("Haber7", "gundem", "https://i12.haber7.net/sondakika/newsstand/latest.xml"),
     ("Star", "gundem", "https://www.star.com.tr/rss/rss.asp"),
+    ("AA", "gundem", "https://www.aa.com.tr/tr/rss/default?cat=guncel"),
+    ("AA", "teknoloji", "https://www.aa.com.tr/tr/rss/default?cat=bilim-teknoloji"),
+    # ── AI, security and technology ──────────────────────────────────────────
+    ("Webrazzi", "teknoloji", "https://webrazzi.com/feed/"),
+    ("ShiftDelete", "teknoloji", "https://shiftdelete.net/feed"),
+    ("The Hacker News", "security", "https://feeds.feedburner.com/TheHackersNews"),
+    ("BleepingComputer", "security", "https://www.bleepingcomputer.com/feed/"),
+    ("SecurityWeek", "security", "https://www.securityweek.com/feed/"),
+    ("The Verge", "ai", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"),
+    ("TechCrunch", "ai", "https://techcrunch.com/category/artificial-intelligence/feed/"),
+    ("OpenAI", "ai", "https://openai.com/news/rss.xml"),
 ]
 
 

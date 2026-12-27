@@ -20,7 +20,7 @@ Regression tests: `node --test packages/heartbreaker/tests/*.test.cjs`.
 
 Load `/#theme=modern&agent=speda&view=welcome` to see the whole deck in a theme
 without a backend. `theme` is any id in THEMES (profile/theme.ts), `agent` any
-brand, and `view` is `welcome`, `chat` or `settings`.
+brand, and `view` is `welcome`, `chat`, `news` or `settings`.
 
 Load `/#mentions` for the real agent mention editor without a backend. Verify
 typing `@` opens the logo/name list, filtering and arrow/Enter/Tab selection,

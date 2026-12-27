@@ -16,7 +16,7 @@ async def fire_news_flash(app, *, keyword, item):
     body = TriggerRequest(idempotency_key=identity, output_mode='push', payload={
         'job':'news_flash', 'keyword':keyword[:500], 'item':{'title':item.title[:1000],
             'url':item.url[:4096], 'outlet':item.outlet[:100]},
-        'task':'Assess this watched headline; corroborate with at most one news_deep_dive if necessary. Return SKIP if no notification is warranted.'})
+        'task':'The owner follows this topic and this headline looks like a real development in it. Tell them what changed in one or two sentences; corroborate with at most one news_deep_dive if necessary. Return SKIP if no notification is warranted.'})
     try:
         return await service.start(1, 'friday', body)
     except CoordinationError as exc:

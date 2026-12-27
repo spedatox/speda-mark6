@@ -10,7 +10,7 @@ import { useSettings } from '../store/settings'
 import { useIsMobile, useViewportMatch } from '../lib/useIsMobile'
 import { fetchMessages } from '../lib/api'
 import { loadMessages, saveMessages } from '../store/messageCache'
-import Sidebar from './Sidebar'
+import Sidebar, { NEWS_ICON } from './Sidebar'
 import Header, { DeckRail } from './Header'
 import ChatMain from './ChatMain'
 import SettingsModal from './SettingsModal'
@@ -24,6 +24,9 @@ import HousePartyModal from './HousePartyModal'
 import LockdownModal from './LockdownModal'
 import SkyfallCountdown from './SkyfallCountdown'
 import ProjectsView from './ProjectsView'
+import NewsDesk, { NEWS_AGENT, NewsListen, newsDay } from './NewsDesk'
+import { useNewsDesk } from '../lib/news'
+import { useT } from '../lib/i18n'
 import { useProjectNavigation } from '../lib/useProjectNavigation'
 import type { SkyfallArm } from '../lib/api'
 import { fade, tones } from '../profile/theme'
@@ -122,14 +125,19 @@ function Deck({
   // The right telemetry column. Permanent by default — it is the glanceable
   // half of the Systems Board — but collapsible from the rail, because two
   // 280px columns is a lot of horizontal room on a laptop.
-  const telemetryOpen = !paneVisible && settings.telemetryOpen !== false
+  // The news desk, like the projects surface below, replaces the chat column. It
+  // needs the telemetry column's room for the open story.
+  const [newsAt, setNewsAt] = useState<{ topicId: number | null } | null>(null)
+  const news = useNewsDesk(config)
+  const { news: newsText, projects: { nav: projectsText } } = useT()
+  const telemetryOpen = !paneVisible && !newsAt && settings.telemetryOpen !== false
 
   const isMobile = useIsMobile()
   const narrowDeck = useViewportMatch('(max-width: 1100px)')
   const useSidebarDrawer = isMobile || (paneVisible && narrowDeck)
   // Rail geometry, stated once: five 44px tiles on 8px gaps, one of which
   // (war room) hides inside the war room itself.
-  const railTiles = (inWarRoom ? 4 : 5) - (paneVisible ? 1 : 0)
+  const railTiles = (inWarRoom ? 4 : 5) - (paneVisible || newsAt ? 1 : 0)
   const railWidth = railTiles * 44 + (railTiles - 1) * 8
   // Mobile drawer state is session-local and starts closed — the drawer only
   // ever opens from an explicit tap on the header menu button.
@@ -151,6 +159,8 @@ function Deck({
     const expectedViewEpoch = viewRef.current.viewEpoch + (viewRef.current.activeSessionId === sessionId ? 0 : 1)
     setDrawerOpen(false)
     setProjectsAt(null)
+    setNewsAt(null)
+    setPendingAsk(null)
     const effectiveAgentId = agentIdOverride || config.agentId
     const effectiveConfig: AppConfig = { ...config, agentId: effectiveAgentId }
     // Show the cached transcript instantly (also the offline fallback), then let
@@ -192,6 +202,8 @@ function Deck({
   const handleNewChat = useCallback(() => {
     setDrawerOpen(false)
     setProjectsAt(null)
+    setNewsAt(null)
+    setPendingAsk(null)
     // No projectId — New chat from the sidebar is always a LOOSE chat, even
     // while a project is open. Inheriting the open project here is how a
     // workspace's standing instructions end up on an unrelated conversation.
@@ -204,6 +216,16 @@ function Deck({
     setProjectsAt(null)
     dispatch({ type: 'NEW_CHAT', payload: { projectId } })
   }, [dispatch])
+
+  // A question about a story opens a new chat with Friday. Switching agents takes
+  // a moment, so the message waits here until that chat is the one on screen.
+  const [pendingAsk, setPendingAsk] = useState<string | null>(null)
+  const askFriday = (message: string) => {
+    setNewsAt(null)
+    setPendingAsk(message)
+    if (config.agentId === NEWS_AGENT) dispatch({ type: 'NEW_CHAT' })
+    else switchAgent(NEWS_AGENT)
+  }
 
   return (
     <div className={paneVisible ? 'hb-side-pane-layout' : undefined}
@@ -234,16 +256,18 @@ function Deck({
         switchAgent={switchAgent}
         onOpenProjects={(projectId) => {
           setDrawerOpen(false)
+          setNewsAt(null)
           setProjectsAt({ projectId: projectId ?? null })
         }}
         projectsOpen={projectsAt !== null}
+        news={{ at: newsAt, topics: news.desk?.topics ?? [], onOpen: topicId => { setDrawerOpen(false); setProjectsAt(null); setNewsAt({ topicId }) } }}
       />
 
       {/* The chat column. Inset on all four sides so it reads as an island
           floating on the void rather than a pane bolted to the window edge —
           the telemetry column supplies its own right margin, so this one only
           closes the gap when the column is folded away. */}
-      <div style={{
+      <div className="hb-column" style={{
         flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0,
         margin: isMobile ? 0 : `20px ${telemetryOpen ? 0 : 20}px 20px 0`,
       }}>
@@ -256,6 +280,11 @@ function Deck({
           // space, so the title row needs none.
           onRestorePane={restorePane}
           railClearance={isMobile || telemetryOpen ? 0 : railWidth}
+          heading={newsAt ? {
+            title: newsText.title,
+            detail: news.desk ? newsDay(news.desk.today, settings.locale) : undefined,
+            action: <NewsListen config={config} desk={news.desk} />,
+          } : undefined}
         />
         {inWarRoom && (
           <PartyRosterStrip
@@ -265,7 +294,17 @@ function Deck({
             onOpenConfig={() => setCoresOpen(true)}
           />
         )}
-        {projectsAt ? (
+        {newsAt ? (
+          <NewsDesk
+            config={config}
+            desk={news.desk}
+            offline={news.offline}
+            reload={news.reload}
+            topicId={newsAt.topicId}
+            onTopic={topicId => setNewsAt({ topicId })}
+            onAsk={askFriday}
+          />
+        ) : projectsAt ? (
           <ProjectsView
             config={config}
             locale={settings.locale}
@@ -274,7 +313,9 @@ function Deck({
             onOpenChat={(sessionId, projectId) => handleSelectSession(sessionId, projectId)}
             onNewChat={handleNewProjectChat}
           />
-        ) : (
+        ) : null}
+        {/* Kept mounted behind the other screens, so an unsent draft survives a visit to them. */}
+        <div style={{ display: newsAt || projectsAt ? 'none' : 'contents' }}>
           <ChatMain
             config={config}
             onSelectSession={handleSelectSession}
@@ -282,7 +323,23 @@ function Deck({
             onCloseVoice={() => setVoiceOpen(false)}
             partyEngaged={partyEngaged}
             historyLoading={historyLoading}
+            firstMessage={config.agentId === NEWS_AGENT ? pendingAsk : null}
+            onFirstMessageSent={() => setPendingAsk(null)}
           />
+        </div>
+        {isMobile && !inWarRoom && (
+          <nav className="hb-tabs" aria-label={newsText.tabs}>
+            {([
+              [newsText.chat, 'M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.4A7.5 7.5 0 1 1 20 11.5z', !newsAt && !projectsAt, () => { setNewsAt(null); setProjectsAt(null) }],
+              [newsText.title, NEWS_ICON, !!newsAt, () => { setProjectsAt(null); setNewsAt({ topicId: null }) }],
+              [projectsText, 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z', !!projectsAt && !newsAt, () => { setNewsAt(null); setProjectsAt({ projectId: null }) }],
+              [newsText.systems, 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', false, () => setBoardOpen(true)],
+            ] as const).map(([label, icon, on, go]) => (
+              <button key={label} aria-label={label} aria-current={on ? 'page' : undefined} onClick={go}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+              </button>
+            ))}
+          </nav>
         )}
       </div>
 
@@ -307,7 +364,7 @@ function Deck({
           voiceOpen={voiceOpen}
           onToggleVoice={() => setVoiceOpen(v => !v)}
           telemetryOpen={telemetryOpen}
-          onToggleTelemetry={paneVisible ? undefined : () => update({ telemetryOpen: !telemetryOpen })}
+          onToggleTelemetry={paneVisible || newsAt ? undefined : () => update({ telemetryOpen: !telemetryOpen })}
           rightInset={paneVisible ? 'calc(40px + var(--hb-side-pane-width) + var(--hb-side-pane-divider-width))' : undefined}
           inWarRoom={inWarRoom}
           onOpenWarRoom={onEnterWarRoom}

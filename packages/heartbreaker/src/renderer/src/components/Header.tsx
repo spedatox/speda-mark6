@@ -170,10 +170,12 @@ interface Props {
    *  which is not in this flow, never lands on top of a long session title. */
   railClearance?: number
   onRestorePane?: () => void
+  /** A surface other than the chat names itself here instead of the conversation. */
+  heading?: { title: string; detail?: string; action?: React.ReactNode }
 }
 
 export default function Header({
-  config, sidebarOpen, onToggleSidebar, railClearance = 0, onRestorePane,
+  config, sidebarOpen, onToggleSidebar, railClearance = 0, onRestorePane, heading,
 }: Props) {
   const t = useT()
   const { state } = useChatContext()
@@ -220,7 +222,7 @@ export default function Header({
 
       {/* Session title — reads inline over the deck, no plate behind it */}
       <span
-        title={activeSession?.title || undefined}
+        title={heading ? undefined : activeSession?.title || undefined}
         style={{
           fontFamily: 'var(--font-ui)', fontSize: 22, fontWeight: 600,
           letterSpacing: '0.02em', color: 'var(--hb-text)',
@@ -228,7 +230,7 @@ export default function Header({
           maxWidth: '46%', flexShrink: 1, minWidth: 0,
         }}
       >
-        {activeSession?.title || t.header.newConversation}
+        {heading?.title ?? (activeSession?.title || t.header.newConversation)}
       </span>
 
       {/* Which workspace this conversation belongs to. It sits beside the title
@@ -238,7 +240,8 @@ export default function Header({
           without opening the project. On a brand-new chat started from a
           project it appears before the first word is typed, which is the point:
           you know which workspace you are about to write into. */}
-      {projectName && (
+      {heading?.detail && <span className="hb-hide-sm" style={{ color: 'var(--hb-text-dim)', fontSize: '0.875rem', whiteSpace: 'nowrap' }}>{heading.detail}</span>}
+      {!heading && projectName && (
         <span
           title={`${t.projects.inProject}: ${projectName}`}
           className="glass-round"
@@ -263,7 +266,7 @@ export default function Header({
 
       {/* Live state — the pill appears only while the agent is actually working,
           so a settled deck stays quiet. */}
-      {state.isStreaming && (
+      {!heading && state.isStreaming && (
         <span className="glass-round" style={{
           display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0,
           height: 28, padding: '0 12px 0 10px',
@@ -283,7 +286,8 @@ export default function Header({
 
       <div style={{ flex: 1, minWidth: 0 }} />
 
-      {state.activeSessionId != null && config.agentId !== 'warroom' && <button
+      {heading?.action}
+      {!heading && state.activeSessionId != null && config.agentId !== 'warroom' && <button
         className="hb-btn hb-tile" data-room-actions aria-label={t.room.actions} title={t.room.actions}
         onClick={() => window.dispatchEvent(new CustomEvent('speda:room-actions'))}
         style={{ width: 30, height: 30, flexShrink: 0, fontSize: 21 }}>⋯</button>}
@@ -296,7 +300,7 @@ export default function Header({
           <path d="M3 5h18v14H3zM14 5v14" />
         </svg>
       </RailTile>}
-      <OpenPreviewFile />
+      {!heading && <OpenPreviewFile />}
       <div style={{ width: railClearance, flexShrink: 0 }} />
     </div>
   )

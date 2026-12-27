@@ -27,12 +27,14 @@ async def test_feed_retries_transient_transport_failures_but_rejects_html(failur
 
 async def test_a_folded_headline_is_not_judged_again(tmp_path, monkeypatch):
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-    from app.news import collector
+    from app.models.news_watch import NewsWatch
+    from app.news import collector, desk
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'news.db'}")
     async with engine.begin() as conn:
-        await conn.run_sync(lambda c: [t.create(c) for t in (collector.NewsItem.__table__, collector.NewsWatch.__table__)])
-    monkeypatch.setattr(collector, "AsyncSessionLocal", async_sessionmaker(engine, expire_on_commit=False))
+        await conn.run_sync(lambda c: [t.create(c) for t in (collector.NewsItem.__table__, NewsWatch.__table__)])
+    for module in (collector, desk):
+        monkeypatch.setattr(module, "AsyncSessionLocal", async_sessionmaker(engine, expire_on_commit=False))
     monkeypatch.setattr(collector, "enabled_feeds", lambda: [("A", "world", "a"), ("B", "world", "b")])
     monkeypatch.setattr(collector, "_folded", {})
 

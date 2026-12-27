@@ -20,6 +20,8 @@ ADDITIONS={
     'coord_project_tasks':{'callsign':'VARCHAR(32)'},
     'native_automations':{'connection_binding':"JSON NOT NULL DEFAULT '{{}}'"},
     'native_telegram_inputs':{'model':'VARCHAR(255)','reply_context':'JSON'},
+    'news_watches':{'muted':'BOOLEAN NOT NULL DEFAULT false','context':"TEXT NOT NULL DEFAULT ''",
+        'checked_item_id':'INTEGER NOT NULL DEFAULT 0','seen_at':'TIMESTAMP'},
     'oauth_identity_generations':{'account':'VARCHAR(64)'},
     'place_sets':{'center_kind':'VARCHAR(16)'},
     'route_geometries':{'extra_json':'TEXT'},

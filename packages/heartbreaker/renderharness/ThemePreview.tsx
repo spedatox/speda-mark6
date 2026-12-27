@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useState } from 'react'
 import Layout from '../src/renderer/src/components/Layout'
 import NeuralBackground from '../src/renderer/src/components/NeuralBackground'
 import { ProfileContext } from '../src/renderer/src/components/Sidebar'
@@ -10,11 +10,14 @@ import type { AppConfig, ChatMessage } from '../src/renderer/src/lib/types'
 import { mapReview, workspaceTour } from './sidePaneDemoData'
 
 const query = new URLSearchParams(window.location.hash.slice(1))
-const brand = BRANDS[query.get('agent') || 'speda'] ?? BRANDS.speda
-const profile = { ...brand, accentHover: deriveAccents(brand.accent).bright }
+const buildProfile = (id: string) => {
+  const brand = BRANDS[id] ?? BRANDS.speda
+  return { ...brand, accentHover: deriveAccents(brand.accent).bright }
+}
+const firstProfile = buildProfile(query.get('agent') || 'speda')
 const view = query.get('view') || 'welcome'
 const asked = query.get('theme')
-const config: AppConfig = { apiBase: `${window.location.origin}/__side-pane`, apiKey: 'side-pane-demo', agentId: brand.agentId }
+const firstConfig: AppConfig = { apiBase: `${window.location.origin}/__side-pane`, apiKey: 'side-pane-demo', agentId: firstProfile.agentId }
 const messages: ChatMessage[] = [
   { id: 'q', role: 'user', content: 'Yarınki sunum için neler hazır, neler eksik?', tools: [], isStreaming: false, isError: false },
   { id: 'a', role: 'assistant', tools: [], subagents: [workspaceTour, mapReview], isStreaming: false, isError: false,
@@ -26,16 +29,23 @@ const sessions = ['Yarınki sunum', 'Haftalık bütçe', 'Sunucu bakımı', 'Tat
 
 export default function ThemePreview() {
   const store = useSettingsProvider()
+  const [profile, setProfile] = useState(firstProfile)
+  const [config, setConfig] = useState(firstConfig)
   const theme = isThemeId(asked) && store.settings.theme === 'stark' ? asked : store.settings.theme
-  useLayoutEffect(() => { selectTheme(theme); applyTheme(profile.accent) }, [theme])
+  useLayoutEffect(() => { selectTheme(theme); applyTheme(profile.accent) }, [theme, profile])
   const [state, dispatch] = useReducer(chatReducer, {
-    ...initialState, config, sessionsLoaded: true, sessions,
+    ...initialState, config: firstConfig, sessionsLoaded: true, sessions,
     activeSessionId: view === 'chat' ? 1 : null, messages: view === 'chat' ? messages : [],
   })
+  const switchAgent = (id: string) => {
+    const next = { ...config, agentId: id }
+    setProfile(buildProfile(id)); setConfig(next); dispatch({ type: 'SET_CONFIG', payload: next })
+  }
   useEffect(() => {
     document.documentElement.lang = 'tr'
-    if (view !== 'settings') return
-    const click = (match: RegExp) => [...document.querySelectorAll('button')].find((b) => match.test(b.title || b.textContent || ''))?.click()
+    if (view !== 'settings' && view !== 'news') return
+    const click = (match: RegExp) => [...document.querySelectorAll('button')].find((b) => match.test(b.title || b.getAttribute('aria-label') || b.textContent || ''))?.click()
+    if (view === 'news') { const id = setTimeout(() => click(/^Haberler/), 300); return () => clearTimeout(id) }
     const steps = [/Ahmet Erol/, /^Ayarlar/, /^Arayüz/].map((label, i) => setTimeout(() => click(label), 200 + i * 300))
     return () => steps.forEach(clearTimeout)
   }, [])
@@ -44,7 +54,7 @@ export default function ThemePreview() {
       <ChatContext.Provider value={{ state, dispatch }}>
         <ProfileContext.Provider value={profile}>
           <NeuralBackground agentId={profile.agentId} />
-          <Layout profile={profile} config={config} switchAgent={() => {}} partyEngaged={false}
+          <Layout profile={profile} config={config} switchAgent={switchAgent} partyEngaged={false}
             inWarRoom={false} onEnterWarRoom={() => {}} onExitWarRoom={() => {}} />
         </ProfileContext.Provider>
       </ChatContext.Provider>

@@ -231,6 +231,11 @@ class Settings(BaseSettings):
     news_quota_auto_flag: int = 50
     news_quota_digest: int = 50
     news_flash_cooldown_min: int = 120
+    # The news desk: when Friday writes the morning's front page (owner's local time,
+    # checked on the news poll) and what the owner wants on it.
+    news_edition_time: str = '06:30'
+    news_interests: str = ('artificial intelligence, cybersecurity, technology, and major news from Türkiye; '
+                           'world news only when it is big')
     newsdata_api_key: str = ''
 
     # Temp outputs

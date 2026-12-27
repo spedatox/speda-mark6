@@ -5,21 +5,21 @@
 Tier-1 RSS collector — the always-on watcher.
 
 `poll_all()` is what the n8n clock calls via POST /news/poll: fetch every
-enabled feed concurrently, parse, dedup, store new headlines, match them against
-the keyword watchlist, and escalate hits to a NightCrawler push turn (cooldowned).
-It is pure Python + DB — cheap enough to run every few minutes with no quota
-anxiety. Per-feed failures are isolated: one dead outlet never fails the poll.
+enabled feed concurrently, parse, dedup, store new headlines, then let the news
+desk (app/news/desk.py) check them against the topics the owner follows.
+Per-feed failures are isolated: one dead outlet never fails the poll.
 
-The orchestrator only ever gets involved on a keyword HIT, through the
-existing /trigger machinery (app/news/escalate.py) — never per polled item.
-The one model call per poll is the same-story check: local embeddings shortlist
-each new headline's nearest earlier one, and the background model decides.
+The orchestrator only ever gets involved when a followed story moves on, through
+the existing /trigger machinery (app/news/escalate.py) — never per polled item.
+A poll makes at most two small model calls: the same-story check (local
+embeddings shortlist each new headline's nearest earlier one, and the background
+model decides) and the followed-topic check.
 """
 
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from time import mktime
 
 import feedparser
@@ -29,9 +29,7 @@ from sqlalchemy import delete, select
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models.news_item import NewsItem
-from app.models.news_watch import NewsWatch
-from app.news import escalate
-from app.news.dedup import canonical_url, normalize_text, title_hash
+from app.news.dedup import canonical_url, title_hash
 from app.news.feeds import enabled_feeds
 
 logger = logging.getLogger(__name__)
@@ -105,9 +103,10 @@ async def poll_all(app=None, *, prune: bool = True) -> dict:
     fetched = [item for batch in batches for item in batch]
 
     new_count = 0
-    flagged_count = 0
+    # Feeds repeat entries for weeks. One older than the retention window would be
+    # pruned and then stored again as if it had just happened.
+    oldest = datetime.utcnow() - timedelta(days=max(1, settings.news_retention_days))
     async with AsyncSessionLocal() as db:
-        watches = await _active_watches(db)
         # Within-batch dedup: first occurrence wins; later outlets fold into also_in.
         seen_urls: set[str] = set()
         candidates = []
@@ -115,7 +114,7 @@ async def poll_all(app=None, *, prune: bool = True) -> dict:
             if item["url"] in seen_urls:
                 continue
             seen_urls.add(item["url"])
-            if item["url"] in _folded:
+            if item["url"] in _folded or (item["published_at"] and item["published_at"] < oldest):
                 continue
             stored = (
                 await db.execute(select(NewsItem.id).where(NewsItem.url == item["url"]))
@@ -150,23 +149,17 @@ async def poll_all(app=None, *, prune: bool = True) -> dict:
                 summary=item["summary"], published_at=item["published_at"],
                 fetched_at=datetime.utcnow(), also_in="[]",
             )
-            match = _match_watch(item["title"], item["summary"], watches)
-            if match is not None:
-                new_row.flagged = True
-                new_row.flagged_keyword = match.keyword
-                flagged_count += 1
             db.add(new_row)
             await db.commit()
             await db.refresh(new_row)
             new_count += 1
             resolved[index] = new_row
 
-            if match is not None:
-                await _maybe_escalate(db, app, match, new_row)
-
         if prune:
             await _prune(db)
 
+    from app.news import desk
+    flagged_count = await desk.follow_topics(app)
     stats = {"enabled": True, "feeds": len(feeds), "fetched": len(fetched),
              "new": new_count, "flagged": flagged_count}
     logger.info("news_poll_complete", extra=stats)
@@ -243,22 +236,6 @@ async def _same_stories(app, db, candidates) -> dict:
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-async def _active_watches(db) -> list[NewsWatch]:
-    return list(
-        (await db.execute(select(NewsWatch).where(NewsWatch.active.is_(True)))).scalars().all()
-    )
-
-
-def _match_watch(title: str, summary: str, watches: list[NewsWatch]) -> NewsWatch | None:
-    """First active keyword whose normalized form appears in the normalized
-    title+summary. Diacritic/case-insensitive via dedup.normalize_text."""
-    hay = normalize_text(f"{title} {summary}")
-    for w in watches:
-        if w.keyword_norm and w.keyword_norm in hay:
-            return w
-    return None
-
-
 def _add_also_in(row: NewsItem, outlet: str) -> None:
     try:
         outlets = json.loads(row.also_in or "[]")
@@ -267,24 +244,6 @@ def _add_also_in(row: NewsItem, outlet: str) -> None:
     if outlet != row.outlet and outlet not in outlets:
         outlets.append(outlet)
         row.also_in = json.dumps(outlets, ensure_ascii=False)
-
-
-async def _maybe_escalate(db, app, watch: NewsWatch, item: NewsItem) -> None:
-    """Fire a NightCrawler flash for a keyword hit, honouring the per-keyword
-    cooldown so a developing story doesn't spam the owner."""
-    now = datetime.now(timezone.utc)
-    cooldown = timedelta(minutes=settings.news_flash_cooldown_min)
-    last = watch.last_hit_at
-    if last is not None and last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
-    if last is not None and now - last < cooldown:
-        logger.info("news_flash_cooldown", extra={"keyword": watch.keyword})
-        return
-    watch.last_hit_at = now.replace(tzinfo=None)
-    watch.hit_count += 1
-    await db.commit()
-    if app is not None:
-        await escalate.fire_news_flash(app, keyword=watch.keyword, item=item)
 
 
 async def _prune(db) -> None:
