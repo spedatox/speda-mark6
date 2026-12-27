@@ -118,4 +118,28 @@ class ClientTransportTest {
             assertTrue(requests.all { it.method == "GET" && it.key == "test-owner-key" })
         }
     }
+
+    @Test fun a_quick_language_switch_and_back_leaves_the_last_choice_saved() {
+        val revision = java.util.concurrent.atomic.AtomicInteger(47)
+        val language = java.util.concurrent.atomic.AtomicReference("en")
+        val refusals = java.util.concurrent.atomic.AtomicInteger(1)
+        server({ request ->
+            if (request.method == "GET") 200 to "{\"revision\":${revision.get()},\"instance_id\":\"i\"}"
+            else {
+                val body = Json.parseToJsonElement(request.body).jsonObject
+                // Like the backend: another device's change, then only the current revision saves.
+                if (refusals.getAndDecrement() > 0 || body["expected_revision"]!!.jsonPrimitive.int != revision.get())
+                    409 to "{\"detail\":\"Configuration changed\"}"
+                else {
+                    language.set(body["values"]!!.jsonObject["agent_language"]!!.jsonPrimitive.content)
+                    200 to "{\"revision\":${revision.incrementAndGet()}}"
+                }
+            }
+        }) { api, config, _ ->
+            val saves = listOf("tr", "en").map { api.saveConfigPreferences(config, mapOf("agent_language" to JsonPrimitive(it))) }
+            runBlocking { saves.forEach { it.join() } }
+            assertEquals("en", language.get())
+            assertEquals(49, revision.get())
+        }
+    }
 }

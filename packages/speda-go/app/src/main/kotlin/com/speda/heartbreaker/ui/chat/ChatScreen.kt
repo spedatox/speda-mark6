@@ -378,14 +378,9 @@ fun ChatScreen(
     /** The master language switch — the composer's "+" menu and voice mode's
      *  chips throw the same one. */
     val changeLanguage: (String) -> Unit = { next ->
-        scope.launch {
-            // Local half first, so the interface has already changed
-            // language before the request lands.
-            graph.settings.setLocale(next)
-            // Stage the backend preference; Configuration provides the
-            // explicit restart action. Local speech uses its own locale.
-            graph.api.saveConfigPreferences(config, mapOf("agent_language" to JsonPrimitive(next)))
-        }
+        // The backend applies the reply language on save; local speech uses its own locale.
+        graph.api.saveConfigPreferences(config, mapOf("agent_language" to JsonPrimitive(next)))
+        scope.launch { graph.settings.setLocale(next) }
     }
     // A question about a story opens a new chat with Friday, once that chat is up.
     var pendingAsk by remember { mutableStateOf<String?>(null) }

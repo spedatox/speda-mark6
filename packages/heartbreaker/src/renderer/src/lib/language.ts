@@ -26,6 +26,40 @@ export function asLocale(code: string | null | undefined): Locale {
   return base === 'tr' || base === 'en' ? base : 'en'
 }
 
+/** Saves run one at a time, in the order they were chosen, and only the newest
+ * choice is kept waiting. Two overlapping saves read the same revision, so the
+ * backend refused the second one: a quick tr → en left every agent on Turkish
+ * under an English interface. A refused or failed save re-reads and retries. */
+const SAVE_ATTEMPTS = 4
+let wanted: { config: AppConfig; language: Locale } | null = null
+let saving: Promise<void> | null = null
+
+export function saveReplyLanguage(config: AppConfig, language: Locale): Promise<void> {
+  wanted = { config, language }
+  saving ??= drainReplyLanguage().finally(() => { saving = null })
+  return saving
+}
+
+async function drainReplyLanguage(): Promise<void> {
+  let failures = 0
+  while (wanted) {
+    const choice = wanted
+    try {
+      const snapshot = await getConfigSnapshot(choice.config)
+      if (wanted !== choice) continue
+      await saveConfig(choice.config, { agent_language: choice.language }, snapshot.revision, crypto.randomUUID())
+      failures = 0
+      if (wanted === choice) wanted = null
+    } catch (err) {
+      if (wanted !== choice) { failures = 0; continue }
+      if (++failures >= SAVE_ATTEMPTS) {
+        console.warn('Backend language preference was not saved', err)
+        wanted = null
+      } else await new Promise(resolve => setTimeout(resolve, 250 * failures))
+    }
+  }
+}
+
 export function useLanguage(config: AppConfig): {
   language: Locale
   setLanguage: (next: Locale) => void
@@ -34,18 +68,17 @@ export function useLanguage(config: AppConfig): {
 
   const setLanguage = useCallback(
     (next: Locale) => {
-      if (next === settings.locale) return
+      // Choosing the language already shown still saves it: another device may
+      // have moved the backend since.
       // Local half first, so the switch feels instant and the UI has already
       // changed language by the time the request lands. Both local settings
       // move together — a voice locale left behind is exactly the drift this
       // switch exists to remove.
       update({ locale: next, voiceLocale: speechLocale(next) })
       // Save the backend preference with a versioned write; it applies live.
-      void getConfigSnapshot(config).then(snapshot =>
-        saveConfig(config, { agent_language: next }, snapshot.revision, crypto.randomUUID())
-      ).catch(err => console.warn('Backend language preference was not saved', err))
+      void saveReplyLanguage(config, next)
     },
-    [config, settings.locale, update],
+    [config, update],
   )
 
   return { language: settings.locale, setLanguage }

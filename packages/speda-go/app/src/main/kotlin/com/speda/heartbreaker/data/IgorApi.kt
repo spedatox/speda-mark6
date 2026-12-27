@@ -25,7 +25,11 @@ import com.speda.heartbreaker.health.HealthSampleDto
 import com.speda.heartbreaker.health.HealthStatusDto
 import com.speda.heartbreaker.i18n.AppStrings
 import com.speda.heartbreaker.i18n.Tr
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +37,8 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -59,6 +65,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+private const val PREFERENCE_ATTEMPTS = 4
 
 /**
  * The backend transport — a Kotlin port of lib/api.ts. Streaming (chat/attach)
@@ -792,13 +800,28 @@ class IgorApi(
         json.decodeFromString(configRequest(config, "/config", "PUT", body))
     }
 
-    suspend fun saveConfigPreferences(config: AppConfig, values: Map<String, JsonElement>) {
-        // Preferences share the same revisioned store and explicit restart flow.
-        runCatching {
-            val snapshot = getConfigSnapshot(config)
-            saveConfig(config, values, snapshot.revision, java.util.UUID.randomUUID().toString(), emptyList())
-        }.onFailure { android.util.Log.w("Configuration", "Backend preference was not saved") }
-    }
+    private val preferenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val preferenceSaves = Mutex()
+
+    /** Saves in the order chosen, one at a time, and outlives the screen it was
+     *  chosen on. Overlapping saves read the same revision, so the backend refused
+     *  the later one; leaving the screen cancelled it. Either way the app showed
+     *  one language and the agents answered in the other. */
+    fun saveConfigPreferences(config: AppConfig, values: Map<String, JsonElement>): Job =
+        // Undispatched: the place in the queue is taken before this returns.
+        preferenceScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            preferenceSaves.withLock {
+                repeat(PREFERENCE_ATTEMPTS) { attempt ->
+                    val saved = runCatching {
+                        val snapshot = getConfigSnapshot(config)
+                        saveConfig(config, values, snapshot.revision, java.util.UUID.randomUUID().toString(), emptyList())
+                    }
+                    if (saved.isSuccess) return@withLock
+                    if (attempt < PREFERENCE_ATTEMPTS - 1) delay(250L * (attempt + 1))
+                }
+                android.util.Log.w("Configuration", "Backend preference was not saved")
+            }
+        }
 
     suspend fun getConfigPolicies(config: AppConfig): List<ConfigPolicy> = withContext(Dispatchers.IO) {
         json.decodeFromString<ConfigPolicies>(configRequest(config, "/config/policies")).policies

@@ -57,15 +57,13 @@ fun InterfaceTab(config: AppConfig, graph: AppGraph) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppLocale.entries.forEach { locale ->
                     ThemeChip(locale.label, active = settings.locale == locale.wire) {
-                        scope.launch {
-                            graph.settings.setLocale(locale.wire)
-                            // Backend preference is staged; Configuration shows
-                            // the pending restart. The interface changes immediately.
-                            graph.api.saveConfigPreferences(
-                                config,
-                                mapOf("agent_language" to JsonPrimitive(locale.wire)),
-                            )
-                        }
+                        // The backend applies the reply language on save. Not in this
+                        // screen's scope: leaving Settings must not cancel it.
+                        graph.api.saveConfigPreferences(
+                            config,
+                            mapOf("agent_language" to JsonPrimitive(locale.wire)),
+                        )
+                        scope.launch { graph.settings.setLocale(locale.wire) }
                     }
                 }
             }
