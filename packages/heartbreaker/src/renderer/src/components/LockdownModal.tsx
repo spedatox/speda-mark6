@@ -4,9 +4,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { engageLockdown } from '../lib/api'
 import type { AppConfig } from '../lib/types'
+import { black, fade, tones, white } from '../profile/theme'
 
 const MONO = 'var(--font-mono)'
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 const KEYFRAMES = `
 @keyframes lkdBg { from { opacity: 0; } to { opacity: 1; } }
@@ -74,7 +75,7 @@ export default function LockdownModal({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [busy, onClose])
 
-  const RED = 'var(--hb-red, #e8564a)'
+  const RED = 'var(--hb-red)'
 
   return (
     <div
@@ -82,7 +83,7 @@ export default function LockdownModal({
       style={{
         position: 'fixed', inset: 0, zIndex: 10050,
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem',
-        background: 'radial-gradient(ellipse 70% 60% at 50% 45%, rgba(232,86,74,0.12), rgba(9,3,4,0.82) 55%, rgba(4,2,2,0.94))',
+        background: `radial-gradient(ellipse 70% 60% at 50% 45%, ${fade(tones.lockdown, 0.12)}, ${fade(tones.inkBlood, 0.82)} 55%, ${fade(tones.inkBlood, 0.94)})`,
         backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
         animation: 'lkdBg 0.35s ease both',
       }}
@@ -95,7 +96,7 @@ export default function LockdownModal({
           position: 'relative', width: 'min(480px, 92vw)', overflow: 'hidden',
           padding: '1.4rem 1.5rem 1.5rem',
           border: `1px solid ${RED}66`,
-          boxShadow: `inset 0 1px 0 0 rgba(255,255,255,0.16), 0 0 40px rgba(232,86,74,0.20), 0 20px 60px rgba(0,0,0,0.6)`,
+          boxShadow: `inset 0 1px 0 0 ${white(0.16)}, 0 0 40px ${fade(tones.lockdown, 0.2)}, 0 20px 60px ${black(0.6)}`,
           animation: `lkdCard 0.55s cubic-bezier(0.16,1,0.3,1) both`,
         }}
       >
@@ -115,7 +116,7 @@ export default function LockdownModal({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{
               fontFamily: UI, fontSize: '1.15rem', fontWeight: 800, letterSpacing: '0.14em',
-              textTransform: 'uppercase', color: '#fff', lineHeight: 1.05,
+              textTransform: 'uppercase', color: tones.white, lineHeight: 1.05,
             }}>
               Lockdown Protocol
             </div>
@@ -140,7 +141,7 @@ export default function LockdownModal({
         {reason && (
           <div style={{
             marginTop: '0.8rem', padding: '0.5rem 0.7rem',
-            background: 'rgba(232,86,74,0.07)', border: `1px solid ${RED}33`,
+            background: fade(tones.lockdown, 0.07), border: `1px solid ${RED}33`,
           }}>
             <div style={{ fontFamily: MONO, fontSize: '0.5rem', letterSpacing: '0.18em', textTransform: 'uppercase', color: RED, marginBottom: 3 }}>
               Threat
@@ -182,7 +183,7 @@ export default function LockdownModal({
           display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '1.1rem',
           padding: '0.15rem 0.15rem 0.15rem 0.7rem',
           border: `1px solid ${error ? RED : `${RED}66`}`,
-          background: 'rgba(14,6,7,0.55)',
+          background: fade(tones.inkBlood, 0.55),
           animation: error ? 'lkdShake 0.4s ease' : 'none',
           transition: 'border-color 0.2s',
         }}>
@@ -232,9 +233,9 @@ export default function LockdownModal({
               flex: 1, padding: '0.6rem 1.1rem',
               cursor: busy || !pass.trim() ? 'default' : 'pointer',
               opacity: !pass.trim() ? 0.5 : 1,
-              background: `linear-gradient(180deg, rgba(232,86,74,0.30), rgba(232,86,74,0.12))`,
-              border: `1px solid ${RED}`, color: '#fff',
-              boxShadow: pass.trim() && !busy ? `0 0 18px rgba(232,86,74,0.38)` : 'none',
+              background: `linear-gradient(180deg, ${fade(tones.lockdown, 0.3)}, ${fade(tones.lockdown, 0.12)})`,
+              border: `1px solid ${RED}`, color: tones.white,
+              boxShadow: pass.trim() && !busy ? `0 0 18px ${fade(tones.lockdown, 0.38)}` : 'none',
               fontFamily: UI, fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.2em', textTransform: 'uppercase',
               transition: 'opacity 0.2s, box-shadow 0.2s',
             }}

@@ -40,6 +40,7 @@ import com.speda.heartbreaker.data.OctaviusRestoreState
 import com.speda.heartbreaker.data.SkyfallArm
 import com.speda.heartbreaker.data.SkyfallProject
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -179,7 +180,7 @@ fun ProtocolsTab(
             Readout(p.firewallRules) {
                 lock.rules.forEach { (label, on) ->
                     ReadoutLine(label, if (on) p.sealedLabel else p.openLabel,
-                        if (on) Color(0xFFE5897C) else palette.textFaint)
+                        if (on) Tone.dangerText else palette.textFaint)
                 }
             }
         }
@@ -484,8 +485,8 @@ private fun fmt(value: Double?): String =
 
 @Composable
 private fun levelColor(level: String?, fallback: Color): Color = when (level) {
-    "critical" -> Color(0xFFE5897C)
-    "watch" -> Color(0xFFD9A441)
+    "critical" -> Tone.dangerText
+    "watch" -> Tone.amberWatch
     else -> fallback
 }
 
@@ -493,17 +494,17 @@ private fun levelColor(level: String?, fallback: Color): Color = when (level) {
 @Composable
 private fun Readout(title: String, alarm: Boolean = false, content: @Composable () -> Unit) {
     val palette = LocalHbPalette.current
-    val rim = if (alarm) Color(0xFFD8483C).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.07f)
+    val rim = if (alarm) Tone.alarm.copy(alpha = 0.35f) else Tone.white.copy(alpha = 0.07f)
     Column(
         Modifier
             .fillMaxWidth()
-            .background(if (alarm) Color(0xFFD8483C).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.03f))
+            .background(if (alarm) Tone.alarm.copy(alpha = 0.08f) else Tone.white.copy(alpha = 0.03f))
             .border(1.dp, rim)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         HbText(title, style = HbType.label.copy(fontSize = 9.5.sp, letterSpacing = 2.sp),
-            color = if (alarm) Color(0xFFE5897C) else palette.textFaint, caps = true)
+            color = if (alarm) Tone.dangerText else palette.textFaint, caps = true)
         content()
     }
 }
@@ -562,8 +563,8 @@ private fun SkyfallSection(
                 style = HbType.read.copy(fontSize = 13.sp), color = palette.textFaint)
             projects.isEmpty() -> Box(
                 Modifier.fillMaxWidth()
-                    .background(Color.White.copy(alpha = 0.03f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f))
+                    .background(Tone.white.copy(alpha = 0.03f))
+                    .border(1.dp, Tone.white.copy(alpha = 0.12f))
                     .padding(18.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -572,13 +573,13 @@ private fun SkyfallSection(
             else -> projects.forEach { project ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(Color(0xFFD8483C).copy(alpha = 0.06f))
-                        .border(1.dp, Color(0xFFD8483C).copy(alpha = 0.22f))
+                        .background(Tone.alarm.copy(alpha = 0.06f))
+                        .border(1.dp, Tone.alarm.copy(alpha = 0.22f))
                         .padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(Modifier.width(3.dp).height(46.dp).background(Color(0xFFD8483C)))
+                    Box(Modifier.width(3.dp).height(46.dp).background(Tone.alarm))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         HbText(project.name, style = HbType.read.copy(fontSize = 15.sp), color = palette.text)
                         if (project.description.isNotBlank()) {
@@ -599,7 +600,7 @@ private fun SkyfallSection(
                                     if (payload != null) onArm(payload) else error = p.armFailed
                                 }
                             },
-                            tint = Color(0xFFE5897C),
+                            tint = Tone.dangerText,
                         )
                         SettingsButton(p.edit, onClick = { editing = project })
                         SettingsButton(
@@ -617,7 +618,7 @@ private fun SkyfallSection(
         }
 
         if (error.isNotBlank()) {
-            HbText(error, style = HbType.code.copy(fontSize = 11.5.sp), color = Color(0xFFE5897C))
+            HbText(error, style = HbType.code.copy(fontSize = 11.5.sp), color = Tone.dangerText)
         }
         SettingsButton(
             p.addProject,
@@ -657,8 +658,8 @@ private fun SkyfallForm(
                 val on = draft.method == m
                 Box(
                     Modifier
-                        .background(if (on) palette.accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
-                        .border(1.dp, if (on) palette.accent.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.1f))
+                        .background(if (on) palette.accent.copy(alpha = 0.16f) else Tone.white.copy(alpha = 0.04f))
+                        .border(1.dp, if (on) palette.accent.copy(alpha = 0.4f) else Tone.white.copy(alpha = 0.1f))
                         .clickable { onChange(draft.copy(method = m)) }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                 ) {
@@ -704,7 +705,7 @@ private fun SkyfallForm(
         )
 
         if (error.isNotBlank()) {
-            HbText(error, style = HbType.code.copy(fontSize = 11.5.sp), color = Color(0xFFE5897C))
+            HbText(error, style = HbType.code.copy(fontSize = 11.5.sp), color = Tone.dangerText)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SettingsButton(p.save, onClick = onSave, tint = palette.accent)

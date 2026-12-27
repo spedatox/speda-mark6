@@ -3,11 +3,12 @@ import type { CSSProperties } from 'react'
 import { choices, defaultValue, policyHint, policyLabel, resolveSchema, schemaFor, thinkingOptions, thinkingSelection, thinkingValue } from '../lib/policyFields'
 import type { PolicySchema, PolicyValue } from '../lib/policyFields'
 import { Switch, PillBtn } from './settingsUI'
+import { white } from '../profile/theme'
 
 const inputStyle: CSSProperties = {
   width: '100%', minWidth: 0, height: 44, padding: '0 16px', colorScheme: 'dark',
-  background: 'rgba(255,255,255,0.03)', color: 'var(--hb-text)',
-  border: '1px solid rgba(255,255,255,0.09)', fontFamily: 'var(--font-read)', fontSize: '.9375rem',
+  background: white(0.03), color: 'var(--hb-text)',
+  border: `1px solid ${white(0.09)}`, fontFamily: 'var(--font-read)', fontSize: '.9375rem',
 }
 const groupStyle: CSSProperties = { border: '1px solid var(--hb-edge)', padding: 14, margin: '10px 0', minWidth: 0 }
 

@@ -11,6 +11,7 @@ import { CommFeed, AvatarStack } from './CommBubble'
 import { useSidePane } from './SidePane'
 import { SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
+import { fade, tones, white } from '../profile/theme'
 
 /**
  * AGENT_COMMS — the inter-agent traffic tray.
@@ -23,7 +24,7 @@ import { useT } from '../lib/i18n'
  * Party Protocol stand-down control.
  */
 
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 const POLL_MS = 3000
 
 export default function CommsTray({ config, onClose }: { config: AppConfig; onClose: () => void }) {
@@ -126,7 +127,7 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
           which named the endpoint rather than the conversation. */}
       <header style={{
         height: 56, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12,
-        padding: '0 18px', borderBottom: '1px solid rgba(255,255,255,0.07)',
+        padding: '0 18px', borderBottom: `1px solid ${white(0.07)}`,
       }}>
         {inChannel.length > 0 && <AvatarStack ids={inChannel} size={28} max={4} />}
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -174,7 +175,7 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
       {legacyRuns.length > 0 && (
         <div style={{
           display: 'flex', flexDirection: 'column', gap: 4,
-          padding: '8px 16px', borderBottom: '1px solid rgba(255,255,255,0.06)',
+          padding: '8px 16px', borderBottom: `1px solid ${white(0.06)}`,
         }}>
           <span style={{
             fontSize: '0.68rem', letterSpacing: '0.08em', textTransform: 'uppercase',
@@ -194,7 +195,7 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
               }}
             >
               <span style={{
-                width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
+                width: 8, height: 8, borderRadius: 'var(--r-pill)', flexShrink: 0,
                 background: 'var(--hb-cyan)', boxShadow: '0 0 6px var(--hb-cyan)',
                 animation: 'pulse 1.2s ease infinite',
               }} />
@@ -211,7 +212,7 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
       )}
 
       {executions.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, padding: '8px 16px', borderBottom: '1px solid rgba(255,255,255,0.06)', maxHeight: 200, overflowY: 'auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, padding: '8px 16px', borderBottom: `1px solid ${white(0.06)}`, maxHeight: 200, overflowY: 'auto' }}>
           <span style={{ fontSize: '0.68rem', color: 'var(--hb-cyan)' }}>WORKER TASKS · RECENT HISTORY</span>
           {executions.slice(0, 8).map(execution => {
             const role = execution.role || execution.worker || execution.agent || 'worker'
@@ -268,16 +269,16 @@ export default function CommsTray({ config, onClose }: { config: AppConfig; onCl
             : t.commsTray.engagedOnlyTitle}
           style={{
             display: 'flex', alignItems: 'center', gap: 8, height: 28, padding: '0 12px',
-            background: 'rgba(217,156,68,0.08)',
-            border: '1px solid rgba(217,156,68,0.28)',
-            fontSize: '0.78rem', color: party ? 'var(--hb-amber-bright)' : '#d3a04a',
+            background: fade(tones.amber, 0.08),
+            border: `1px solid ${fade(tones.amber, 0.28)}`,
+            fontSize: '0.78rem', color: party ? 'var(--hb-amber-bright)' : tones.amberText,
             cursor: party ? 'pointer' : 'default',
           }}
         >
           <span style={{
-            width: 5, height: 5, borderRadius: '50%',
+            width: 5, height: 5, borderRadius: 'var(--r-pill)',
             background: party ? 'var(--hb-amber-bright)' : 'var(--hb-icon-dim)',
-            boxShadow: party ? '0 0 6px rgba(242,183,92,0.8)' : 'none',
+            boxShadow: party ? `0 0 6px ${fade(tones.amberBright, 0.8)}` : 'none',
           }} />
           {party ? t.commsTray.housePartyLive : t.commsTray.housePartyOffline}
         </button>

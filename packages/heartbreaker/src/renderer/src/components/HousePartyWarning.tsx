@@ -1,8 +1,9 @@
+import { fade, tones, white } from '../profile/theme'
 // SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 const MONO = 'var(--font-mono)'
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 /**
  * HousePartyWarning — SALVAGE rendering for a ```hpp-warning fence.
@@ -32,7 +33,7 @@ export default function HousePartyWarning({ children }: { children?: string }) {
         display: 'flex', alignItems: 'center', gap: '0.7rem', width: '100%', maxWidth: 460,
         margin: '0.4rem 0', padding: '0.6rem 0.85rem', cursor: 'pointer', textAlign: 'left',
         border: `1px solid ${AMBER}55`,
-        boxShadow: `inset 0 1px 0 0 rgba(255,255,255,0.18), 0 0 20px rgba(242,183,92,0.12)`,
+        boxShadow: `inset 0 1px 0 0 ${white(0.18)}, 0 0 20px ${fade(tones.amberBright, 0.12)}`,
         animation: 'widgetEntrance 0.35s ease both',
       }}
     >
@@ -44,7 +45,7 @@ export default function HousePartyWarning({ children }: { children?: string }) {
       <span style={{ flex: 1, minWidth: 0 }}>
         <span style={{
           display: 'block', fontFamily: UI, fontSize: '0.86rem', fontWeight: 800,
-          letterSpacing: '0.12em', textTransform: 'uppercase', color: '#fff', lineHeight: 1.15,
+          letterSpacing: '0.12em', textTransform: 'uppercase', color: tones.white, lineHeight: 1.15,
         }}>
           House Party Protocol
         </span>

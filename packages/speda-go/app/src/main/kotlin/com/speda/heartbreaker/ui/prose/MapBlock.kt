@@ -63,6 +63,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.MapMarker
 import com.speda.heartbreaker.domain.MapNavigate
@@ -132,9 +133,9 @@ val LocalPlaceResolver = compositionLocalOf<suspend (String) -> PlaceSet?> { { n
  * agent accent — congestion is the one thing on this card that has to mean the
  * same regardless of which agent is speaking.
  */
-private val TrafficClear = Color(0xFF3FD08A)
-private val TrafficSlow = Color(0xFFE8B53C)
-private val TrafficJam = Color(0xFFE0533D)
+private val TrafficClear = Tone.trafficClear
+private val TrafficSlow = Tone.trafficSlow
+private val TrafficJam = Tone.trafficJam
 
 private fun trafficColor(speed: String): Color = when (speed) {
     "SLOW" -> TrafficSlow
@@ -236,7 +237,7 @@ private fun MapCard(spec: MapSpec, modifier: Modifier) {
             .fillMaxWidth()
             .padding(vertical = 12.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF060E16).copy(alpha = 0.6f))
+            .background(Tone.mapPanel.copy(alpha = 0.6f))
             .border(1.dp, palette.edge, RoundedCornerShape(12.dp)),
     ) {
         MapHeader(spec.title, active, places?.size, palette)
@@ -448,7 +449,7 @@ private fun drawRoutes(style: Style, spec: MapSpec, accent: Int, accentBright: I
         style.addLayer(
             LineLayer("route-line-$i", "route-src-$i").withProperties(
                 PropertyFactory.lineColor(
-                    if (hasTraffic) android.graphics.Color.parseColor("#0A1A22") else accentBright,
+                    if (hasTraffic) Tone.mapRouteCase.toArgb() else accentBright,
                 ),
                 PropertyFactory.lineOpacity(0f),
                 PropertyFactory.lineWidth(if (hasTraffic) 7f else 4.5f),
@@ -600,7 +601,7 @@ private fun drawPlaces(
             PropertyFactory.textField(Expression.get("num")),
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
             PropertyFactory.textSize(11f),
-            PropertyFactory.textColor(android.graphics.Color.parseColor("#04121A")),
+            PropertyFactory.textColor(Tone.inkTeal.toArgb()),
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
         ),
@@ -618,7 +619,7 @@ private const val HERE_SRC = "here-src"
 private fun drawHere(style: Style, here: MapMarker, accentBright: Int) {
     if (style.getSource(HERE_SRC) != null) return
     val you = here.kind == "you"
-    val blue = android.graphics.Color.parseColor("#4DA3FF")
+    val blue = Tone.mapHere.toArgb()
     style.addSource(GeoJsonSource(HERE_SRC, Feature.fromGeometry(Point.fromLngLat(here.lng, here.lat))))
     if (you) {
         style.addLayer(
@@ -645,8 +646,8 @@ private fun drawHere(style: Style, here: MapMarker, accentBright: Int) {
                 PropertyFactory.textField(label),
                 PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
                 PropertyFactory.textSize(10f),
-                PropertyFactory.textColor(android.graphics.Color.parseColor("#CFE6FF")),
-                PropertyFactory.textHaloColor(android.graphics.Color.parseColor("#04121A")),
+                PropertyFactory.textColor(Tone.mapHereText.toArgb()),
+                PropertyFactory.textHaloColor(Tone.inkTeal.toArgb()),
                 PropertyFactory.textHaloWidth(1.4f),
                 PropertyFactory.textOffset(arrayOf(0f, 1.6f)),
                 PropertyFactory.textAllowOverlap(true),
@@ -733,7 +734,7 @@ private fun MapHeader(title: String?, primary: MapRoute?, placeCount: Int?, pale
         val i = (title ?: "").indexOf('_')
         val text = buildAnnotatedString {
             val titleText = title ?: t.mapCard.fallbackTitle
-            withStyle(SpanStyle(color = Color.White)) { append(if (i > -1) titleText.substring(0, i) else titleText) }
+            withStyle(SpanStyle(color = Tone.white)) { append(if (i > -1) titleText.substring(0, i) else titleText) }
             if (i > -1) withStyle(SpanStyle(color = palette.accent)) { append(titleText.substring(i)) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -781,7 +782,7 @@ private fun RouteTabs(routes: List<MapRoute>, selected: Int, palette: HbPalette,
                 Modifier
                     .widthIn(min = 116.dp)
                     .clip(RoundedCornerShape(7.dp))
-                    .background(if (on) palette.accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.03f))
+                    .background(if (on) palette.accent.copy(alpha = 0.16f) else Tone.white.copy(alpha = 0.03f))
                     .border(
                         1.dp,
                         palette.accent.copy(alpha = if (on) 0.5f else 0.16f),
@@ -900,7 +901,7 @@ private fun ExpandChip(expanded: Boolean, palette: HbPalette, modifier: Modifier
         modifier
             .padding(8.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF060E16).copy(alpha = 0.72f))
+            .background(Tone.mapPanel.copy(alpha = 0.72f))
             .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -984,7 +985,7 @@ private fun PlaceList(places: List<MapPlace>, open: Int?, palette: HbPalette, on
                         AnnotatedString("${i + 1}"),
                         style = HbType.readout.copy(
                             fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                            color = if (on) Color(0xFF04121A) else palette.accentBright,
+                            color = if (on) Tone.inkTeal else palette.accentBright,
                         ),
                     )
                 }
@@ -993,7 +994,7 @@ private fun PlaceList(places: List<MapPlace>, open: Int?, palette: HbPalette, on
                         AnnotatedString(p.name),
                         style = HbType.readout.copy(
                             fontSize = 13.sp,
-                            color = if (on) Color.White else palette.textDim,
+                            color = if (on) Tone.white else palette.textDim,
                         ),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -1024,7 +1025,7 @@ private fun PlaceDetail(p: MapPlace, context: Context, palette: HbPalette, onClo
             Column(Modifier.weight(1f)) {
                 BasicText(
                     AnnotatedString(p.name),
-                    style = HbType.headerBar.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White),
+                    style = HbType.headerBar.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Tone.white),
                 )
                 p.category?.let {
                     BasicText(

@@ -6,9 +6,10 @@ import { PARTY_ROSTER, agentColor } from '../lib/agents'
 import { engageHouseParty } from '../lib/api'
 import type { AppConfig } from '../lib/types'
 import { Avatar } from './CommBubble'
+import { black, fade, tones, white } from '../profile/theme'
 
 const MONO = 'var(--font-mono)'
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 const KEYFRAMES = `
 @keyframes hppBg { from { opacity: 0; } to { opacity: 1; } }
@@ -77,7 +78,7 @@ export default function HousePartyModal({
       style={{
         position: 'fixed', inset: 0, zIndex: 10050,
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem',
-        background: 'radial-gradient(ellipse 70% 60% at 50% 45%, rgba(242,183,92,0.10), rgba(3,6,9,0.8) 55%, rgba(2,4,6,0.92))',
+        background: `radial-gradient(ellipse 70% 60% at 50% 45%, ${fade(tones.amberBright, 0.1)}, ${fade(tones.inkNight, 0.8)} 55%, ${fade(tones.inkVoid, 0.92)})`,
         backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
         animation: 'hppBg 0.35s ease both',
       }}
@@ -90,7 +91,7 @@ export default function HousePartyModal({
           position: 'relative', width: 'min(460px, 92vw)', overflow: 'hidden',
           padding: '1.4rem 1.5rem 1.5rem',
           border: `1px solid ${AMBER}66`,
-          boxShadow: `inset 0 1px 0 0 rgba(255,255,255,0.2), 0 0 40px rgba(242,183,92,0.18), 0 20px 60px rgba(0,0,0,0.55)`,
+          boxShadow: `inset 0 1px 0 0 ${white(0.2)}, 0 0 40px ${fade(tones.amberBright, 0.18)}, 0 20px 60px ${black(0.55)}`,
           animation: `hppCard 0.55s cubic-bezier(0.16,1,0.3,1) both`,
         }}
       >
@@ -111,7 +112,7 @@ export default function HousePartyModal({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{
               fontFamily: UI, fontSize: '1.15rem', fontWeight: 800, letterSpacing: '0.14em',
-              textTransform: 'uppercase', color: '#fff', lineHeight: 1.05,
+              textTransform: 'uppercase', color: tones.white, lineHeight: 1.05,
             }}>
               House Party Protocol
             </div>
@@ -128,8 +129,8 @@ export default function HousePartyModal({
         <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.85rem' }}>
           {['High stakes', 'All hands'].map(f => (
             <span key={f} style={{
-              padding: '0.2rem 0.6rem', borderRadius: 999,
-              border: `1px solid ${AMBER}55`, background: 'rgba(242,183,92,0.08)',
+              padding: '0.2rem 0.6rem', borderRadius: 'var(--r-pill)',
+              border: `1px solid ${AMBER}55`, background: fade(tones.amberBright, 0.08),
               fontFamily: MONO, fontSize: '0.54rem', letterSpacing: '0.16em',
               textTransform: 'uppercase', color: AMBER,
             }}>{f}</span>
@@ -149,7 +150,7 @@ export default function HousePartyModal({
         {objective && (
           <div style={{
             marginTop: '0.8rem', padding: '0.5rem 0.7rem',
-            background: 'rgba(242,183,92,0.06)', border: `1px solid ${AMBER}33`,
+            background: fade(tones.amberBright, 0.06), border: `1px solid ${AMBER}33`,
           }}>
             <div style={{ fontFamily: MONO, fontSize: '0.5rem', letterSpacing: '0.18em', textTransform: 'uppercase', color: AMBER, marginBottom: 3 }}>
               Objective
@@ -185,7 +186,7 @@ export default function HousePartyModal({
           display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '1.1rem',
           padding: '0.15rem 0.15rem 0.15rem 0.7rem',
           border: `1px solid ${error ? 'var(--hb-red)' : `${AMBER}66`}`,
-          background: 'rgba(6,12,18,0.55)',
+          background: fade(tones.inkWell, 0.55),
           animation: error ? 'hppShake 0.4s ease' : 'none',
           transition: 'border-color 0.2s',
         }}>
@@ -235,9 +236,9 @@ export default function HousePartyModal({
               flex: 1, padding: '0.6rem 1.1rem',
               cursor: busy || !pass.trim() ? 'default' : 'pointer',
               opacity: !pass.trim() ? 0.5 : 1,
-              background: `linear-gradient(180deg, rgba(242,183,92,0.28), rgba(242,183,92,0.12))`,
-              border: `1px solid ${AMBER}`, color: '#fff',
-              boxShadow: pass.trim() && !busy ? `0 0 18px rgba(242,183,92,0.35)` : 'none',
+              background: `linear-gradient(180deg, ${fade(tones.amberBright, 0.28)}, ${fade(tones.amberBright, 0.12)})`,
+              border: `1px solid ${AMBER}`, color: tones.white,
+              boxShadow: pass.trim() && !busy ? `0 0 18px ${fade(tones.amberBright, 0.35)}` : 'none',
               fontFamily: UI, fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.2em', textTransform: 'uppercase',
               transition: 'opacity 0.2s, box-shadow 0.2s',
             }}

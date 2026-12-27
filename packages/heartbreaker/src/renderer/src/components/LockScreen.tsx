@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import LockScreensaver, { AgentCard, CARD_KEYFRAMES } from './LockScreensaver'
 import type { SaverAgent } from './LockScreensaver'
 import { useT } from '../lib/i18n'
+import { fade, tones } from '../profile/theme'
 
 /**
  * SCREEN LOCK — the deck sealed behind a passcode.
@@ -134,7 +135,7 @@ export default function LockScreen({ agent, agents, dwellMs, hasPasscode, screen
       onWheel={stir}
       style={{
         position: 'fixed', inset: 0, zIndex: 10000,
-        background: '#05080a',
+        background: tones.inkNight,
         display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center',
         overflow: 'hidden', userSelect: 'none',
@@ -207,11 +208,11 @@ export default function LockScreen({ agent, agents, dwellMs, hasPasscode, screen
                   width: 'min(340px, 76vw)', height: 46,
                   background: 'transparent', outline: 'none',
                   border: 'none',
-                  borderBottom: `1px solid ${wrong ? 'rgba(232,86,74,0.85)' : 'rgba(var(--hb-accent-rgb), 0.4)'}`,
+                  borderBottom: `1px solid ${wrong ? fade(tones.lockdown, 0.85) : 'rgba(var(--hb-accent-rgb), 0.4)'}`,
                   textAlign: 'center',
                   fontFamily: MONO, fontSize: '1.05rem', letterSpacing: '0.5em',
                   paddingLeft: '0.5em',
-                  color: wrong ? '#e8564a' : 'var(--hb-text)',
+                  color: wrong ? tones.lockdown : 'var(--hb-text)',
                   transition: 'border-color 0.2s, color 0.2s',
                   userSelect: 'text',
                 }}
@@ -219,7 +220,7 @@ export default function LockScreen({ agent, agents, dwellMs, hasPasscode, screen
               <span style={{
                 fontFamily: MONO, fontSize: '0.58rem', letterSpacing: '0.26em',
                 textTransform: 'uppercase',
-                color: wrong ? '#e8564a' : 'var(--hb-text-faint)',
+                color: wrong ? tones.lockdown : 'var(--hb-text-faint)',
                 minHeight: '0.9rem',
               }}>
                 {wrong

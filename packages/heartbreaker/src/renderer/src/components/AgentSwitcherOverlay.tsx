@@ -6,6 +6,7 @@ import { ROSTER, agentColor } from '../lib/agents'
 import { BRANDS } from '../profile/brands'
 import { Avatar } from './CommBubble'
 import { useT } from '../lib/i18n'
+import { fade, tones } from '../profile/theme'
 
 /**
  * AGENT SWITCHER — the "armoury" selector (Alt+A).
@@ -69,7 +70,7 @@ function Rings({ color }: { color: string }) {
     }}>
       {/* reactor glow */}
       <div style={{
-        position: 'absolute', inset: '18%', borderRadius: '50%',
+        position: 'absolute', inset: '18%', borderRadius: 'var(--r-pill)',
         background: `radial-gradient(circle, ${color}66 0%, ${color}22 45%, transparent 70%)`,
         filter: 'blur(6px)', animation: 'heroGlow 3s ease-in-out infinite',
       }} />
@@ -150,7 +151,7 @@ export default function AgentSwitcherOverlay({
         position: 'fixed', inset: 0, zIndex: 10000,
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
         // The room takes the focused agent's hue — tweens as you move.
-        background: `radial-gradient(ellipse 80% 60% at 50% 46%, ${selColor}1f 0%, rgba(3,7,10,0.86) 55%, rgba(2,5,7,0.94) 100%)`,
+        background: `radial-gradient(ellipse 80% 60% at 50% 46%, ${selColor}1f 0%, ${fade(tones.inkNight, 0.86)} 55%, ${fade(tones.inkNight, 0.94)} 100%)`,
         backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
         transition: 'background 0.6s ease',
         animation: `swBg 0.5s ${SMOOTH} both`,
@@ -162,7 +163,7 @@ export default function AgentSwitcherOverlay({
       {[...Array(7)].map((_, i) => (
         <span key={i} aria-hidden style={{
           position: 'absolute', bottom: '28%', left: `${12 + i * 12}%`,
-          width: 3, height: 3, borderRadius: '50%', background: selColor,
+          width: 3, height: 3, borderRadius: 'var(--r-pill)', background: selColor,
           boxShadow: `0 0 8px ${selColor}`, opacity: 0,
           animation: `floatUp ${5 + (i % 4)}s linear ${i * 0.7}s infinite`,
           transition: 'background 0.6s ease',
@@ -179,9 +180,9 @@ export default function AgentSwitcherOverlay({
           {t.agentSwitcher.eyebrow}
         </div>
         <h1 style={{
-          fontFamily: "'Rajdhani', sans-serif", fontWeight: 700,
+          fontFamily: 'var(--font-ui)', fontWeight: 700,
           fontSize: 'clamp(1.7rem, 5vw, 3rem)', letterSpacing: '0.34em',
-          textTransform: 'uppercase', color: '#eef7fa', margin: 0, lineHeight: 1,
+          textTransform: 'uppercase', color: tones.textTitle, margin: 0, lineHeight: 1,
           textShadow: `0 0 28px ${selColor}88`, transition: 'text-shadow 0.6s ease',
           animation: `swTitle 0.9s ${SMOOTH} both`,
         }}>
@@ -239,7 +240,7 @@ export default function AgentSwitcherOverlay({
                 {isSel && <Rings color={color} />}
                 {isConfirming && (
                   <div style={{
-                    position: 'absolute', inset: '10%', borderRadius: '50%',
+                    position: 'absolute', inset: '10%', borderRadius: 'var(--r-pill)',
                     border: `2px solid ${color}`, boxShadow: `0 0 24px ${color}`,
                     animation: 'podFlare 0.4s ease-out forwards',
                   }} />
@@ -257,10 +258,10 @@ export default function AgentSwitcherOverlay({
                   Turkish casing to the English brand words (ATOMİX). */}
               <div lang="en" style={{ textAlign: 'center' }}>
                 <div style={{
-                  fontFamily: "'Rajdhani', sans-serif", fontWeight: 700,
+                  fontFamily: 'var(--font-ui)', fontWeight: 700,
                   fontSize: isSel ? '1.05rem' : '0.9rem', letterSpacing: '0.14em',
                   textTransform: 'uppercase', whiteSpace: 'nowrap',
-                  color: isSel ? '#ffffff' : 'var(--hb-text-dim)',
+                  color: isSel ? tones.white : 'var(--hb-text-dim)',
                   textShadow: isSel ? `0 0 14px ${color}` : 'none',
                   transition: 'all 0.45s ease',
                 }}>
@@ -299,8 +300,8 @@ export default function AgentSwitcherOverlay({
         }} />
         <div key={`desig-${selectedIndex}`} lang="en" style={{ animation: `desigIn 0.4s ${SMOOTH}` }}>
           <div style={{
-            fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: '1.15rem',
-            letterSpacing: '0.22em', textTransform: 'uppercase', color: '#eef7fa',
+            fontFamily: 'var(--font-ui)', fontWeight: 700, fontSize: '1.15rem',
+            letterSpacing: '0.22em', textTransform: 'uppercase', color: tones.textTitle,
           }}>
             {selBrand?.name} <span style={{ color: selColor }}>· {selBrand?.modelNumber}</span>
           </div>

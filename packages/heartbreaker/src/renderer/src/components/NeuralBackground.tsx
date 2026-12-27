@@ -59,7 +59,7 @@ const blobBase: React.CSSProperties = {
   position: 'absolute',
   top: 0,
   left: 0,
-  borderRadius: '50%',
+  borderRadius: 'var(--r-pill)',
   filter: 'blur(80px)',
   willChange: 'transform, opacity',
   transform: 'translateZ(0)',

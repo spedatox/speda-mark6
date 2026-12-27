@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
 import com.speda.heartbreaker.designsystem.theme.ThemeEngine
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbFonts
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.ChartSpec
@@ -105,7 +106,7 @@ fun ChartPanel(title: String?, modifier: Modifier = Modifier, content: @Composab
             .fillMaxWidth()
             .padding(vertical = 12.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF060E16).copy(alpha = 0.55f))
+            .background(Tone.mapPanel.copy(alpha = 0.55f))
             .border(1.dp, palette.edge, RoundedCornerShape(12.dp)),
     ) {
         if (!shown.isNullOrBlank()) {
@@ -170,13 +171,13 @@ fun ParseError(kind: String, raw: String, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
-            .background(Color(0xFFC84A3A).copy(alpha = 0.09f))
-            .border(1.dp, Color(0xFFC84A3A).copy(alpha = 0.35f))
+            .background(Tone.red.copy(alpha = 0.09f))
+            .border(1.dp, Tone.red.copy(alpha = 0.35f))
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         BasicText(
             AnnotatedString("$kind // ${t.proseKind.parseError}"),
-            style = HbType.readout.copy(fontSize = 11.5.sp, letterSpacing = 0.05.em, color = Color(0xFFC84A3A)),
+            style = HbType.readout.copy(fontSize = 11.5.sp, letterSpacing = 0.05.em, color = Tone.red),
         )
         BasicText(
             AnnotatedString(raw.take(120)),
@@ -416,10 +417,10 @@ internal fun resolveSeriesColor(spec: String?, index: Int, palette: HbPalette): 
 /** ChartBlock.tsx PALETTE. */
 private fun chartPalette(p: HbPalette): List<Color> = listOf(
     p.accent,
-    Color(0xFFD39A3A),
-    Color(0xFF4FA377),
+    Tone.amberEdge,
+    Tone.green,
     p.accentBright,
-    Color(0xFFC84A3A),
-    Color(0xFF9B72CF),
+    Tone.red,
+    Tone.goChartViolet,
     p.textDim,
 )

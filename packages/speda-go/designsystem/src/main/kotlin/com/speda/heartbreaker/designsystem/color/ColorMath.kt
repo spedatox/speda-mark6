@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.designsystem.color
 
+import com.speda.heartbreaker.designsystem.theme.ThemeTokens
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -29,9 +30,6 @@ internal object ColorMath {
     data class Rgb(val r: Double, val g: Double, val b: Double)
 
     data class Hsl(val h: Double, val s: Double, val l: Double)
-
-    private const val WHITE = "#ffffff"
-    private const val VOID = "#05070a"
 
     fun hexToRgb(hex: String): Rgb {
         val h = hex.removePrefix("#")
@@ -106,8 +104,7 @@ internal object ColorMath {
         )
     }
 
-    fun mixWhite(hex: String, t: Double): String = mix(hex, WHITE, t)
-    fun mixVoid(hex: String, t: Double): String = mix(hex, VOID, t)
+    fun mixWhite(hex: String, t: Double): String = mix(hex, ThemeTokens.WHITE, t)
 
     /** Re-hue a base colour to [hue], preserving its saturation & lightness.
      *  If [sat] is 0.0 (achromatic brand accent), base saturation drops to 0.0

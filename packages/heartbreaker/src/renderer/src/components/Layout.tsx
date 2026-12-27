@@ -26,6 +26,7 @@ import SkyfallCountdown from './SkyfallCountdown'
 import ProjectsView from './ProjectsView'
 import { useProjectNavigation } from '../lib/useProjectNavigation'
 import type { SkyfallArm } from '../lib/api'
+import { fade, tones } from '../profile/theme'
 
 interface LayoutProps {
   profile: AppProfile
@@ -213,7 +214,7 @@ function Deck({
           onClick={() => setDrawerOpen(false)}
           style={{
             position: 'fixed', inset: 0, zIndex: 9000,
-            background: 'rgba(4, 8, 10, 0.45)',
+            background: fade(tones.inkNight, 0.45),
             backdropFilter: 'var(--hb-holo-blur)',
             WebkitBackdropFilter: 'var(--hb-holo-blur)',
             animation: 'fadeIn 0.2s ease both',

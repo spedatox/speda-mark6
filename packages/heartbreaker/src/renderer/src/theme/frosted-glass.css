@@ -28,7 +28,7 @@
   --glass-state-wash: linear-gradient(color-mix(in srgb, currentColor 16%, transparent), color-mix(in srgb, currentColor 8%, transparent));
 }
 :root :is(.glass-amber, .hb-chip-amber) {
-  --glass-state-wash: linear-gradient(rgba(217,156,68,.16), rgba(217,156,68,.08));
+  --glass-state-wash: linear-gradient(rgba(var(--tone-amber-rgb), 0.16), rgba(var(--tone-amber-rgb), 0.08));
 }
 
 :root :is(.glass-interactive, .hb-btn):hover:not(:disabled) {
@@ -37,5 +37,5 @@
 
 /* Preserve readable surfaces when the browser cannot diffuse the backdrop. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root { --glass-fill: rgb(7,11,17) !important; --glass-menu: rgb(11,16,22) !important; }
+  :root { --glass-fill: var(--glass-fill-solid) !important; --glass-menu: var(--glass-menu-solid) !important; }
 }

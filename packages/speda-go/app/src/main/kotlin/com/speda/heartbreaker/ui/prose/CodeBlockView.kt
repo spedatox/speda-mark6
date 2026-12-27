@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbFonts
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -80,7 +81,7 @@ fun CodeBlockView(language: String, code: String, modifier: Modifier = Modifier)
                     text = AnnotatedString(lang.uppercase(Locale.ENGLISH)),
                     style = HbType.headerBar.copy(
                         fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.16.em,
-                        color = androidx.compose.ui.graphics.Color(0xFFCFE7EE),
+                        color = Tone.textCode,
                     ),
                 )
                 BasicText(

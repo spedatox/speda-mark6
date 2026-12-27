@@ -40,6 +40,7 @@ import com.speda.heartbreaker.designsystem.glass.HbGlassShape
 import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
 import com.speda.heartbreaker.designsystem.theme.ThemeEngine
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.CalDay
 import com.speda.heartbreaker.domain.CalEvent
@@ -76,7 +77,7 @@ fun CalendarBlock(raw: String, modifier: Modifier = Modifier) {
                 .padding(start = 8.dp, top = 8.dp)
                 .matchParentSize()
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFFBED7EB).copy(alpha = 0.018f))
+                .background(Tone.goHover.copy(alpha = 0.018f))
                 .border(1.dp, palette.accent.copy(alpha = 0.10f), RoundedCornerShape(16.dp)),
         )
         Box(
@@ -84,7 +85,7 @@ fun CalendarBlock(raw: String, modifier: Modifier = Modifier) {
                 .padding(start = 4.dp, top = 4.dp)
                 .matchParentSize()
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFFBED7EB).copy(alpha = 0.025f))
+                .background(Tone.goHover.copy(alpha = 0.025f))
                 .border(1.dp, palette.accent.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
         )
 
@@ -104,7 +105,7 @@ fun CalendarBlock(raw: String, modifier: Modifier = Modifier) {
                             AnnotatedString(spec.title ?: t.calendar.fallbackTitle),
                             style = HbType.headerBar.copy(
                                 fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.22.em,
-                                color = Color.White,
+                                color = Tone.white,
                             ),
                             maxLines = 1,
                         )

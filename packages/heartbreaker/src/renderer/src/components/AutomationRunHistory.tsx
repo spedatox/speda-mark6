@@ -20,12 +20,13 @@ import { SkeletonList } from './Skeleton'
 import { getAutomationRuns } from '../lib/api'
 import type { AppConfig } from '../lib/types'
 import type { AutomationInfo, AutomationRun } from '../lib/api'
+import { tones, white } from '../profile/theme'
 
 const REPORT_CLAMP = 220
 
 function statusColor(status: string): string {
   if (status === 'ok') return 'var(--hb-green)'
-  if (status === 'failed') return '#e5897c'
+  if (status === 'failed') return tones.dangerText
   return 'var(--hb-text-faint)'
 }
 
@@ -42,12 +43,12 @@ function RunRow({ run, t }: { run: AutomationRun; t: ReturnType<typeof useT> }) 
     <div className="hb-tile" style={{
       display: 'flex', flexDirection: 'column', gap: 6,
       padding: '12px 16px',
-      background: 'rgba(255,255,255,0.03)',
-      border: '1px solid rgba(255,255,255,0.07)',
+      background: white(0.03),
+      border: `1px solid ${white(0.07)}`,
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span style={{
-          width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
+          width: 8, height: 8, borderRadius: 'var(--r-pill)', flexShrink: 0,
           background: statusColor(run.status),
         }} />
         <span style={{ fontSize: '0.875rem', color: 'var(--hb-text)' }}>

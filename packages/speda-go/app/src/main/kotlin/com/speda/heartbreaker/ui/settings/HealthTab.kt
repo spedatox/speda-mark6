@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.PermissionController
+import com.speda.heartbreaker.designsystem.theme.AgentTone
 import com.speda.heartbreaker.AppGraph
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
@@ -52,7 +53,7 @@ import java.util.Locale
 
 /** Atomix's signature green — the health surfaces tint to the agent that owns
  *  the data, not to whichever agent happens to be selected. */
-private val AtomixGreen = Color(0xFF3FAE74)
+private val AtomixGreen = AgentTone.atomix
 
 /**
  * Settings ▸ HEALTH (docs/ATOMIX_HEALTH_SYNC.md §1.1).

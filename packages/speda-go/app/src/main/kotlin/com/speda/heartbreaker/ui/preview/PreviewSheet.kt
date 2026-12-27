@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.Downloader
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.domain.FileMeta
@@ -189,7 +190,7 @@ private fun PreviewSheetFrame(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = palette.base,
-        scrimColor = Color.Black.copy(alpha = 0.6f),
+        scrimColor = Tone.black.copy(alpha = 0.6f),
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
             Row(
@@ -358,6 +359,6 @@ private fun PdfPage(renderer: PdfRenderer, index: Int, widthPx: Int, lock: Mutex
     if (bitmap != null) {
         Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxWidth().aspectRatio(1f / ratio))
     } else {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f / ratio).background(Color.White.copy(alpha = 0.06f)))
+        Box(Modifier.fillMaxWidth().aspectRatio(1f / ratio).background(Tone.white.copy(alpha = 0.06f)))
     }
 }

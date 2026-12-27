@@ -15,7 +15,7 @@ import org.junit.Test
  * Logic-parity gate (plan §7 #1). Asserts the Kotlin [ThemeEngine] reproduces
  * theme.ts `buildThemeVars` / `deriveAccents` BYTE-FOR-BYTE for every brand
  * accent + the war-room amber, against fixtures dumped from the shipping TS by
- * packages/heartbreaker/scripts/gen-theme-fixtures.ts.
+ * packages/heartbreaker/scripts/gen-theme.mjs.
  *
  * If this fails after a theme.ts change, regenerate the fixture and reconcile —
  * do not loosen the assertion.
@@ -30,7 +30,7 @@ class ThemeEngineTest {
 
     private fun loadFixtures(): Fixtures {
         val stream = javaClass.classLoader?.getResourceAsStream("fixtures/theme_vars.json")
-            ?: error("theme_vars.json missing — run gen-theme-fixtures.ts")
+            ?: error("theme_vars.json missing — run gen-theme.mjs")
         val root = Json.parseToJsonElement(stream.readBytes().decodeToString()).jsonObject
 
         val accents = root.getValue("accents").jsonObject

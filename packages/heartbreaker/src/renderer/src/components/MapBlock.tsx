@@ -38,6 +38,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { looksIncomplete } from '../lib/partialJson'
 import { useChatContext } from '../store/chat'
 import { Skeleton, SkeletonText } from './Skeleton'
+import { fade, tones, white } from '../profile/theme'
 
 /* ── Spec types ─────────────────────────────────────────────────────────────── */
 
@@ -115,9 +116,9 @@ interface MapSpec {
  * regardless of which agent is speaking.
  */
 const TRAFFIC_COLORS: Record<string, string> = {
-  NORMAL: '#3fd08a',
-  SLOW: '#e8b53c',
-  TRAFFIC_JAM: '#e0533d',
+  NORMAL: tones.trafficClear,
+  SLOW: tones.trafficSlow,
+  TRAFFIC_JAM: tones.trafficJam,
 }
 const TRAFFIC_WORDS: Record<string, string> = {
   NORMAL: 'CLEAR', SLOW: 'SLOW', TRAFFIC_JAM: 'JAM',
@@ -302,33 +303,33 @@ export const STARK_STYLE: maplibregl.StyleSpecification = {
   glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
   sources: { openmaptiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
   layers: [
-    { id: 'background', type: 'background', paint: { 'background-color': '#070b10' } },
-    { id: 'water', type: 'fill', source: 'openmaptiles', 'source-layer': 'water', paint: { 'fill-color': '#0b1a22' } },
+    { id: 'background', type: 'background', paint: { 'background-color': tones.mapGround } },
+    { id: 'water', type: 'fill', source: 'openmaptiles', 'source-layer': 'water', paint: { 'fill-color': tones.mapWater } },
     { id: 'building', type: 'fill', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13,
-      paint: { 'fill-color': '#0d141b', 'fill-outline-color': '#13202a' } },
+      paint: { 'fill-color': tones.mapLand, 'fill-outline-color': tones.mapLandEdge } },
     { id: 'road-secondary', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation',
       filter: ['in', 'class', 'secondary', 'tertiary'],
-      paint: { 'line-color': '#243543', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.6, 16, 3.5] } },
+      paint: { 'line-color': tones.mapStreet, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.6, 16, 3.5] } },
     { id: 'road-primary', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation',
       filter: ['in', 'class', 'primary', 'trunk'],
-      paint: { 'line-color': '#314654', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.8, 16, 5] } },
+      paint: { 'line-color': tones.mapRoad, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.8, 16, 5] } },
     { id: 'road-motorway', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation',
       filter: ['==', 'class', 'motorway'],
-      paint: { 'line-color': '#2c5566', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 16, 6] } },
+      paint: { 'line-color': tones.mapHighway, 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 16, 6] } },
     { id: 'boundary', type: 'line', source: 'openmaptiles', 'source-layer': 'boundary',
-      filter: ['<=', 'admin_level', 2], paint: { 'line-color': '#2a3a45', 'line-width': 0.8, 'line-dasharray': [3, 2] } },
+      filter: ['<=', 'admin_level', 2], paint: { 'line-color': tones.mapBorder, 'line-width': 0.8, 'line-dasharray': [3, 2] } },
     { id: 'place-labels', type: 'symbol', source: 'openmaptiles', 'source-layer': 'place',
       filter: ['in', 'class', 'city', 'town'],
       layout: { 'text-field': '{name}', 'text-font': ['Noto Sans Regular'],
         'text-size': ['interpolate', ['linear'], ['zoom'], 6, 10, 12, 14] },
-      paint: { 'text-color': '#8fb6c6', 'text-halo-color': '#050a0e', 'text-halo-width': 1.2 } },
+      paint: { 'text-color': tones.mapLabel, 'text-halo-color': tones.mapHalo, 'text-halo-width': 1.2 } },
     // Street names appear once the owner zooms in far enough to be choosing a
     // turn rather than reading a shape. Below z13 they are noise over the route.
     { id: 'road-labels', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation_name',
       minzoom: 13,
       layout: { 'text-field': '{name}', 'text-font': ['Noto Sans Regular'], 'text-size': 11,
         'symbol-placement': 'line' },
-      paint: { 'text-color': '#6f97a8', 'text-halo-color': '#050a0e', 'text-halo-width': 1.1 } },
+      paint: { 'text-color': tones.mapLabelMinor, 'text-halo-color': tones.mapHalo, 'text-halo-width': 1.1 } },
   ],
 }
 
@@ -659,7 +660,7 @@ function MapPanel({ title, route, placeCount, children }: {
 
   return (
     <div className="hb-glass-sm hb-widget" style={{
-      position: 'relative', background: 'rgba(6, 14, 22, 0.6)',
+      position: 'relative', background: fade(tones.mapPanel, 0.6),
       backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
       border: '1px solid var(--hb-edge)', boxShadow: 'var(--hb-holo-shadow)',
       margin: '0.75rem 0', overflow: 'hidden', animation: 'widgetEntrance 0.35s ease both',
@@ -668,12 +669,12 @@ function MapPanel({ title, route, placeCount, children }: {
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           height: 28, padding: '0 0.75rem', background: 'rgba(var(--hb-accent-rgb),0.1)',
-          boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.14)',
+          boxShadow: `inset 0 1px 0 0 ${white(0.14)}`,
           borderBottom: '1px solid rgba(var(--hb-accent-rgb),0.22)',
-          fontFamily: "'Rajdhani', sans-serif", fontSize: '0.82rem', fontWeight: 700,
+          fontFamily: 'var(--font-ui)', fontSize: '0.82rem', fontWeight: 700,
           letterSpacing: '0.2em', textTransform: 'uppercase', userSelect: 'none',
         }}>
-          <span><span style={{ color: '#fff' }}>{main}</span>{sub && <span style={{ color: 'var(--hb-cyan)' }}>{sub}</span>}</span>
+          <span><span style={{ color: tones.white }}>{main}</span>{sub && <span style={{ color: 'var(--hb-cyan)' }}>{sub}</span>}</span>
           {readout && <span style={{ color: 'var(--hb-cyan-bright)', fontSize: '0.72rem', letterSpacing: '0.1em' }}>{readout}</span>}
         </div>
       )}
@@ -713,10 +714,10 @@ function RouteTabs({ routes, selected, onSelect }: {
             title={r.label || undefined}
             style={{
               flex: '1 1 0', minWidth: 108, textAlign: 'left', cursor: 'pointer',
-              padding: '0.4rem 0.55rem', borderRadius: 7,
-              background: on ? 'rgba(var(--hb-accent-rgb),0.16)' : 'rgba(255,255,255,0.03)',
+              padding: '0.4rem 0.55rem', borderRadius: 'var(--r-xs)',
+              background: on ? 'rgba(var(--hb-accent-rgb),0.16)' : white(0.03),
               border: `1px solid rgba(var(--hb-accent-rgb),${on ? 0.5 : 0.16})`,
-              fontFamily: "'Rajdhani', sans-serif", lineHeight: 1.25,
+              fontFamily: 'var(--font-ui)', lineHeight: 1.25,
             }}
           >
             <div style={{
@@ -782,9 +783,9 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
   /* Build once per spec/places: sources, layers, markers, camera. */
   useEffect(() => {
     if (!containerRef.current) return
-    const accent = cssVar('--hb-cyan', '#36abca')
-    const accentBright = cssVar('--hb-cyan-bright', '#5fcce6')
-    const dim = cssVar('--hb-cyan-dim', '#1d5d70')
+    const accent = cssVar('--hb-cyan', tones.cyan)
+    const accentBright = cssVar('--hb-cyan-bright', tones.ice)
+    const dim = cssVar('--hb-cyan-dim', tones.mapRouteDim)
 
     // MapLibre needs a WebGL2 context and browsers cap how many can be live at
     // once; past the cap, construction throws. Probe first, so a chat full of
@@ -850,7 +851,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
         const el = document.createElement('div')
         el.style.cssText =
           `width:${size}px;height:${size}px;border-radius:50%;background:${color};` +
-          'border:1.6px solid rgba(255,255,255,0.85);box-shadow:0 0 8px ' + color
+          `border:1.6px solid ${white(0.85)};box-shadow:0 0 8px ` + color
         if (m.label) el.title = m.label
         const marker = new maplibregl.Marker({ element: el }).setLngLat([m.lng, m.lat])
         if (m.label || m.subtitle) {
@@ -879,9 +880,9 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
         pin.style.cssText =
           'width:22px;height:22px;border-radius:50%;cursor:pointer;' +
           'display:flex;align-items:center;justify-content:center;' +
-          "font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;" +
-          `color:#04121a;background:${accent};` +
-          'border:1.6px solid rgba(255,255,255,0.85);transition:transform .12s ease'
+          'font-family:var(--font-ui);font-size:11px;font-weight:700;' +
+          `color:${tones.inkTeal};background:${accent};` +
+          `border:1.6px solid ${white(0.85)};transition:transform .12s ease`
         pin.textContent = String(i + 1)
         pin.title = p.name
         pin.addEventListener('click', ev => {
@@ -943,7 +944,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
         map.addLayer({ id: `route-line-${i}`, type: 'line', source: `route-${i}`,
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: {
-            'line-color': hasTraffic ? '#0a1a22' : accentBright,
+            'line-color': hasTraffic ? tones.mapRouteCase : accentBright,
             'line-opacity': 0,
             'line-width': hasTraffic ? 7 : 4.5,
           } })
@@ -1037,7 +1038,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
         position: 'absolute', inset: 0, pointerEvents: 'none',
         background: 'linear-gradient(160deg, var(--hb-petrol), var(--hb-void))',
       }} />
-      <div ref={containerRef} style={{ position: 'absolute', inset: 0, borderRadius: 4, overflow: 'hidden' }} />
+      <div ref={containerRef} style={{ position: 'absolute', inset: 0, borderRadius: 'var(--r-xs)', overflow: 'hidden' }} />
       {!failed && (
         <button
           onClick={onToggleExpand}
@@ -1046,9 +1047,9 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
           style={{
             position: 'absolute', left: 20, top: 20, zIndex: 2, cursor: 'pointer',
             display: 'flex', alignItems: 'center', gap: 8, height: 34, padding: '0 14px',
-            background: 'linear-gradient(160deg, rgba(255,255,255,0.08), rgba(255,255,255,0.02))',
-            border: '1px solid rgba(255,255,255,0.12)',
-            backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)',
+            background: `linear-gradient(160deg, ${white(0.08)}, ${white(0.02)})`,
+            border: `1px solid ${white(0.12)}`,
+            backdropFilter: 'blur(var(--blur-7))', WebkitBackdropFilter: 'blur(var(--blur-7))',
             color: 'var(--hb-text)', fontSize: '0.845rem',
           }}
         >{expanded ? 'Shrink' : 'Expand'}</button>
@@ -1056,7 +1057,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
       {!failed && tilesDown && (
         <div style={{
           position: 'absolute', left: 0, right: 0, bottom: 10, zIndex: 2, textAlign: 'center',
-          pointerEvents: 'none', fontFamily: "'Rajdhani', sans-serif", fontSize: '0.8125rem',
+          pointerEvents: 'none', fontFamily: 'var(--font-ui)', fontSize: '0.8125rem',
           letterSpacing: '0.1em', color: 'var(--hb-text-faint)',
         }}>BASEMAP OFFLINE — PINS AND ROUTE STILL LIVE</div>
       )}
@@ -1067,7 +1068,7 @@ function MapCanvas({ spec, places, selectedRoute, openPlace, onPlaceClick, expan
         <div style={{
           position: 'absolute', inset: 0, display: 'flex',
           alignItems: 'center', justifyContent: 'center', textAlign: 'center',
-          padding: '0 1rem', fontFamily: "'Rajdhani', sans-serif",
+          padding: '0 1rem', fontFamily: 'var(--font-ui)',
           fontSize: '0.875rem', letterSpacing: '0.1em', color: 'var(--hb-text-faint)',
         }}>
           Map canvas unavailable<br />{failed.slice(0, 90)}
@@ -1096,8 +1097,8 @@ function TrafficBar({ route }: { route: MapRoute }): React.ReactElement | null {
   const heavy = delay != null && route.noTrafficMin! > 0 && delay / route.noTrafficMin! > 0.25
 
   return (
-    <div style={{ padding: '0.5rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif" }}>
-      <div style={{ display: 'flex', height: 5, borderRadius: 3, overflow: 'hidden', gap: 1 }}>
+    <div style={{ padding: '0.5rem 0.75rem 0', fontFamily: 'var(--font-ui)' }}>
+      <div style={{ display: 'flex', height: 5, borderRadius: 'var(--r-xs)', overflow: 'hidden', gap: 1 }}>
         {(['NORMAL', 'SLOW', 'TRAFFIC_JAM'] as const).map(s => spans[s] > 0 && (
           <div key={s} style={{ flex: spans[s], background: TRAFFIC_COLORS[s] }} title={TRAFFIC_WORDS[s]} />
         ))}
@@ -1108,7 +1109,7 @@ function TrafficBar({ route }: { route: MapRoute }): React.ReactElement | null {
       }}>
         {(['NORMAL', 'SLOW', 'TRAFFIC_JAM'] as const).map(s => spans[s] > 0 && (
           <span key={s} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ width: 7, height: 7, borderRadius: 2, background: TRAFFIC_COLORS[s] }} />
+            <span style={{ width: 7, height: 7, borderRadius: 'var(--r-xs)', background: TRAFFIC_COLORS[s] }} />
             {Math.round((100 * spans[s]) / total)}% {TRAFFIC_WORDS[s]}
           </span>
         ))}
@@ -1148,7 +1149,7 @@ function TripFacts({ route }: { route: MapRoute }): React.ReactElement | null {
   const warnings = route.warnings ?? []
   if (!chips.length && !warnings.length) return null
   return (
-    <div style={{ padding: '0.5rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif" }}>
+    <div style={{ padding: '0.5rem 0.75rem 0', fontFamily: 'var(--font-ui)' }}>
       {chips.length > 0 && (
         <div style={{
           display: 'flex', gap: 10, flexWrap: 'wrap',
@@ -1172,7 +1173,7 @@ function CoordinateFooter({ lat, lng }: { lat: number; lng: number }): React.Rea
   return (
     <div style={{
       display: 'flex', alignItems: 'center', gap: 8,
-      padding: '0.5rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif",
+      padding: '0.5rem 0.75rem 0', fontFamily: 'var(--font-ui)',
     }}>
       <span style={{ color: 'var(--hb-cyan-bright)', fontSize: '0.8rem' }}>◎</span>
       <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.35 }}>
@@ -1238,7 +1239,7 @@ function PlaceList({ places, open, onSelect }: {
   return (
     <div style={{
       margin: '0.55rem 0.5rem 0', maxHeight: 190, overflowY: 'auto',
-      fontFamily: "'Rajdhani', sans-serif", scrollbarWidth: 'thin',
+      fontFamily: 'var(--font-ui)', scrollbarWidth: 'thin',
     }}>
       {places.map((p, i) => {
         const on = i === open
@@ -1251,19 +1252,19 @@ function PlaceList({ places, open, onSelect }: {
               textAlign: 'left', cursor: 'pointer', padding: '0.4rem 0.5rem',
               background: on ? 'rgba(var(--hb-accent-rgb),0.14)' : 'transparent',
               border: 'none', borderLeft: `2px solid ${on ? 'var(--hb-cyan-bright)' : 'transparent'}`,
-              borderRadius: 4,
+              borderRadius: 'var(--r-xs)',
             }}
           >
             <span style={{
-              flex: '0 0 auto', width: 17, height: 17, borderRadius: '50%',
+              flex: '0 0 auto', width: 17, height: 17, borderRadius: 'var(--r-pill)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               background: on ? 'var(--hb-cyan-bright)' : 'rgba(var(--hb-accent-rgb),0.28)',
-              color: on ? '#04121a' : 'var(--hb-cyan-bright)',
+              color: on ? tones.inkTeal : 'var(--hb-cyan-bright)',
               fontSize: '0.78rem', fontWeight: 700, marginTop: 1,
             }}>{i + 1}</span>
             <span style={{ minWidth: 0, lineHeight: 1.3 }}>
               <span style={{
-                display: 'block', fontSize: '0.78rem', color: on ? '#fff' : 'var(--hb-text-dim)',
+                display: 'block', fontSize: '0.78rem', color: on ? tones.white : 'var(--hb-text-dim)',
                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
               }}>{p.name}</span>
               {placeMeta(p)}
@@ -1281,14 +1282,14 @@ function PlaceDetail({ place, onClose }: { place: MapPlace; onClose: () => void 
   const [hoursOpen, setHoursOpen] = useState(false)
   return (
     <div style={{
-      margin: '0.55rem 0.5rem 0', padding: '0.55rem 0.65rem', borderRadius: 8,
+      margin: '0.55rem 0.5rem 0', padding: '0.55rem 0.65rem', borderRadius: 'var(--r-xs)',
       background: 'rgba(var(--hb-accent-rgb),0.09)',
       border: '1px solid rgba(var(--hb-accent-rgb),0.28)',
-      fontFamily: "'Rajdhani', sans-serif",
+      fontFamily: 'var(--font-ui)',
     }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0, lineHeight: 1.35 }}>
-          <div style={{ color: '#fff', fontSize: '0.92rem', fontWeight: 700 }}>{place.name}</div>
+          <div style={{ color: tones.white, fontSize: '0.92rem', fontWeight: 700 }}>{place.name}</div>
           {place.category && (
             <div style={{ fontSize: '0.8125rem', letterSpacing: '0.1em', color: 'var(--hb-cyan)', textTransform: 'uppercase' }}>
               {place.category}
@@ -1312,7 +1313,7 @@ function PlaceDetail({ place, onClose }: { place: MapPlace; onClose: () => void 
         <div style={{ marginTop: 5 }}>
           <button onClick={() => setHoursOpen(v => !v)} style={{
             cursor: 'pointer', background: 'transparent', border: 'none', padding: 0,
-            color: 'var(--hb-cyan)', fontFamily: "'Rajdhani', sans-serif",
+            color: 'var(--hb-cyan)', fontFamily: 'var(--font-ui)',
             fontSize: '0.8125rem', letterSpacing: '0.12em', fontWeight: 700,
           }}>{hoursOpen ? '▾ HOURS' : '▸ HOURS'}</button>
           {hoursOpen && (
@@ -1344,10 +1345,10 @@ function StepList({ steps, open, onToggle }: {
   steps: RouteStep[]; open: boolean; onToggle: () => void
 }): React.ReactElement {
   return (
-    <div style={{ margin: '0.55rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif" }}>
+    <div style={{ margin: '0.55rem 0.75rem 0', fontFamily: 'var(--font-ui)' }}>
       <button onClick={onToggle} style={{
         cursor: 'pointer', background: 'transparent', border: 'none', padding: 0,
-        color: 'var(--hb-cyan)', fontFamily: "'Rajdhani', sans-serif",
+        color: 'var(--hb-cyan)', fontFamily: 'var(--font-ui)',
         fontSize: '0.8125rem', letterSpacing: '0.14em', fontWeight: 700,
       }}>{open ? '▾' : '▸'} {steps.length} {steps.length === 1 ? 'STEP' : 'STEPS'}</button>
       {open && (
@@ -1380,15 +1381,15 @@ function StepList({ steps, open, onToggle }: {
 /** A ride, as a line badge in the line's own colour plus board/alight/times. */
 function TransitRide({ leg, fallback }: { leg: TransitLeg; fallback: string }): React.ReactElement {
   const bg = leg.color || 'rgba(var(--hb-accent-rgb),0.35)'
-  const fg = leg.textColor || '#fff'
+  const fg = leg.textColor || tones.white
   return (
     <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         <span style={{
-          padding: '0 6px', borderRadius: 4, background: bg, color: fg,
+          padding: '0 6px', borderRadius: 'var(--r-xs)', background: bg, color: fg,
           fontWeight: 700, fontSize: '0.8125rem', letterSpacing: '0.04em',
         }}>{[leg.vehicleName, leg.line].filter(Boolean).join(' ') || 'TRANSIT'}</span>
-        <span style={{ color: '#fff' }}>{leg.headsign ? `→ ${leg.headsign}` : fallback}</span>
+        <span style={{ color: tones.white }}>{leg.headsign ? `→ ${leg.headsign}` : fallback}</span>
       </span>
       <span>
         {leg.from && <>Board at <b>{leg.from}</b>{leg.depart ? ` ${leg.depart}` : ''}</>}
@@ -1404,7 +1405,7 @@ function TransitStrip({ steps }: { steps: RouteStep[] }): React.ReactElement | n
   const rides = steps.filter(s => s.transit)
   if (!rides.length) return null
   return (
-    <div style={{ margin: '0.55rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif", fontSize: '0.8125rem',
+    <div style={{ margin: '0.55rem 0.75rem 0', fontFamily: 'var(--font-ui)', fontSize: '0.8125rem',
       color: 'var(--hb-text-dim)', display: 'flex', flexDirection: 'column', gap: 6 }}>
       {rides.map((s, i) => <TransitRide key={i} leg={s.transit!} fallback={s.instruction} />)}
     </div>
@@ -1437,9 +1438,9 @@ function ActionChip({ filled, grow, onClick, children }: {
       padding: grow ? '0.55rem 0.5rem' : '0.35rem 0.6rem',
       maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       background: filled ? 'rgba(var(--hb-accent-rgb),0.16)' : 'transparent',
-      border: `1px solid rgba(var(--hb-accent-rgb),${filled ? 0.45 : 0.25})`, borderRadius: 8,
+      border: `1px solid rgba(var(--hb-accent-rgb),${filled ? 0.45 : 0.25})`, borderRadius: 'var(--r-xs)',
       color: filled ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
-      fontFamily: "'Rajdhani', sans-serif", fontSize: '0.72rem', fontWeight: 700,
+      fontFamily: 'var(--font-ui)', fontSize: '0.72rem', fontWeight: 700,
       letterSpacing: '0.14em', textTransform: 'uppercase',
     }}>{children}</button>
   )
@@ -1455,13 +1456,13 @@ function youMarker(m: MapMarker): maplibregl.Marker {
   wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;pointer-events:none'
   const dot = document.createElement('div')
   dot.style.cssText =
-    'width:16px;height:16px;border-radius:50%;background:#4da3ff;' +
-    'border:2.5px solid #fff;box-shadow:0 0 0 7px rgba(77,163,255,0.25),0 0 10px rgba(77,163,255,0.8)'
+    `width:16px;height:16px;border-radius:50%;background:${tones.mapHere};` +
+    `border:2.5px solid ${tones.white};box-shadow:0 0 0 7px ${fade(tones.mapHere, 0.25)},0 0 10px ${fade(tones.mapHere, 0.8)}`
   const caption = document.createElement('div')
   caption.textContent = m.label ?? 'YOU ARE HERE'
   caption.style.cssText =
-    "margin-top:6px;padding:1px 5px;border-radius:4px;background:rgba(4,18,26,0.85);" +
-    "color:#cfe6ff;font-family:'Rajdhani',sans-serif;font-size:10px;font-weight:700;" +
+    `margin-top:6px;padding:1px 5px;border-radius:4px;background:${fade(tones.inkTeal, 0.85)};` +
+    `color:${tones.mapHereText};font-family:var(--font-ui);font-size:10px;font-weight:700;` +
     'letter-spacing:0.12em;white-space:nowrap'
   wrap.appendChild(dot)
   wrap.appendChild(caption)
@@ -1473,8 +1474,8 @@ function ParseError({ raw }: { raw: string }): React.ReactElement {
   return (
     <div style={{
       margin: '0.75rem 0', padding: '0.6rem 0.75rem',
-      background: 'rgba(200,74,58,0.09)', border: '1px solid rgba(200,74,58,0.35)',
-      fontFamily: "'Rajdhani', sans-serif", fontSize: '0.72rem', letterSpacing: '0.05em', color: '#c84a3a',
+      background: fade(tones.red, 0.09), border: `1px solid ${fade(tones.red, 0.35)}`,
+      fontFamily: 'var(--font-ui)', fontSize: '0.72rem', letterSpacing: '0.05em', color: tones.red,
     }}>Map — could not parse<div style={{ color: 'var(--hb-text-faint)', marginTop: 4 }}>{raw.slice(0, 120)}</div></div>
   )
 }
@@ -1483,7 +1484,7 @@ function Materializing(): React.ReactElement {
   return (
     <div className="hb-glass-sm" style={{
       margin: '0.75rem 0', padding: '0.75rem', border: '1px solid var(--hb-edge)',
-      background: 'rgba(6,14,22,0.55)',
+      background: fade(tones.mapPanel, 0.55),
     }}>
       <Skeleton height={220} radius={8} />
       <div style={{ marginTop: 10 }}>

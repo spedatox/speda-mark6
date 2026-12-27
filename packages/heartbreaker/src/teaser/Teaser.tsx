@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import NeuralBackground from '@renderer/components/NeuralBackground'
 import { BRANDS } from '@renderer/profile/brands'
-import { applyTheme, morphTheme } from '@renderer/profile/theme'
+import { applyTheme, morphTheme, black, fade, tones } from '@renderer/profile/theme'
 import {
   TIMELINE, DEFAULT_PARAMS, SIX_ORDER, sixTiming, resolveTimeline,
   type Beat, type Caption, type Durations, type TeaserParams, type BeatId,
@@ -16,7 +16,7 @@ import {
 } from './scenes'
 
 const Speda = BRANDS.speda.accent
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 const MONO = "'Share Tech Mono', monospace"
 const DURS_KEY = 'teaser_durs_v1'
 const PARAMS_KEY = 'teaser_params_v1'
@@ -113,7 +113,7 @@ export default function Teaser() {
       {showCaptions && <Captions now={now} captions={captions} />}
 
       <div style={{ position: 'absolute', inset: 0, zIndex: 3, pointerEvents: 'none',
-        boxShadow: 'inset 0 0 240px 60px rgba(0,0,0,0.65)' }} />
+        boxShadow: `inset 0 0 240px 60px ${black(0.65)}` }} />
 
       {/* play gate */}
       {frozenAt == null && !playing && !panelOpen && (
@@ -154,7 +154,7 @@ function Captions({ now, captions }: { now: number; captions: Caption[] }) {
         return (
           <div key={i} style={{ opacity: o, textAlign: 'center' }}>
             <div style={{ fontFamily: UI, fontWeight: 500, fontSize: 'clamp(18px,2.4vw,30px)',
-              letterSpacing: '0.02em', color: 'var(--hb-text)', textShadow: '0 2px 18px rgba(0,0,0,0.8)' }}>
+              letterSpacing: '0.02em', color: 'var(--hb-text)', textShadow: `0 2px 18px ${black(0.8)}` }}>
               {c.text}
             </div>
             {c.sub && (
@@ -187,7 +187,7 @@ function SettingsPanel(props: {
       width: 320, maxHeight: '92vh', overflowY: 'auto', padding: '0.9rem 1rem',
       pointerEvents: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <span style={{ fontFamily: UI, fontWeight: 700, letterSpacing: '0.2em', color: '#fff', fontSize: 14 }}>
+        <span style={{ fontFamily: UI, fontWeight: 700, letterSpacing: '0.2em', color: tones.white, fontSize: 14 }}>
           DIRECTOR
         </span>
         <button onClick={props.onClose} style={miniBtn}>✕</button>
@@ -243,27 +243,27 @@ function SettingsPanel(props: {
 const gateStyle: React.CSSProperties = {
   position: 'absolute', inset: 0, zIndex: 10, display: 'flex', flexDirection: 'column',
   alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
-  background: 'rgba(2,5,8,0.55)', border: 'none', color: 'var(--hb-text)',
+  background: fade(tones.inkVoid, 0.55), border: 'none', color: 'var(--hb-text)',
   fontFamily: UI, letterSpacing: '0.1em',
 }
 const gearStyle: React.CSSProperties = {
   position: 'absolute', bottom: 16, right: 16, zIndex: 15, width: 38, height: 38,
-  borderRadius: 10, cursor: 'pointer', fontSize: 18,
+  borderRadius: 'var(--r-xs)', cursor: 'pointer', fontSize: 18,
   background: 'rgba(var(--hb-accent-rgb),0.12)', border: '1px solid var(--hb-edge)',
   color: 'var(--hb-cyan-bright)',
 }
 const miniBtn: React.CSSProperties = {
   fontFamily: MONO, fontSize: 11, letterSpacing: '0.08em', cursor: 'pointer',
-  padding: '5px 10px', borderRadius: 7, background: 'rgba(var(--hb-accent-rgb),0.10)',
+  padding: '5px 10px', borderRadius: 'var(--r-xs)', background: 'rgba(var(--hb-accent-rgb),0.10)',
   border: '1px solid var(--hb-edge)', color: 'var(--hb-cyan-bright)',
 }
 const stepBtn: React.CSSProperties = {
-  width: 22, height: 22, borderRadius: 6, cursor: 'pointer', lineHeight: 1,
+  width: 22, height: 22, borderRadius: 'var(--r-xs)', cursor: 'pointer', lineHeight: 1,
   background: 'rgba(var(--hb-accent-rgb),0.10)', border: '1px solid var(--hb-edge)',
   color: 'var(--hb-cyan-bright)', fontSize: 14,
 }
 const numInput: React.CSSProperties = {
   width: 46, textAlign: 'center', fontFamily: MONO, fontSize: 12,
   background: 'rgba(var(--hb-accent-rgb),0.06)', border: '1px solid var(--hb-edge)',
-  borderRadius: 6, color: 'var(--hb-text)', padding: '3px 2px',
+  borderRadius: 'var(--r-xs)', color: 'var(--hb-text)', padding: '3px 2px',
 }

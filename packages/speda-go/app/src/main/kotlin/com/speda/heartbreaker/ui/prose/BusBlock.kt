@@ -29,6 +29,7 @@ import com.speda.heartbreaker.designsystem.glass.HbGlassShape
 import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.BusEntry
 import com.speda.heartbreaker.domain.looksIncomplete
@@ -64,7 +65,7 @@ fun BusBlock(raw: String, modifier: Modifier = Modifier) {
                     AnnotatedString(t.bus.busStop(spec.stopNumber)),
                     style = HbType.headerBar.copy(
                         fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.18.em,
-                        color = Color.White,
+                        color = Tone.white,
                     ),
                     maxLines = 1,
                 )

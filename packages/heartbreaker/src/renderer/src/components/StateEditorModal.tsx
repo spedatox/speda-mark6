@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react'
 import { memoryFileLabel, saveMemoryState } from '../lib/api'
 import type { IaconStateFields, MemoryFileInfo } from '../lib/api'
 import type { AppConfig } from '../lib/types'
+import { fade, tones } from '../profile/theme'
 
 const statuses: Record<IaconStateFields['status'], string> = {
   active: 'Active', waiting: 'Waiting', planned: 'Planned',
@@ -15,9 +16,9 @@ function localDate(days = 0): string {
 }
 
 const fieldStyle: React.CSSProperties = {
-  width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8,
-  border: '1px solid var(--hb-border, #384858)', background: 'var(--hb-surface, #101b25)',
-  color: 'var(--hb-text, #edf4fa)', font: 'inherit',
+  width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 'var(--r-xs)',
+  border: `1px solid ${tones.fieldEdge}`, background: tones.inkField,
+  color: 'var(--hb-text)', font: 'inherit',
 }
 const labelStyle: React.CSSProperties = { display: 'grid', gap: 5 }
 
@@ -66,14 +67,14 @@ export default function StateEditorModal({ config, file, onClose, onSaved, onHis
 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'grid', placeItems: 'center',
-      background: 'rgba(2, 4, 8, 0.76)', padding: 20 }}>
+      background: fade(tones.inkVoid, 0.76), padding: 20 }}>
       <form role="dialog" aria-modal="true" aria-label={file ? 'Edit state' : 'New state'} onSubmit={save}
         onKeyDown={event => {
           if (event.key === 'Escape' && !saving) { event.stopPropagation(); onClose() }
         }}
         style={{ width: 'min(100%, 600px)', maxHeight: '90vh', overflowY: 'auto', padding: 22,
-          background: 'var(--hb-surface, #101b25)', color: 'var(--hb-text, #edf4fa)',
-          border: '1px solid var(--hb-border, #384858)', borderRadius: 14, boxSizing: 'border-box' }}>
+          background: tones.inkField, color: 'var(--hb-text)',
+          border: `1px solid ${tones.fieldEdge}`, borderRadius: 'var(--r-tile)', boxSizing: 'border-box' }}>
         <h2 style={{ margin: '0 0 16px' }}>{file ? 'Edit state' : 'New state'}</h2>
         <fieldset disabled={saving} style={{ display: 'grid', gap: 12, minWidth: 0, border: 0, margin: 0, padding: 0 }}>
           <label style={labelStyle}>Title
@@ -122,7 +123,7 @@ export default function StateEditorModal({ config, file, onClose, onSaved, onHis
             <textarea required maxLength={500} rows={2} style={fieldStyle} value={state.question}
               onChange={event => change('question', event.target.value)} />
           </label>
-          {error && <div role="alert" style={{ color: 'var(--hb-red, #ff8a8a)' }}>{error}</div>}
+          {error && <div role="alert" style={{ color: 'var(--hb-red)' }}>{error}</div>}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             {onHistory && <button type="button" className="hb-btn" onClick={onHistory}>File & history</button>}
             <button type="button" className="hb-btn" onClick={onClose}>Cancel</button>

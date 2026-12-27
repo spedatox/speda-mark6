@@ -1,3 +1,4 @@
+import { black, fade, tones, white } from '../profile/theme'
 // SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
@@ -24,7 +25,7 @@
 export function SettingsSection({ title, first }: { title: string; first?: boolean }) {
   return (
     <div style={{
-      borderTop: first ? 'none' : '1px solid rgba(255,255,255,0.07)',
+      borderTop: first ? 'none' : `1px solid ${white(0.07)}`,
       paddingTop: first ? 0 : 22, marginTop: first ? 0 : 4,
       fontFamily: 'var(--font-ui)', fontSize: '1.0625rem', fontWeight: 700,
       letterSpacing: '0.04em', color: 'var(--hb-text)',
@@ -61,8 +62,8 @@ export function SettingsRow({ title, desc, children }: {
     <div className="hb-tile" style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16,
       padding: '16px 18px',
-      background: 'rgba(255,255,255,0.03)',
-      border: '1px solid rgba(255,255,255,0.07)',
+      background: white(0.03),
+      border: `1px solid ${white(0.07)}`,
     }}>
       <div style={{ minWidth: 0 }}>
         <div style={{ fontSize: '0.9375rem', color: 'var(--hb-text)' }}>{title}</div>
@@ -91,17 +92,17 @@ export function Switch({ on, onChange, disabled, title }: {
         width: 46, height: 26, flexShrink: 0, position: 'relative',
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.4 : 1,
-        border: on ? 'none' : '1px solid rgba(255,255,255,0.12)',
-        background: on ? 'var(--hb-cyan)' : 'rgba(255,255,255,0.06)',
-        boxShadow: on ? 'inset 0 1px 3px rgba(0,0,0,0.2)' : 'none',
+        border: on ? 'none' : `1px solid ${white(0.12)}`,
+        background: on ? 'var(--hb-cyan)' : white(0.06),
+        boxShadow: on ? `inset 0 1px 3px ${black(0.2)}` : 'none',
         transition: 'background 0.15s, opacity 0.15s',
       }}
     >
       <span style={{
         position: 'absolute', top: 2, left: on ? 22 : 2,
-        width: 22, height: 22, borderRadius: '50%',
-        background: on ? '#fff' : 'var(--hb-text-faint)',
-        boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
+        width: 22, height: 22, borderRadius: 'var(--r-pill)',
+        background: on ? tones.white : 'var(--hb-text-faint)',
+        boxShadow: `0 2px 4px ${black(0.3)}`,
         transition: 'left 0.15s ease, background 0.15s',
       }} />
     </button>
@@ -119,8 +120,8 @@ export function PillBtn({ onClick, children, tone = 'neutral', title, disabled }
   const skin = tone === 'accent'
     ? { border: '1px solid rgba(var(--hb-accent-rgb),0.32)', background: 'rgba(var(--hb-accent-rgb),0.12)', color: 'var(--hb-cyan-bright)' }
     : tone === 'danger'
-      ? { border: '1px solid rgba(216,72,60,0.35)', background: 'rgba(216,72,60,0.1)', color: '#e5897c' }
-      : { border: '1px solid rgba(255,255,255,0.1)', background: 'var(--glass-sheen)', color: 'var(--hb-text)' }
+      ? { border: `1px solid ${fade(tones.alarm, 0.35)}`, background: fade(tones.alarm, 0.1), color: tones.dangerText }
+      : { border: `1px solid ${white(0.1)}`, background: 'var(--glass-sheen)', color: 'var(--hb-text)' }
   return (
     <button
       onClick={onClick}
@@ -152,8 +153,8 @@ export function ServiceRow({ icon, tint, name, desc, children }: {
     <div className="hb-tile" style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14,
       padding: '12px 16px',
-      background: 'rgba(255,255,255,0.03)',
-      border: '1px solid rgba(255,255,255,0.07)',
+      background: white(0.03),
+      border: `1px solid ${white(0.07)}`,
     }}>
       <span style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
         <span className="hb-tile" style={{
@@ -162,7 +163,7 @@ export function ServiceRow({ icon, tint, name, desc, children }: {
           background: tint
             ? `linear-gradient(160deg, ${tint}38, ${tint}0f)`
             : 'var(--glass-sheen)',
-          border: `1px solid ${tint ? `${tint}52` : 'rgba(255,255,255,0.09)'}`,
+          border: `1px solid ${tint ? `${tint}52` : white(0.09)}`,
           color: tint ?? 'var(--hb-text-dim)',
         }}>
           {icon}
@@ -186,10 +187,10 @@ export function LiveDot({ label = 'Connected' }: { label?: string }) {
   return (
     <span style={{
       display: 'flex', alignItems: 'center', gap: 8,
-      fontSize: '0.845rem', color: '#8fdcb3',
+      fontSize: '0.845rem', color: tones.greenText,
     }}>
       <span style={{
-        width: 6, height: 6, borderRadius: '50%', background: 'var(--hb-green)',
+        width: 6, height: 6, borderRadius: 'var(--r-pill)', background: 'var(--hb-green)',
         boxShadow: '0 0 6px var(--hb-green)',
       }} />
       {label}
@@ -234,8 +235,8 @@ export function SliderField({ label, value, min, max, step, onChange, low, high,
 /** Shared look for a text input / textarea inside the settings pane. */
 export const fieldStyle: React.CSSProperties = {
   width: '100%',
-  background: 'rgba(255,255,255,0.03)',
-  border: '1px solid rgba(255,255,255,0.09)',
+  background: white(0.03),
+  border: `1px solid ${white(0.09)}`,
   padding: '0 16px',
   height: 44,
   color: 'var(--hb-text)',

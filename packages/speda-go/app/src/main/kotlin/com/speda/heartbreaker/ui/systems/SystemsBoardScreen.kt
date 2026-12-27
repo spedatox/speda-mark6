@@ -50,6 +50,7 @@ import com.speda.heartbreaker.designsystem.glass.HbGlassState
 import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.icons.HbGlyphs
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -144,7 +145,7 @@ fun SystemsBoardScreen(
                 Modifier.size(30.dp).hbGlass(shape = HbGlassShape.Tile).clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) { HbGlyphs.Close(palette.iconBright, size = 13.dp) }
-            HbText("SYSTEMS 56A.", style = HbType.headerBar.copy(fontSize = 13.sp), color = Color.White, caps = true)
+            HbText("SYSTEMS 56A.", style = HbType.headerBar.copy(fontSize = 13.sp), color = Tone.white, caps = true)
             Spacer(Modifier.weight(1f))
             HbText("MK VI", style = HbType.headerBar.copy(fontSize = 10.sp), color = palette.accentDim, caps = true)
         }
@@ -184,7 +185,7 @@ fun SystemsBoardScreen(
                                     ),
                             )
                             Column(Modifier.weight(1f)) {
-                                HbText(c.label.ifEmpty { c.server }, style = HbType.readout.copy(fontSize = 11.sp), color = if (c.connected) palette.textDim else Color(0xFF7D6660), caps = true, maxLines = 1)
+                                HbText(c.label.ifEmpty { c.server }, style = HbType.readout.copy(fontSize = 11.sp), color = if (c.connected) palette.textDim else Tone.dangerOfflineText, caps = true, maxLines = 1)
                                 HbText(
                                     if (!c.connected) t.systemsBoard.mediaDisconnected else if (c.active) t.systemsBoard.linkedTools(c.tools) else t.systemsBoard.standby,
                                     style = HbType.readout.copy(fontSize = 9.sp),

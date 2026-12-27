@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import type { SubagentRun } from '../lib/types'
 import { workerLabel } from '../lib/subagentFold'
+import { tones, white } from '../profile/theme'
 
 /**
  * What a coding peer delegated during a turn.
@@ -59,8 +60,8 @@ function SubagentRow({
 
   return (
     <div style={{
-      border: '1px solid var(--border)', borderRadius: '0.5rem',
-      background: 'rgba(255,255,255,0.02)', overflow: 'hidden',
+      border: '1px solid var(--border)', borderRadius: 'var(--r-xs)',
+      background: white(0.02), overflow: 'hidden',
       transition: 'border-color 120ms, background 120ms',
     }}>
       <button
@@ -74,7 +75,7 @@ function SubagentRow({
           transition: 'background 80ms',
         }}
         onMouseEnter={e => {
-          (e.currentTarget as HTMLElement).style.background = 'rgba(255,255,255,0.03)'
+          (e.currentTarget as HTMLElement).style.background = white(0.03)
         }}
         onMouseLeave={e => {
           (e.currentTarget as HTMLElement).style.background = 'transparent'
@@ -98,7 +99,7 @@ function SubagentRow({
         {/* Status first: whether it is still going is the one thing worth
             reading at a glance in a transcript that is still moving. */}
         <span style={{
-          color: run.running ? 'var(--accent)' : failed ? 'var(--danger, #e5484d)' : 'var(--text-muted)',
+          color: run.running ? 'var(--accent)' : failed ? tones.dangerFailed : 'var(--text-muted)',
         }}>
           {run.running ? '◐' : failed ? '✗' : '●'}
         </span>
@@ -148,7 +149,7 @@ function SubagentRow({
             <div style={{
               marginTop: '0.3rem', paddingTop: '0.4rem',
               borderTop: '1px solid var(--border)', fontSize: '0.8rem',
-              color: failed ? 'var(--danger, #e5484d)' : 'var(--text-primary)',
+              color: failed ? tones.dangerFailed : 'var(--text-primary)',
               whiteSpace: 'pre-wrap',
             }}>{run.report}</div>
           )}

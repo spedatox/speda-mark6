@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
 import com.speda.heartbreaker.data.AgentCommEntry
 import com.speda.heartbreaker.data.WorkerExecution
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.ui.chat.SubagentPanel
 import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.designsystem.brand.AgentMark
@@ -140,7 +141,7 @@ fun AgentCommsScreen(config: AppConfig, api: IgorApi, onClose: () -> Unit) {
         // Scrim — tap outside the slab to close, like Esc on desktop.
         Box(
             Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f))
+                .background(Tone.black.copy(alpha = 0.35f))
                 .clickable(onClick = onClose),
         )
 
@@ -227,7 +228,7 @@ private fun TimeChip(at: Long) {
         Box(
             Modifier
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.03f))
+                .background(Tone.white.copy(alpha = 0.03f))
                 .padding(horizontal = 12.dp, vertical = 4.dp),
         ) {
             HbText(
@@ -266,8 +267,8 @@ private fun CommLine(m: CommTranscript.Msg, head: Boolean, compact: Boolean) {
         RoundedCornerShape(16.dp)
     }
     // An order going out carries the speaker's colour; work coming back is neutral.
-    val bg = if (m.outbound) c.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.03f)
-    val rim = if (m.outbound) c.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f)
+    val bg = if (m.outbound) c.copy(alpha = 0.09f) else Tone.white.copy(alpha = 0.03f)
+    val rim = if (m.outbound) c.copy(alpha = 0.22f) else Tone.white.copy(alpha = 0.06f)
 
     Row(
         Modifier.fillMaxWidth().padding(top = if (head) 8.dp else 2.dp),
@@ -324,7 +325,7 @@ private fun CommLine(m: CommTranscript.Msg, head: Boolean, compact: Boolean) {
                     m.failed -> HbText(
                         if (m.text.isNotEmpty() && m.text != m.status) "${m.status}: $body" else m.status.orEmpty(),
                         style = HbType.read.copy(fontSize = 14.sp),
-                        color = Color(0xFFE5897C),
+                        color = Tone.dangerText,
                     )
                     else -> ProseText(body, modifier = Modifier.fillMaxWidth())
                 }
@@ -425,4 +426,4 @@ private fun parseIsoUtc(iso: String): Instant {
 }
 
 private fun hexColor(hex: String): Color =
-    runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF5D7F8A))
+    runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Tone.goUnknownAgent)

@@ -9,6 +9,7 @@ import type { ConnectionInfo, AgentModelInfo, LegionModelInfo } from '../lib/api
 import type { AppConfig } from '../lib/types'
 import { Skeleton } from './Skeleton'
 import { useT } from '../lib/i18n'
+import { white } from '../profile/theme'
 
 /**
  * THE TELEMETRY COLUMN — the deck's right-hand standing panel.
@@ -193,7 +194,7 @@ export default function TelemetryColumn({ config, agentId, open }: Props) {
           }}>{compact(total)}</span>
           <span style={{ fontSize: 13.5, color: 'var(--hb-text-faint)' }}>{t.telemetryColumn.tokens}</span>
         </div>
-        <div style={{ height: 5, borderRadius: 3, background: 'rgba(255,255,255,0.07)', overflow: 'hidden', display: 'flex' }}>
+        <div style={{ height: 5, borderRadius: 'var(--r-xs)', background: white(0.07), overflow: 'hidden', display: 'flex' }}>
           <span style={{ width: `${inPct}%`, background: 'var(--hb-cyan)' }} />
           <span style={{ width: `${outPct}%`, background: 'var(--hb-cyan-dim)' }} />
         </div>
@@ -263,7 +264,7 @@ export default function TelemetryColumn({ config, agentId, open }: Props) {
       <div style={{ flex: 1 }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--hb-text-faint)' }}>
         <span style={{
-          width: 6, height: 6, borderRadius: '50%',
+          width: 6, height: 6, borderRadius: 'var(--r-pill)',
           background: health.online ? 'var(--hb-green)' : 'var(--hb-red)',
         }} />
         {health.tools != null ? t.telemetryColumn.toolsCount(health.tools) : t.telemetryColumn.toolsDash}

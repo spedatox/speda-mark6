@@ -14,12 +14,13 @@ import { attachLegionStream, attachWorkerExecution, inspectWorkerExecution, inte
 import { useChatContext } from '../store/chat'
 import CodeBlock from './CodeBlock'
 import ErrorBoundary from './ErrorBoundary'
+import { black, tones, white } from '../profile/theme'
 
 /* ── Markdown pipeline (mirrors Message.tsx) ─────────────────────────────── */
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath]
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const REHYPE_PLUGINS: any = [[rehypeKatex, { throwOnError: false, errorColor: '#f87171' }]]
+const REHYPE_PLUGINS: any = [[rehypeKatex, { throwOnError: false, errorColor: tones.dangerError }]]
 
 /* ── Sanitize / prepare (mirrors Message.tsx) ────────────────────────────── */
 
@@ -105,7 +106,7 @@ function ToolStep({ step }: { step: SubagentStep }) {
   return (
     <div style={{
       margin: '0.5rem 0', border: '1px solid rgba(var(--hb-accent-rgb), 0.12)',
-      borderRadius: '0.5rem', background: 'rgba(var(--hb-accent-rgb), 0.02)',
+      borderRadius: 'var(--r-xs)', background: 'rgba(var(--hb-accent-rgb), 0.02)',
       overflow: 'hidden',
     }}>
       {/* Tool header */}
@@ -118,7 +119,7 @@ function ToolStep({ step }: { step: SubagentStep }) {
           ? '1px solid rgba(var(--hb-accent-rgb), 0.08)' : 'none',
       }}>
         <span style={{ color: 'var(--hb-cyan)' }}>▸</span>
-        <span style={{ color: 'var(--hb-text-secondary)' }}>{name}</span>
+        <span style={{ color: 'var(--hb-text-dim)' }}>{name}</span>
       </div>
 
       {/* Tool input */}
@@ -131,7 +132,7 @@ function ToolStep({ step }: { step: SubagentStep }) {
             }}>
               <span style={{ color: 'var(--hb-icon-dim)', userSelect: 'none' }}>{k}: </span>
               <span style={{
-                color: 'var(--hb-text-secondary)', whiteSpace: 'pre-wrap',
+                color: 'var(--hb-text-dim)', whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
               }}>
                 {v.length > 500 ? v.slice(0, 500) + '\n…[truncated]' : v}
@@ -160,7 +161,7 @@ function ToolStep({ step }: { step: SubagentStep }) {
             whiteSpace: 'pre-wrap', wordBreak: 'break-word',
             maxHeight: 360, overflow: 'auto',
             margin: 0, padding: '0.4rem 0.6rem',
-            background: 'rgba(0,0,0,0.2)', borderRadius: '0.3rem',
+            background: black(0.2), borderRadius: 'var(--r-xs)',
           }}>
             {step.result}
           </pre>
@@ -281,8 +282,8 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
     return () => controller.abort()
   }, [config, executionId, legacyTicket])
 
-  const controlStyle = { padding: '6px 12px', borderRadius: 999, border: '1px solid rgba(255,255,255,0.15)',
-    background: 'rgba(255,255,255,0.04)', color: 'var(--hb-text)', cursor: 'pointer', font: 'inherit', fontSize: '0.78rem' }
+  const controlStyle = { padding: '6px 12px', borderRadius: 'var(--r-pill)', border: `1px solid ${white(0.15)}`,
+    background: white(0.04), color: 'var(--hb-text)', cursor: 'pointer', font: 'inherit', fontSize: '0.78rem' }
   const stopTask = async () => {
     if (!config || !executionId || controlBusy || currentSelection.current !== executionId) return
     setControlBusy(true)
@@ -330,15 +331,15 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
       <div style={{
         display: 'flex', alignItems: 'center', gap: '0.6rem',
         padding: '0.7rem 1rem',
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
-        background: 'rgba(0,0,0,0.4)',
+        borderBottom: `1px solid ${white(0.06)}`,
+        background: black(0.4),
         flexShrink: 0,
       }}>
         {/* Status dot */}
         <span style={{
-          width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
+          width: 8, height: 8, borderRadius: 'var(--r-pill)', flexShrink: 0,
           background: running ? 'var(--hb-cyan)'
-            : failed ? 'var(--danger, #e5484d)'
+            : failed ? tones.dangerFailed
             : 'var(--hb-green)',
           boxShadow: running
             ? '0 0 8px var(--hb-cyan)'
@@ -349,7 +350,7 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
         {/* Worker name and task title */}
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', minWidth: 0 }}>
           <span title={workerLabel(run)} style={{
-            fontFamily: "'Rajdhani', sans-serif",
+            fontFamily: 'var(--font-ui)',
             fontSize: '1rem', fontWeight: 600, letterSpacing: '0.06em',
             color: 'var(--hb-text)', flexShrink: 0,
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
@@ -376,7 +377,7 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
       </div>
 
       {executionId && config && (
-        <section className="hb-worker-controls" aria-label="Worker controls" style={{ padding: '0.6rem 1rem', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <section className="hb-worker-controls" aria-label="Worker controls" style={{ padding: '0.6rem 1rem', borderBottom: `1px solid ${white(0.08)}`, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: '0.78rem', color: 'var(--hb-text-dim)' }}>
             <span>{run.status || (running ? 'running' : 'finished')}{run.model ? ` · ${run.model}` : ''}</span>
             <button style={controlStyle} type="button" disabled={controlBusy || !running || run.canInterrupt === false} onClick={stopTask}>Stop task</button>
@@ -391,7 +392,7 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
             <form onSubmit={event => { event.preventDefault(); void sendInput() }} style={{ display: 'flex', gap: 8 }}>
               <textarea aria-label="Message this task" value={draft} onChange={event => setDraft(event.target.value)} maxLength={6000} rows={2}
                 placeholder="Steer this task at its next safe boundary"
-                style={{ flex: 1, minWidth: 0, resize: 'vertical', color: 'var(--hb-text)', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border)', borderRadius: 6, padding: 8 }} />
+                style={{ flex: 1, minWidth: 0, resize: 'vertical', color: 'var(--hb-text)', background: white(0.04), border: '1px solid var(--border)', borderRadius: 'var(--r-xs)', padding: 8 }} />
               <button style={controlStyle} type="submit" disabled={controlBusy || !draft.trim()}>Send to task</button>
             </form>
           )}
@@ -418,7 +419,7 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
               marginBottom: '1rem', padding: '0.6rem 0.8rem',
               borderLeft: '2px solid var(--hb-cyan-dim)',
               background: 'rgba(var(--hb-accent-rgb), 0.04)',
-              borderRadius: '0 0.4rem 0.4rem 0',
+              borderRadius: '0 var(--r-xs) var(--r-xs) 0',
             }}>
               <div style={{
                 fontSize: '0.62rem', letterSpacing: '0.1em',
@@ -428,7 +429,7 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
                 Task
               </div>
               <div style={{
-                fontSize: '0.82rem', color: 'var(--hb-text-secondary)',
+                fontSize: '0.82rem', color: 'var(--hb-text-dim)',
                 whiteSpace: 'pre-wrap', lineHeight: 1.6,
               }}>
                 {run.prompt}
@@ -444,7 +445,7 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
               fontFamily: 'var(--font-mono)', fontSize: '0.78rem',
             }}>
               <span style={{
-                width: 10, height: 10, borderRadius: '50%',
+                width: 10, height: 10, borderRadius: 'var(--r-pill)',
                 background: 'var(--hb-cyan)',
                 animation: 'pulse 1.2s ease infinite',
                 display: 'inline-block',
@@ -465,7 +466,7 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
               fontSize: '0.7rem',
             }}>
               <span style={{
-                width: 6, height: 6, borderRadius: '50%',
+                width: 6, height: 6, borderRadius: 'var(--r-pill)',
                 background: 'var(--hb-cyan)',
                 animation: 'pulse 1.2s ease infinite',
                 display: 'inline-block',
@@ -478,14 +479,14 @@ export default function SubagentDetailView({ name, run: initialRun, legacyTicket
           {!running && run.report && (
             <div style={{
               marginTop: '1rem', padding: '0.7rem 0.9rem',
-              borderTop: '1px solid rgba(255,255,255,0.06)',
-              borderLeft: `2px solid ${failed ? 'var(--danger, #e5484d)' : 'var(--hb-green)'}`,
+              borderTop: `1px solid ${white(0.06)}`,
+              borderLeft: `2px solid ${failed ? tones.dangerFailed : 'var(--hb-green)'}`,
               background: 'rgba(var(--hb-accent-rgb), 0.03)',
-              borderRadius: '0 0.4rem 0.4rem 0',
+              borderRadius: '0 var(--r-xs) var(--r-xs) 0',
             }}>
               <div style={{
                 fontSize: '0.62rem', letterSpacing: '0.1em',
-                color: failed ? 'var(--danger, #e5484d)' : 'var(--hb-green)',
+                color: failed ? tones.dangerFailed : 'var(--hb-green)',
                 textTransform: 'uppercase', marginBottom: '0.3rem',
                 fontFamily: 'var(--font-mono)',
               }}>

@@ -15,6 +15,7 @@ import { SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
 import type { Dict } from '../lib/i18n/en'
 import { useSettings } from '../store/settings'
+import { tones } from '../profile/theme'
 
 const REFRESH_MS = 10_000
 const small: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--hb-text-faint)', lineHeight: 1.55, margin: 0 }
@@ -69,7 +70,7 @@ export default function PhoneBridgePanel({ config }: { config: AppConfig }) {
   return (
     <div style={{ marginTop: -8 }}>
       <p style={{ ...small, margin: '0 0 14px' }}>{t.phoneBridge.intro}</p>
-      {loadError && <p role="alert" style={{ ...small, color: '#e5897c', marginBottom: 10 }}>{t.phoneBridge.unreachable(loadError)}</p>}
+      {loadError && <p role="alert" style={{ ...small, color: tones.dangerText, marginBottom: 10 }}>{t.phoneBridge.unreachable(loadError)}</p>}
       {!phones && !loadError && <SkeletonList rows={1} />}
       {phones?.length === 0 && <p style={{ ...small, fontSize: '0.875rem' }}>{t.phoneBridge.none}</p>}
 
@@ -82,7 +83,7 @@ export default function PhoneBridgePanel({ config }: { config: AppConfig }) {
           return (
             <div key={phone.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <ServiceRow
-                tint={phone.enabled ? '#5cc98f' : undefined}
+                tint={phone.enabled ? tones.greenOn : undefined}
                 icon={<PhoneIcon />}
                 name={phone.label || phone.device_id}
                 desc={describe(phone, t, settings.locale)}
@@ -110,13 +111,13 @@ export default function PhoneBridgePanel({ config }: { config: AppConfig }) {
                 )}
               </ServiceRow>
               <div style={{ padding: '0 4px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {!phone.push && <p style={{ ...small, color: '#e5b07c' }}>{t.phoneBridge.noPush}</p>}
+                {!phone.push && <p style={{ ...small, color: tones.amberSoft }}>{t.phoneBridge.noPush}</p>}
                 {granted.length > 0 && <p style={small}>{t.phoneBridge.allowed(granted.map(name).join(', '))}</p>}
                 {denied.length > 0 && <p style={small}>{t.phoneBridge.notAllowed(denied.map(name).join(', '))}</p>}
                 {pending > 0 && <p style={small}>{t.phoneBridge.pending(pending)}</p>}
                 {unknown.map(command => (
                   <div key={command.operation_id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <p style={{ ...small, color: '#e5b07c', flex: 1 }}>
+                    <p style={{ ...small, color: tones.amberSoft, flex: 1 }}>
                       {t.phoneBridge.unknown(name(command.tool.replace('_', '.')))}
                     </p>
                     <PillBtn disabled={busy} onClick={() => void act(phone.id, () => resolvePhoneCommand(config, phone.id, command.operation_id))}>
@@ -124,7 +125,7 @@ export default function PhoneBridgePanel({ config }: { config: AppConfig }) {
                     </PillBtn>
                   </div>
                 ))}
-                {refusal?.id === phone.id && <p role="alert" style={{ ...small, color: '#e5897c' }}>{refusal.text}</p>}
+                {refusal?.id === phone.id && <p role="alert" style={{ ...small, color: tones.dangerText }}>{refusal.text}</p>}
               </div>
             </div>
           )

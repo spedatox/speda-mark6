@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.speda.heartbreaker.designsystem.theme.Tone
 
 /**
  * Inline 24-viewBox STROKED icons, the app's only icon source (no Material
@@ -32,7 +33,7 @@ object HbIcons {
             viewportHeight = 24f,
         ).apply {
             path(
-                stroke = SolidColor(Color.White), // tinted at draw time via LocalContentColor / tint
+                stroke = SolidColor(Tone.white), // tinted at draw time via LocalContentColor / tint
                 strokeLineWidth = 2f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,

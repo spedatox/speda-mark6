@@ -7,6 +7,7 @@ import { fetchProjects } from '../lib/api'
 import type { AppConfig } from '../lib/types'
 import { useT } from '../lib/i18n'
 import { useSidePane } from './SidePane'
+import { white } from '../profile/theme'
 
 /**
  * THE DECK BAR — the chat column's title row, plus the floating icon rail.
@@ -268,11 +269,11 @@ export default function Header({
           height: 28, padding: '0 12px 0 10px',
           background: 'linear-gradient(160deg, rgba(var(--hb-accent-rgb),0.18), rgba(var(--hb-accent-rgb),0.05))',
           border: '1px solid rgba(var(--hb-accent-rgb),0.3)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16)',
+          boxShadow: `inset 0 1px 0 ${white(0.16)}`,
           fontSize: 13, color: 'var(--hb-cyan-bright)',
         }}>
           <span style={{
-            width: 6, height: 6, borderRadius: '50%',
+            width: 6, height: 6, borderRadius: 'var(--r-pill)',
             background: 'var(--hb-cyan)', boxShadow: '0 0 8px var(--hb-cyan)',
             animation: 'hbPulse 1.4s ease-in-out infinite',
           }} />

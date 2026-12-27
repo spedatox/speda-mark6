@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { Component, type ReactNode } from 'react'
+import { fade, tones } from '../profile/theme'
 
 /**
  * Keeps one bad render block from taking down the whole transcript.
@@ -35,12 +36,12 @@ export default class ErrorBoundary extends Component<
       <div style={{
         margin: '0.75rem 0',
         padding: '0.6rem 0.75rem',
-        background: 'rgba(200,74,58,0.09)',
-        border: '1px solid rgba(200,74,58,0.35)',
-        fontFamily: "'Rajdhani', sans-serif",
+        background: fade(tones.red, 0.09),
+        border: `1px solid ${fade(tones.red, 0.35)}`,
+        fontFamily: 'var(--font-ui)',
         fontSize: '0.72rem',
         letterSpacing: '0.05em',
-        color: '#c84a3a',
+        color: tones.red,
       }}>
         {this.props.label ?? 'BLOCK'} // RENDER FAILED
         <div style={{ color: 'var(--hb-text-faint)', marginTop: 4 }}>

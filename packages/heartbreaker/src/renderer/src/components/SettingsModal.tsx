@@ -28,6 +28,7 @@ import type { Locale } from '../lib/i18n'
 import {
   SettingsSection, SettingsField, SettingsRow, Switch, PillBtn, ServiceRow, LiveDot, fieldStyle,
 } from './settingsUI'
+import { black, tones, white } from '../profile/theme'
 
 /* The "language replies are spoken in" selector used to live here, a second
  * language control that could disagree with the interface one — a Turkish UI
@@ -423,7 +424,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
         position: 'fixed', inset: 0, zIndex: 1000,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         // Keep the scrim unfiltered so the window can blur the page itself.
-        background: 'rgba(0,0,0,0.38)',
+        background: black(0.38),
         animation: 'fadeIn 0.15s ease',
       }}
     >
@@ -433,19 +434,19 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
       <div className="hb-glass hb-island hb-settings-window" style={{
         width: 'min(1240px, 94vw)', height: 'min(820px, 90vh)',
         background: 'var(--glass-sheen), var(--glass-fill)',
-        backdropFilter: 'blur(44px) saturate(170%)',
-        WebkitBackdropFilter: 'blur(44px) saturate(170%)',
-        border: '1px solid rgba(255,255,255,0.12)',
+        backdropFilter: 'blur(var(--blur-veil)) saturate(170%)',
+        WebkitBackdropFilter: 'blur(var(--blur-veil)) saturate(170%)',
+        border: `1px solid ${white(0.12)}`,
         display: 'flex',
         overflow: 'hidden',
         animation: 'modalIn 0.15s ease',
-        boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.22), 0 40px 90px rgba(0,0,0,0.55)',
+        boxShadow: `inset 0 1.5px 0 ${white(0.22)}, 0 40px 90px ${black(0.55)}`,
         position: 'relative',
       }}>
         {/* Left nav */}
         <div style={{
           width: 260, flexShrink: 0,
-          borderRight: '1px solid rgba(255,255,255,0.07)',
+          borderRight: `1px solid ${white(0.07)}`,
           padding: '26px 16px',
           display: 'flex', flexDirection: 'column', gap: 2,
         }}>
@@ -476,7 +477,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                   fontSize: '0.9375rem', fontWeight: on ? 500 : 400,
                   transition: 'background 0.12s, color 0.12s, border-color 0.12s',
                 }}
-                onMouseEnter={e => { if (!on) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.04)' }}
+                onMouseEnter={e => { if (!on) (e.currentTarget as HTMLButtonElement).style.background = white(0.04) }}
                 onMouseLeave={e => { if (!on) (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
               >
                 <span style={{ display: 'flex', color: on ? 'var(--hb-cyan-bright)' : 'currentColor' }}>{icon}</span>
@@ -498,7 +499,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
               position: 'absolute', top: 22, right: 26, zIndex: 2,
               width: 38, height: 38,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              border: '1px solid rgba(255,255,255,0.08)',
+              border: `1px solid ${white(0.08)}`,
               background: 'var(--glass-sheen)',
               color: 'var(--hb-text-dim)',
               cursor: 'pointer', transition: 'color 0.12s, border-color 0.12s',
@@ -535,7 +536,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                     placeholder={profile?.userName ?? t.settingsGeneral.namePlaceholder}
                     style={fieldStyle}
                     onFocus={e => (e.currentTarget as HTMLInputElement).style.borderColor = 'rgba(var(--hb-accent-rgb),0.45)'}
-                    onBlur={e => (e.currentTarget as HTMLInputElement).style.borderColor = 'rgba(255,255,255,0.09)'}
+                    onBlur={e => (e.currentTarget as HTMLInputElement).style.borderColor = white(0.09)}
                   />
                 </SettingsField>
 
@@ -556,7 +557,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                       lineHeight: 1.55, resize: 'vertical',
                     }}
                     onFocus={e => (e.currentTarget as HTMLTextAreaElement).style.borderColor = 'rgba(var(--hb-accent-rgb),0.45)'}
-                    onBlur={e => (e.currentTarget as HTMLTextAreaElement).style.borderColor = 'rgba(255,255,255,0.09)'}
+                    onBlur={e => (e.currentTarget as HTMLTextAreaElement).style.borderColor = white(0.09)}
                   />
                 </SettingsField>
 
@@ -601,7 +602,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                 <SettingsSection title={t.settingsConnections.accounts} first />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: -8 }}>
                   <ServiceRow
-                    tint="#5cc98f"
+                    tint={tones.greenOn}
                     icon={<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>}
                     name="Google Workspace"
                     desc={googleConnected
@@ -616,10 +617,10 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                     ) : (
                       <PillBtn onClick={signInGoogle}>
                         <svg width="14" height="14" viewBox="0 0 48 48">
-                          <path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.7-2 5-4.4 6.6v5.5h7.1c4.1-3.8 6.6-9.4 6.6-16.1z"/>
-                          <path fill="#34A853" d="M24 46c5.9 0 10.9-2 14.5-5.4l-7.1-5.5c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.5-3.8-12.2-9h-7.3v5.7C8.1 41.1 15.4 46 24 46z"/>
-                          <path fill="#FBBC05" d="M11.8 28.2c-.4-1.3-.7-2.7-.7-4.2s.2-2.9.7-4.2v-5.7H4.5C3 17.2 2.1 20.5 2.1 24s.9 6.8 2.4 9.9l7.3-5.7z"/>
-                          <path fill="#EA4335" d="M24 10.7c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C34.9 4.1 29.9 2 24 2 15.4 2 8.1 6.9 4.5 14.1l7.3 5.7c1.7-5.2 6.5-9.1 12.2-9.1z"/>
+                          <path fill={tones.googleBlue} d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.7-2 5-4.4 6.6v5.5h7.1c4.1-3.8 6.6-9.4 6.6-16.1z"/>
+                          <path fill={tones.googleGreen} d="M24 46c5.9 0 10.9-2 14.5-5.4l-7.1-5.5c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.5-3.8-12.2-9h-7.3v5.7C8.1 41.1 15.4 46 24 46z"/>
+                          <path fill={tones.googleYellow} d="M11.8 28.2c-.4-1.3-.7-2.7-.7-4.2s.2-2.9.7-4.2v-5.7H4.5C3 17.2 2.1 20.5 2.1 24s.9 6.8 2.4 9.9l7.3-5.7z"/>
+                          <path fill={tones.googleRed} d="M24 10.7c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C34.9 4.1 29.9 2 24 2 15.4 2 8.1 6.9 4.5 14.1l7.3 5.7c1.7-5.2 6.5-9.1 12.2-9.1z"/>
                         </svg>
                         {t.settingsConnections.connect}
                       </PillBtn>
@@ -632,8 +633,8 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                   )}
 
                   <ServiceRow
-                    tint="#4f8ff7"
-                    icon={<svg width="15" height="15" viewBox="0 0 24 24"><rect x="2" y="2" width="9.2" height="9.2" fill="#F25022"/><rect x="12.8" y="2" width="9.2" height="9.2" fill="#7FBA00"/><rect x="2" y="12.8" width="9.2" height="9.2" fill="#00A4EF"/><rect x="12.8" y="12.8" width="9.2" height="9.2" fill="#FFB900"/></svg>}
+                    tint={tones.microsoft}
+                    icon={<svg width="15" height="15" viewBox="0 0 24 24"><rect x="2" y="2" width="9.2" height="9.2" fill={tones.microsoftRed}/><rect x="12.8" y="2" width="9.2" height="9.2" fill={tones.microsoftGreen}/><rect x="2" y="12.8" width="9.2" height="9.2" fill={tones.microsoftBlue}/><rect x="12.8" y="12.8" width="9.2" height="9.2" fill={tones.microsoftYellow}/></svg>}
                     name="Microsoft 365"
                     desc={microsoftConnected
                       ? t.settingsConnections.microsoftConnectedDesc
@@ -686,7 +687,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                     if (!connBudget.limit) return <p style={{ color: 'var(--hb-text-faint)' }}>Tools load on demand. Provider limits are configured separately.</p>
                     const pct = Math.min(100, Math.round((connBudget.used / connBudget.limit) * 100))
                     const over = connBudget.used > connBudget.limit
-                    const col = over ? '#e5897c' : pct > 80 ? 'var(--hb-amber-bright)' : 'var(--hb-cyan)'
+                    const col = over ? tones.dangerText : pct > 80 ? 'var(--hb-amber-bright)' : 'var(--hb-cyan)'
                     return (
                       <div style={{ marginBottom: 16 }}>
                         <div style={{
@@ -699,12 +700,12 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                           </span>
                         </div>
                         <div className="hb-round" style={{
-                          height: 6, background: 'rgba(255,255,255,0.07)', overflow: 'hidden',
+                          height: 6, background: white(0.07), overflow: 'hidden',
                         }}>
                           <div style={{ width: `${pct}%`, height: '100%', background: col, transition: 'width 0.2s' }} />
                         </div>
                         {over && (
-                          <p style={{ fontSize: '0.8125rem', color: '#e5897c', marginTop: 8 }}>
+                          <p style={{ fontSize: '0.8125rem', color: tones.dangerText, marginTop: 8 }}>
                             {t.settingsConnections.overLimit}
                           </p>
                         )}
@@ -723,9 +724,9 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                     {conns.map(c => (
                       <ServiceRow
                         key={c.server}
-                        tint={c.connected ? '#5cc98f' : undefined}
+                        tint={c.connected ? tones.greenOn : undefined}
                         icon={<span style={{
-                          width: 8, height: 8, borderRadius: '50%',
+                          width: 8, height: 8, borderRadius: 'var(--r-pill)',
                           background: c.connected ? 'var(--hb-green)' : 'var(--hb-text-faint)',
                           boxShadow: c.connected ? '0 0 6px var(--hb-green)' : 'none',
                         }} />}
@@ -815,9 +816,9 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                   ].map(row => (
                     <ServiceRow
                       key={row.label}
-                      tint={row.ok ? '#5cc98f' : '#d99c44'}
+                      tint={row.ok ? tones.greenOn : tones.amber}
                       icon={<span style={{
-                        width: 8, height: 8, borderRadius: '50%',
+                        width: 8, height: 8, borderRadius: 'var(--r-pill)',
                         background: row.ok ? 'var(--hb-green)' : 'var(--hb-amber)',
                         boxShadow: row.ok ? '0 0 6px var(--hb-green)' : 'none',
                       }} />}
@@ -848,7 +849,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                     {t.settingsAutomations.add}
                   </PillBtn>
                   {autoErr && (
-                    <p style={{ marginTop: 8, fontSize: '0.8125rem', color: '#e5897c' }}>
+                    <p style={{ marginTop: 8, fontSize: '0.8125rem', color: tones.dangerText }}>
                       {autoErr}
                     </p>
                   )}
@@ -865,8 +866,8 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                     <div key={a.id} className="hb-tile" style={{
                       display: 'flex', alignItems: 'center', gap: 12,
                       padding: '12px 16px',
-                      background: 'rgba(255,255,255,0.03)',
-                      border: '1px solid rgba(255,255,255,0.07)',
+                      background: white(0.03),
+                      border: `1px solid ${white(0.07)}`,
                       opacity: a.active ? 1 : 0.55,
                     }}>
                       <span className="glass-round" style={{
@@ -874,8 +875,8 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                         display: 'inline-flex', alignItems: 'center',
                         fontSize: '0.75rem',
                         color: a.active ? 'var(--hb-cyan-bright)' : 'var(--hb-text-faint)',
-                        background: a.active ? 'rgba(var(--hb-accent-rgb),0.12)' : 'rgba(255,255,255,0.03)',
-                        border: `1px solid ${a.active ? 'rgba(var(--hb-accent-rgb),0.3)' : 'rgba(255,255,255,0.08)'}`,
+                        background: a.active ? 'rgba(var(--hb-accent-rgb),0.12)' : white(0.03),
+                        border: `1px solid ${a.active ? 'rgba(var(--hb-accent-rgb),0.3)' : white(0.08)}`,
                       }}>
                         {/* A templated automation is named by what it IS. Only an
                             agent-made watcher still shows its wire kind — and
@@ -941,7 +942,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                           {t.settingsAutomations.testSent}
                         </span>
                       ) : testState[a.id] ? (
-                        <span style={{ fontSize: '0.8125rem', color: '#e5897c' }} title={testState[a.id]}>
+                        <span style={{ fontSize: '0.8125rem', color: tones.dangerText }} title={testState[a.id]}>
                           {t.settingsAutomations.testFailed}
                         </span>
                       ) : (
@@ -975,7 +976,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                           border: '1px solid transparent', background: 'transparent',
                           color: 'var(--hb-text-faint)', cursor: 'pointer', transition: 'color 0.12s',
                         }}
-                        onMouseEnter={e => ((e.currentTarget as HTMLButtonElement).style.color = '#e5897c')}
+                        onMouseEnter={e => ((e.currentTarget as HTMLButtonElement).style.color = tones.dangerText)}
                         onMouseLeave={e => ((e.currentTarget as HTMLButtonElement).style.color = 'var(--hb-text-faint)')}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -1026,7 +1027,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                           fontFamily: 'var(--font-read)', fontSize: '0.9375rem',
                           border: themeId === 'dark'
                             ? '1px solid rgba(var(--hb-accent-rgb),0.32)'
-                            : '1px solid rgba(255,255,255,0.08)',
+                            : `1px solid ${white(0.08)}`,
                           background: themeId === 'dark'
                             ? 'linear-gradient(160deg, rgba(var(--hb-accent-rgb),0.18), rgba(var(--hb-accent-rgb),0.05))'
                             : 'var(--glass-sheen)',
@@ -1167,8 +1168,8 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                   {importMsg && (
                     <p style={{
                       marginTop: 14, fontSize: '0.845rem',
-                      color: importStatus === 'error' ? '#e5897c'
-                           : importStatus === 'done' ? '#8fdcb3'
+                      color: importStatus === 'error' ? tones.dangerText
+                           : importStatus === 'done' ? tones.greenText
                            : 'var(--hb-text-dim)',
                     }}>
                       {importStatus === 'done' ? '✓ ' : importStatus === 'error' ? '✕ ' : '› '}{importMsg}
@@ -1188,16 +1189,16 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                   {!memoryChecked ? (
                     <div className="hb-tile" style={{
                       marginBottom: 14, padding: '12px 16px',
-                      border: '1px solid rgba(255,255,255,0.07)',
-                      background: 'rgba(255,255,255,0.03)',
+                      border: `1px solid ${white(0.07)}`,
+                      background: white(0.03),
                     }}>
                       <SkeletonText lines={2} lastWidth="35%" />
                     </div>
                   ) : memory && (
                     <div className="hb-tile" style={{
                       marginBottom: 14, padding: '12px 16px',
-                      border: '1px solid rgba(255,255,255,0.07)',
-                      background: 'rgba(255,255,255,0.03)',
+                      border: `1px solid ${white(0.07)}`,
+                      background: white(0.03),
                       fontSize: '0.845rem', lineHeight: 1.55,
                       color: 'var(--hb-text-dim)',
                     }}>
@@ -1216,8 +1217,8 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                         color: memory.job?.status === 'running' || memory.job?.status === 'pending'
                           ? 'var(--hb-cyan-bright)'
                           : memory.thin_compositions.length > 0 || memory.observations === 0
-                            ? '#e5897c'
-                            : memory.at_risk_facts > 0 ? 'var(--hb-amber-bright)' : '#8fdcb3',
+                            ? tones.dangerText
+                            : memory.at_risk_facts > 0 ? 'var(--hb-amber-bright)' : tones.greenText,
                       }}>
                         {memory.verdict}
                       </div>
@@ -1229,7 +1230,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                         <div style={{ marginTop: 8 }}>
                           <div className="hb-round" style={{
                             height: 6,
-                            background: 'rgba(255,255,255,0.07)', overflow: 'hidden',
+                            background: white(0.07), overflow: 'hidden',
                           }}>
                             <div style={{
                               height: '100%',
@@ -1264,8 +1265,8 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                   {indexMsg && (
                     <p style={{
                       marginTop: 14, fontSize: '0.845rem',
-                      color: indexStatus === 'error' ? '#e5897c'
-                           : indexStatus === 'done' ? '#8fdcb3'
+                      color: indexStatus === 'error' ? tones.dangerText
+                           : indexStatus === 'done' ? tones.greenText
                            : 'var(--hb-text-dim)',
                     }}>
                       {indexStatus === 'done' ? '✓ ' : indexStatus === 'error' ? '✕ ' : '› '}{indexMsg}
@@ -1283,15 +1284,15 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                 <div className="hb-tile" style={{
                   display: 'flex', alignItems: 'center', gap: 14,
                   padding: '16px 18px',
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px solid rgba(255,255,255,0.07)',
+                  background: white(0.03),
+                  border: `1px solid ${white(0.07)}`,
                 }}>
                   <div style={{
-                    width: 48, height: 48, borderRadius: '50%', flexShrink: 0,
+                    width: 48, height: 48, borderRadius: 'var(--r-pill)', flexShrink: 0,
                     background: 'linear-gradient(160deg, var(--hb-cyan-bright), var(--hb-cyan-dim))',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     fontFamily: 'var(--font-ui)', fontSize: '1.25rem', fontWeight: 700,
-                    color: '#0a1420',
+                    color: tones.inkSlab,
                   }}>
                     {(localUserName[0] || profile.avatarInitial).toUpperCase()}
                   </div>
@@ -1329,7 +1330,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                     placeholder="Enter your name…"
                     style={fieldStyle}
                     onFocus={e => (e.currentTarget.style.borderColor = 'rgba(var(--hb-accent-rgb),0.45)')}
-                    onBlurCapture={e => (e.currentTarget.style.borderColor = 'rgba(255,255,255,0.09)')}
+                    onBlurCapture={e => (e.currentTarget.style.borderColor = white(0.09))}
                   />
                 </SettingsField>
 

@@ -37,6 +37,7 @@ import type { Dict } from '../lib/i18n/en'
 import AgentMark from './AgentMark'
 import { BRANDS } from '../profile/brands'
 import AgentMentionText from './AgentMentionText'
+import { black, fade, tones, white } from '../profile/theme'
 
 const RENDERABLE_LANGS = new Set(['html', 'htm', 'widget', 'svg'])
 
@@ -211,17 +212,17 @@ function DiffBlock({ removed, added }: { removed?: string; added?: string }) {
   if (!rows.length) return null
   return (
     <div className="hb-well" style={{
-      fontFamily: "'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace",
+      fontFamily: 'var(--font-code)',
       fontSize: '0.8125rem', lineHeight: 1.6,
       overflow: 'hidden', maxHeight: 340, overflowY: 'auto',
-      border: '1px solid rgba(255,255,255,0.06)',
+      border: `1px solid ${white(0.06)}`,
     }}>
       {rows.map((r, i) => (
         <div key={i} style={{
           display: 'flex', gap: '0.5rem', padding: '0 0.5rem',
           whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          background: r.sign === '+' ? 'rgba(74,222,128,0.09)' : 'rgba(248,113,113,0.09)',
-          color:      r.sign === '+' ? 'rgba(134,239,172,0.95)' : 'rgba(252,165,165,0.92)',
+          background: r.sign === '+' ? fade(tones.greenAdded, 0.09) : fade(tones.dangerError, 0.09),
+          color:      r.sign === '+' ? fade(tones.diffAdded, 0.95) : fade(tones.diffRemoved, 0.92),
         }}>
           <span style={{ opacity: 0.55, userSelect: 'none' }}>{r.sign}</span>
           <span style={{ flex: 1 }}>{r.text || ' '}</span>
@@ -236,11 +237,11 @@ function DiffBlock({ removed, added }: { removed?: string; added?: string }) {
 // two loose lines of 10px text. Echoed command in the prompt colour, output in
 // reading grey — the same shape the sandbox step uses.
 const TERMINAL_WELL: React.CSSProperties = {
-  borderRadius: 12,
-  background: 'rgba(0, 0, 0, 0.35)',
-  border: '1px solid rgba(255, 255, 255, 0.06)',
+  borderRadius: 'var(--r-tile)',
+  background: black(0.35),
+  border: `1px solid ${white(0.06)}`,
   padding: '12px 14px',
-  fontFamily: "'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace",
+  fontFamily: 'var(--font-code)',
   fontSize: '0.8125rem',
   lineHeight: 1.65,
   overflow: 'auto',
@@ -307,7 +308,7 @@ function ToolRow({ tool, live, subagents, onSelectSubagent }: {
       >
         {state === 'running' ? (
           <span style={{
-            width: 15, height: 15, borderRadius: '50%', flexShrink: 0,
+            width: 15, height: 15, borderRadius: 'var(--r-pill)', flexShrink: 0,
             border: '1.5px solid rgba(var(--hb-accent-rgb),0.25)',
             borderTopColor: 'var(--hb-cyan)',
             animation: 'spin 0.7s linear infinite',
@@ -413,8 +414,8 @@ function ToolFeed({ tools, streaming, subagents, onSelectSubagent }: {
       margin: '0 0 4px', overflow: 'hidden',
       border: '1px solid var(--hb-edge)',
       background: 'var(--glass-sheen), var(--glass-fill)',
-      backdropFilter: 'blur(24px) saturate(160%)',
-      WebkitBackdropFilter: 'blur(24px) saturate(160%)',
+      backdropFilter: 'blur(var(--blur-9)) saturate(160%)',
+      WebkitBackdropFilter: 'blur(var(--blur-9)) saturate(160%)',
       animation: 'fadeSlideIn 0.15s ease',
     }}>
       <button
@@ -423,7 +424,7 @@ function ToolFeed({ tools, streaming, subagents, onSelectSubagent }: {
           display: 'flex', alignItems: 'center', gap: 10, width: '100%',
           padding: '12px 16px', cursor: 'pointer', textAlign: 'left',
           background: 'transparent', border: 'none',
-          borderBottom: open ? '1px solid rgba(255,255,255,0.06)' : 'none',
+          borderBottom: open ? `1px solid ${white(0.06)}` : 'none',
         }}
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--hb-cyan)"
@@ -431,7 +432,7 @@ function ToolFeed({ tools, streaming, subagents, onSelectSubagent }: {
           <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
         </svg>
         <span style={{
-          fontFamily: "'Rajdhani', sans-serif", fontSize: '0.875rem', fontWeight: 600,
+          fontFamily: 'var(--font-ui)', fontSize: '0.875rem', fontWeight: 600,
           letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--hb-text-dim)',
         }}>
           {tools.length} step{tools.length === 1 ? '' : 's'}
@@ -456,7 +457,7 @@ function ToolFeed({ tools, streaming, subagents, onSelectSubagent }: {
         <div style={{ display: 'flex', flexDirection: 'column', padding: '6px 16px 14px' }}>
           {tools.map((t, i) => (
             <div key={t.id} style={{
-              borderBottom: i === tools.length - 1 ? 'none' : '1px solid rgba(255,255,255,0.04)',
+              borderBottom: i === tools.length - 1 ? 'none' : `1px solid ${white(0.04)}`,
             }}>
               <ToolRow tool={t} live={i === liveIdx} subagents={subagents} onSelectSubagent={onSelectSubagent} />
             </div>
@@ -487,10 +488,10 @@ function ReportCard({ report }: { report: ReportMeta }) {
   return (
     <div className="hb-glass-sm" style={{
       margin: '0 0 6px', overflow: 'hidden',
-      border: `1px solid ${failed ? 'rgba(var(--hb-red-rgb,255,90,90),0.35)' : 'var(--hb-edge)'}`,
+      border: `1px solid ${failed ? fade(tones.dangerTool, 0.35) : 'var(--hb-edge)'}`,
       background: 'var(--glass-sheen), var(--glass-fill)',
-      backdropFilter: 'blur(24px) saturate(160%)',
-      WebkitBackdropFilter: 'blur(24px) saturate(160%)',
+      backdropFilter: 'blur(var(--blur-9)) saturate(160%)',
+      WebkitBackdropFilter: 'blur(var(--blur-9)) saturate(160%)',
       animation: 'fadeSlideIn 0.15s ease',
     }}>
       <button
@@ -499,7 +500,7 @@ function ReportCard({ report }: { report: ReportMeta }) {
           display: 'flex', alignItems: 'center', gap: 10, width: '100%',
           padding: '10px 16px', cursor: 'pointer', textAlign: 'left',
           background: 'transparent', border: 'none',
-          borderBottom: open ? '1px solid rgba(255,255,255,0.06)' : 'none',
+          borderBottom: open ? `1px solid ${white(0.06)}` : 'none',
         }}
       >
         {/* Inbound, not outbound: this arrived on its own. */}
@@ -509,7 +510,7 @@ function ReportCard({ report }: { report: ReportMeta }) {
           <path d="M20 12H8M12 6l-6 6 6 6"/>
         </svg>
         <span style={{
-          fontFamily: "'Rajdhani', sans-serif", fontSize: '0.875rem', fontWeight: 600,
+          fontFamily: 'var(--font-ui)', fontSize: '0.875rem', fontWeight: 600,
           letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--hb-text-dim)',
         }}>
           {who} {report.kind === 'dispatch' ? t.message.reportedBack : t.message.finished}
@@ -759,9 +760,9 @@ function StreamingCursor() {
         verticalAlign: 'text-bottom',
         // bright white core over a cold cyan base + a slow light sweep
         background:
-          'linear-gradient(180deg, #ffffff 0%, var(--hb-cyan-bright) 45%, rgba(150,225,245,0.9) 75%, rgba(var(--hb-cyan-bright-rgb),0.85) 100%)',
+          `linear-gradient(180deg, ${tones.white} 0%, var(--hb-cyan-bright) 45%, ${fade(tones.caret, 0.9)} 75%, rgba(var(--hb-cyan-bright-rgb),0.85) 100%)`,
         backgroundSize: '100% 220%',
-        boxShadow: '0 0 6px 1px rgba(190,235,250,0.55), 0 0 14px 2px rgba(var(--hb-cyan-bright-rgb),0.3)',
+        boxShadow: `0 0 6px 1px ${fade(tones.caretGlow, 0.55)}, 0 0 14px 2px rgba(var(--hb-cyan-bright-rgb),0.3)`,
         animation: 'caretBreathe 1.15s ease-in-out infinite, caretSheen 2.4s linear infinite',
       }}
     />
@@ -780,7 +781,7 @@ function ActionBtn({
       onMouseLeave={() => setHover(false)}
       style={{
         width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        borderRadius: '0.375rem', border: 'none',
+        borderRadius: 'var(--r-xs)', border: 'none',
         background: hover ? 'var(--bg-hover)' : 'transparent',
         color: color ?? (hover ? 'var(--text-primary)' : 'var(--text-muted)'),
         cursor: 'pointer', transition: 'background 0.1s, color 0.1s',
@@ -841,7 +842,7 @@ function isSourcesParagraph(children: React.ReactNode): boolean {
 // its remark/rehype processor on every render, defeating its internal reuse.
 const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkRichBlocks]
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const REHYPE_PLUGINS: any = [[rehypeKatex, { throwOnError: false, errorColor: '#f87171' }]]
+const REHYPE_PLUGINS: any = [[rehypeKatex, { throwOnError: false, errorColor: tones.dangerError }]]
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mdComponents: any = {
@@ -998,15 +999,15 @@ export function TextSegment({ text }: { text: string }) {
  *  it identifies the artefact, so it is exempt from the neutral-chrome rule the
  *  way the agent signature colours are. */
 const FILE_TINTS: Record<string, [string, string]> = {
-  pdf:     ['#e88a7c', '#a9463a'],
-  docx:    ['#7fa4c4', '#3d5872'],
-  doc:     ['#7fa4c4', '#3d5872'],
-  pptx:    ['#e0a86c', '#a06b32'],
-  xlsx:    ['#7fc79f', '#3f7a5c'],
-  csv:     ['#7fc79f', '#3f7a5c'],
-  png:     ['#a9c6dc', '#5b7691'],
-  jpg:     ['#a9c6dc', '#5b7691'],
-  default: ['#a9c6dc', '#5b7691'],
+  pdf:     [tones.filePdf, tones.filePdfDeep],
+  docx:    [tones.fileDoc, tones.fileDocDeep],
+  doc:     [tones.fileDoc, tones.fileDocDeep],
+  pptx:    [tones.fileSlides, tones.fileSlidesDeep],
+  xlsx:    [tones.fileSheet, tones.fileSheetDeep],
+  csv:     [tones.fileSheet, tones.fileSheetDeep],
+  png:     [tones.fileOther, tones.fileOtherDeep],
+  jpg:     [tones.fileOther, tones.fileOtherDeep],
+  default: [tones.fileOther, tones.fileOtherDeep],
 }
 
 function fmtBytes(b: number): string {
@@ -1048,7 +1049,7 @@ function FileCard({ file }: { file: FileMeta }) {
         background: 'linear-gradient(160deg, rgba(var(--hb-accent-rgb),0.12), rgba(var(--hb-accent-rgb),0.03))',
         backdropFilter: 'var(--hb-holo-blur)',
         WebkitBackdropFilter: 'var(--hb-holo-blur)',
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 16px 40px rgba(0,0,0,0.35)',
+        boxShadow: `inset 0 1px 0 ${white(0.18)}, 0 16px 40px ${black(0.35)}`,
         transition: 'border-color 0.15s',
       }}
     >
@@ -1061,9 +1062,9 @@ function FileCard({ file }: { file: FileMeta }) {
         width: 52, height: 52, flexShrink: 0,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: `linear-gradient(160deg, ${tint[0]}, ${tint[1]})`,
-        boxShadow: `0 8px 20px ${tint[1]}59, inset 0 1px 0 rgba(255,255,255,0.3)`,
+        boxShadow: `0 8px 20px ${tint[1]}59, inset 0 1px 0 ${white(0.3)}`,
       }}>
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff"
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={tones.white}
           strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
           <path d="M14 3v5h5"/><path d="M9 15h6M9 12h3"/>
@@ -1094,11 +1095,11 @@ function FileCard({ file }: { file: FileMeta }) {
         style={{
           flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
           height: 36, width: 36, padding: 0,
-          border: '1px solid rgba(255,255,255,0.18)',
-          background: 'linear-gradient(160deg, rgba(255,255,255,0.12), rgba(255,255,255,0.03))',
-          backdropFilter: 'blur(20px) saturate(160%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(160%)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.3)',
+          border: `1px solid ${white(0.18)}`,
+          background: `linear-gradient(160deg, ${white(0.12)}, ${white(0.03)})`,
+          backdropFilter: 'blur(var(--blur-7)) saturate(160%)',
+          WebkitBackdropFilter: 'blur(var(--blur-7)) saturate(160%)',
+          boxShadow: `inset 0 1px 0 ${white(0.3)}`,
           color: 'var(--hb-text)', cursor: busy ? 'default' : 'pointer',
           fontSize: '0.875rem', fontWeight: 600,
         }}
@@ -1130,7 +1131,7 @@ function UploadChip({ name, size }: { name: string; size: number }) {
       </span>
       <div style={{ minWidth: 0 }}>
         <div style={{
-          fontFamily: "'SamsungOne','Inter',sans-serif", fontSize: '0.75rem',
+          fontFamily: 'var(--font-chat)', fontSize: '0.75rem',
           color: 'var(--hb-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>{name}</div>
         {size > 0 && (
@@ -1364,8 +1365,8 @@ export default function Message({ message, showAttribution = true, onDelete, onR
                 rows={3}
                 className="hb-glass-xs"
                 style={{
-                  width: '100%', background: 'rgba(10, 22, 30, 0.55)',
-                  boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.35), inset 0 -1px 0 0 rgba(255,255,255,0.05)',
+                  width: '100%', background: fade(tones.inkTeal, 0.55),
+                  boxShadow: `inset 0 1px 2px ${black(0.35)}, inset 0 -1px 0 0 ${white(0.05)}`,
                   border: '1px solid var(--border-focus)',
                   padding: '0.625rem 1rem',
                   color: 'var(--text-primary)', fontSize: '0.9375rem',
@@ -1399,7 +1400,7 @@ export default function Message({ message, showAttribution = true, onDelete, onR
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: '0.375rem',
                   fontSize: '0.6875rem', letterSpacing: '0.08em', textTransform: 'uppercase',
-                  color: 'var(--text-dim)', fontFamily: 'var(--font-mono, monospace)',
+                  color: 'var(--hb-text-dim)', fontFamily: 'var(--font-mono)',
                 }}>
                   <IconBolt />
                   <span>{message.trigger.label}</span>
@@ -1575,7 +1576,7 @@ export default function Message({ message, showAttribution = true, onDelete, onR
             <ActionBtn title={t.message.goodResponse} onClick={() => { setThumbUp(v => !v); setThumbDown(false) }} color={thumbUp ? 'var(--accent)' : undefined}>
               <IconThumbUp />
             </ActionBtn>
-            <ActionBtn title={t.message.badResponse} onClick={() => { setThumbDown(v => !v); setThumbUp(false) }} color={thumbDown ? '#f87171' : undefined}>
+            <ActionBtn title={t.message.badResponse} onClick={() => { setThumbDown(v => !v); setThumbUp(false) }} color={thumbDown ? tones.dangerError : undefined}>
               <IconThumbDown />
             </ActionBtn>
             <ActionBtn title={speaking ? t.message.stopReading : t.message.readAloud} onClick={readAloud} color={speaking ? 'var(--accent)' : undefined}>

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.speda.heartbreaker.data.VoiceSpeaker
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -138,7 +139,7 @@ fun VoiceOrb(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.85f),
+                    Tone.white.copy(alpha = 0.85f),
                     bright.copy(alpha = 0.75f),
                     accent.copy(alpha = 0.35f),
                 ),

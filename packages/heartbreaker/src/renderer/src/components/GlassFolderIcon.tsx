@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import React, { useId } from 'react'
+import { fade, tones, white } from '../profile/theme'
 
 export interface GlassFolderIconProps {
   size?: number
@@ -12,7 +13,7 @@ export interface GlassFolderIconProps {
 
 export default function GlassFolderIcon({
   size = 56,
-  color = '#5fcce6',
+  color = tones.ice,
   badgeIcon = 'folder',
   glow = true,
 }: GlassFolderIconProps) {
@@ -126,22 +127,22 @@ export default function GlassFolderIcon({
       <defs>
         {/* Backplate glass gradient */}
         <linearGradient id={`back-grad-${id}`} x1="8" y1="10" x2="56" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="rgba(255, 255, 255, 0.22)" />
-          <stop offset="100%" stopColor="rgba(12, 16, 24, 0.75)" />
+          <stop offset="0%" stopColor={white(0.22)} />
+          <stop offset="100%" stopColor={fade(tones.inkPanel, 0.75)} />
         </linearGradient>
 
         {/* Front flap frosted liquid gradient */}
         <linearGradient id={`front-grad-${id}`} x1="6" y1="22" x2="58" y2="56" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor={color} stopOpacity="0.32" />
-          <stop offset="35%" stopColor="rgba(255, 255, 255, 0.16)" />
-          <stop offset="100%" stopColor="rgba(10, 14, 20, 0.85)" />
+          <stop offset="35%" stopColor={white(0.16)} />
+          <stop offset="100%" stopColor={fade(tones.inkWell, 0.85)} />
         </linearGradient>
 
         {/* Specular light streak across front glass */}
         <linearGradient id={`sheen-grad-${id}`} x1="8" y1="22" x2="48" y2="46" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="rgba(255, 255, 255, 0.55)" />
-          <stop offset="25%" stopColor="rgba(255, 255, 255, 0.15)" />
-          <stop offset="100%" stopColor="rgba(255, 255, 255, 0)" />
+          <stop offset="0%" stopColor={white(0.55)} />
+          <stop offset="25%" stopColor={white(0.15)} />
+          <stop offset="100%" stopColor={white(0)} />
         </linearGradient>
 
         {/* Tab glow gradient */}
@@ -155,7 +156,7 @@ export default function GlassFolderIcon({
       <path
         d="M8 17c0-2.2 1.8-4 4-4h11.2c1.6 0 3 .9 3.7 2.3l1.8 3.7h23.3c2.2 0 4 1.8 4 4v23c0 2.2-1.8 4-4 4H12c-2.2 0-4-1.8-4-4V17z"
         fill={`url(#back-grad-${id})`}
-        stroke="rgba(255, 255, 255, 0.18)"
+        stroke={white(0.18)}
         strokeWidth="1.2"
       />
 
@@ -172,19 +173,19 @@ export default function GlassFolderIcon({
         width="38"
         height="28"
         rx="3"
-        fill="rgba(255, 255, 255, 0.08)"
-        stroke="rgba(255, 255, 255, 0.15)"
+        fill={white(0.08)}
+        stroke={white(0.15)}
         strokeWidth="1"
       />
       {/* Document line hint */}
-      <line x1="18" y1="23" x2="32" y2="23" stroke="rgba(255, 255, 255, 0.3)" strokeWidth="1.5" strokeLinecap="round" />
-      <line x1="18" y1="27" x2="42" y2="27" stroke="rgba(255, 255, 255, 0.2)" strokeWidth="1.5" strokeLinecap="round" />
+      <line x1="18" y1="23" x2="32" y2="23" stroke={white(0.3)} strokeWidth="1.5" strokeLinecap="round" />
+      <line x1="18" y1="27" x2="42" y2="27" stroke={white(0.2)} strokeWidth="1.5" strokeLinecap="round" />
 
       {/* ── Layer 3: Front Frosted Glass Plate ────────────────────────────── */}
       <path
         d="M6 26c0-2.2 1.8-4 4-4h44c2.2 0 4 1.8 4 4l-1.8 24c-.1 2.2-1.9 4-4.1 4H11.9c-2.2 0-4-1.8-4.1-4L6 26z"
         fill={`url(#front-grad-${id})`}
-        stroke="rgba(255, 255, 255, 0.28)"
+        stroke={white(0.28)}
         strokeWidth="1.2"
       />
 
@@ -198,7 +199,7 @@ export default function GlassFolderIcon({
       {/* Top rim catch line (Stark precision edge) */}
       <path
         d="M8 23h48"
-        stroke="rgba(255, 255, 255, 0.65)"
+        stroke={white(0.65)}
         strokeWidth="1"
         strokeLinecap="round"
       />

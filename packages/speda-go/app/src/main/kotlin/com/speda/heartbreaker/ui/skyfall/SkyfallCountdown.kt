@@ -38,6 +38,7 @@ import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.data.SkyfallArm
 import com.speda.heartbreaker.data.SkyfallResult
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -132,8 +133,8 @@ fun SkyfallCountdown(
     }
 
     val urgent = phase == Phase.Armed && remaining <= 5
-    val danger = Color(0xFFD8483C)
-    val dangerText = Color(0xFFE5897C)
+    val danger = Tone.alarm
+    val dangerText = Tone.dangerText
 
     Box(
         Modifier
@@ -142,8 +143,8 @@ fun SkyfallCountdown(
                 Brush.radialGradient(
                     colors = listOf(
                         danger.copy(alpha = if (urgent) 0.20f else 0.10f),
-                        Color(0xFF060709).copy(alpha = 0.97f),
-                        Color(0xFF040506),
+                        Tone.inkNight.copy(alpha = 0.97f),
+                        Tone.inkNight,
                     ),
                 ),
             ),
@@ -208,7 +209,7 @@ fun SkyfallCountdown(
                     HbText(
                         kotlin.math.ceil(remaining).toInt().toString(),
                         style = HbType.code.copy(fontSize = if (urgent) 96.sp else 84.sp),
-                        color = if (urgent) Color(0xFFFF6A58) else dangerText,
+                        color = if (urgent) Tone.dangerUrgent else dangerText,
                     )
                     HbText(
                         t.willFire,
@@ -219,7 +220,7 @@ fun SkyfallCountdown(
                 Phase.Firing -> HbText(
                     t.sending,
                     style = HbType.code.copy(fontSize = 18.sp, letterSpacing = 3.sp),
-                    color = Color(0xFFFF6A58),
+                    color = Tone.dangerUrgent,
                 )
                 Phase.Aborted, Phase.Stalled -> HbText(
                     if (phase == Phase.Stalled) t.stalledBody else t.abortedBody,
@@ -279,13 +280,13 @@ private fun Outcome(result: SkyfallResult) {
     val tint = when {
         !result.fired -> palette.textFaint
         good -> palette.green
-        else -> Color(0xFFE5897C)
+        else -> Tone.dangerText
     }
 
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Color.White.copy(alpha = 0.03f))
+            .background(Tone.white.copy(alpha = 0.03f))
             .border(1.dp, tint.copy(alpha = 0.30f))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

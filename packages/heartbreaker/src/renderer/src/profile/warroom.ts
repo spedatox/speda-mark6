@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { AppProfile } from './types'
-import { deriveAccents } from './theme'
+import { AGENTS, deriveAccents } from './theme'
 
 /**
  * The House Party Protocol brand — deliberately NOT in BRANDS: it must never
@@ -17,6 +17,6 @@ export const WARROOM_PROFILE: AppProfile = {
   agentId: 'warroom', name: 'HOUSE PARTY', modelNumber: 'PROTOCOL',
   userName: 'Ahmet Erol',
   tagline: 'All-Hands Command — Full Roster Engaged',
-  avatarInitial: 'W', accent: '#f2b75c',
-  accentHover: deriveAccents('#f2b75c').bright,
+  avatarInitial: 'W', accent: AGENTS.warroom,
+  accentHover: deriveAccents(AGENTS.warroom).bright,
 }

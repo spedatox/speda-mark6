@@ -11,6 +11,7 @@ import type { AgentCommEntry } from '../lib/api'
 import type { AppConfig, ChatMessage } from '../lib/types'
 import { AgentSay, Divider, OwnerSay, LiveCommProgress } from './CommBubble'
 import { useSidePane } from './SidePane'
+import { tones } from '../profile/theme'
 
 /**
  * THE HOUSE PARTY TRANSCRIPT — the war room as an actual group chat.
@@ -128,7 +129,7 @@ export default function PartyStream({ config, commanderId = 'speda' }: {
             ) : e.result ? (
               <AgentSay id={e.to_agent}>
                 {['error', 'timeout', 'offline', 'refused', 'interrupted'].includes(e.status) ? (
-                  <span style={{ color: '#e88a7c' }}>{e.status}: {e.result}</span>
+                  <span style={{ color: tones.dangerSoft }}>{e.status}: {e.result}</span>
                 ) : (
                   <div className="prose hb-comm-md" style={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
                     <ReactMarkdown components={{ img: MarkdownImage, a: MarkdownImageLink }} remarkPlugins={MD_PLUGINS}>{e.result}</ReactMarkdown>

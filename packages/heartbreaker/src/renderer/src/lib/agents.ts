@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { AGENTS } from '../profile/theme'
+
 /** Shared agent identity bits for comms UI — colors mirror each backend
  *  profile's DocTheme accent (app/profiles/*.py). */
 
 export const AGENT_COLORS: Record<string, string> = {
-  speda: '#36abca', sentinel: '#d99c44', nightcrawler: '#9165e6', friday: '#9165e6',
-  ultron: '#9e9e9e', scourge: '#d8483c', atomix: '#3fae74',
-  optimus: '#2f4f8f', orion: '#e0703a', all: '#f2b75c', warroom: '#f2b75c',
+  ...AGENTS, friday: AGENTS.nightcrawler, all: AGENTS.warroom,
 }
 
 /** Every in-process agent, commander first — drives the agent switcher. */

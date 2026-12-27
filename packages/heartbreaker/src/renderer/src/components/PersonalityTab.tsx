@@ -8,6 +8,7 @@ import type { AppConfig } from '../lib/types'
 import { useT } from '../lib/i18n'
 import { PillBtn, SettingsField, SettingsSection, fieldStyle } from './settingsUI'
 import { SkeletonList } from './Skeleton'
+import { tones } from '../profile/theme'
 
 const defaults: PersonalitySettings = {
   instructions: '', tone: 'default', humor: 'default', directness: 'default', response_length: 'default',
@@ -73,7 +74,7 @@ export default function PersonalityTab({ config }: { config: AppConfig }) {
     <SettingsSection title={a.title} first />
     <p style={{ margin: 0, color: 'var(--hb-text-dim)', fontSize: '0.875rem', lineHeight: 1.6 }}>{a.blurb}</p>
     {loading ? <SkeletonList rows={4} /> : <>
-      {error && <div role="alert" style={{ color: 'var(--hb-danger, #f28484)' }}>
+      {error && <div role="alert" style={{ color: tones.dangerCoral }}>
         {error} {!current && <PillBtn onClick={() => setReload(value => value + 1)}>{a.retry}</PillBtn>}
       </div>}
       {current && draft && <>

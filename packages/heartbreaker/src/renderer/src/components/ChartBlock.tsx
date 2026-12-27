@@ -54,15 +54,16 @@ import {
   ResponsiveContainer,
   type XAxisTickContentProps,
 } from 'recharts'
+import { black, fade, tones, white } from '../profile/theme'
 
 /* ── Palette ──────────────────────────────────────────────────────────────── */
-const PALETTE = ['var(--hb-cyan)', '#e8b96c', '#5cc98f', 'var(--hb-cyan-bright)', '#e5897c', '#b8a3e8', 'var(--hb-text-dim)']
+const PALETTE = ['var(--hb-cyan)', tones.chartGold, tones.greenOn, 'var(--hb-cyan-bright)', tones.dangerText, tones.chartViolet, 'var(--hb-text-dim)']
 
 /* The deck's chart is a plate, not a plotter readout: one hairline baseline
    under the data and nothing else. The old 10px monospace tick on a lit-accent
    axis drew a grid the eye had to look past to read the numbers. */
-const GRID    = 'rgba(255,255,255,0.06)'
-const AXIS_C  = 'rgba(255,255,255,0.10)'
+const GRID    = white(0.06)
+const AXIS_C  = white(0.1)
 const TICK    = {
   fontFamily: 'var(--font-read)',
   fontSize: 13,
@@ -99,8 +100,8 @@ function StarkTooltip({ active, payload, label, unit }: any) {
       background: 'var(--glass-menu)',
       backdropFilter: 'var(--hb-holo-blur)',
       WebkitBackdropFilter: 'var(--hb-holo-blur)',
-      boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.16), 0 12px 30px rgba(0,0,0,0.4)',
-      border: '1px solid rgba(255,255,255,0.12)',
+      boxShadow: `inset 0 1px 0 0 ${white(0.16)}, 0 12px 30px ${black(0.4)}`,
+      border: `1px solid ${white(0.12)}`,
       padding: '8px 12px',
       fontFamily: 'var(--font-read)',
       fontSize: '0.8125rem',
@@ -266,7 +267,7 @@ function StarkLineChart({ spec }: { spec: ChartSpec }) {
             <Line key={s.key} dataKey={s.key} name={s.label ?? s.key}
               stroke={c} strokeWidth={1.6}
               dot={{ r: 3, fill: c, stroke: 'none' }}
-              activeDot={{ r: 5, fill: c, stroke: '#040c11', strokeWidth: 2 }}
+              activeDot={{ r: 5, fill: c, stroke: tones.inkWell, strokeWidth: 2 }}
               type="monotone" isAnimationActive={false}
             />
           )
@@ -308,7 +309,7 @@ function StarkAreaChart({ spec }: { spec: ChartSpec }) {
               stroke={c} strokeWidth={1.6} fill={`url(#ag-${s.key})`}
               type="monotone" isAnimationActive={false}
               dot={{ r: 2.5, fill: c, stroke: 'none' }}
-              activeDot={{ r: 5, fill: c, stroke: '#040c11', strokeWidth: 2 }}
+              activeDot={{ r: 5, fill: c, stroke: tones.inkWell, strokeWidth: 2 }}
             />
           )
         })}
@@ -343,7 +344,7 @@ function StarkBarChart({ spec }: { spec: ChartSpec }) {
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis dataKey={xKey} {...axis} />
         <YAxis domain={yDomain ?? [0, 'auto']} {...yAxisProps} />
-        <Tooltip content={tip} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
+        <Tooltip content={tip} cursor={{ fill: white(0.04) }} />
         <Legend content={StarkLegend} />
         {series.map(s => (
           <Bar key={s.key} dataKey={s.key} name={s.label ?? s.key}
@@ -410,10 +411,10 @@ function ParseError({ raw }: { raw: string }) {
   return (
     <div className="hb-tile" style={{
       padding: '10px 14px',
-      background: 'rgba(216,72,60,0.09)',
-      border: '1px solid rgba(216,72,60,0.32)',
+      background: fade(tones.alarm, 0.09),
+      border: `1px solid ${fade(tones.alarm, 0.32)}`,
       fontFamily: 'var(--font-read)',
-      fontSize: '0.875rem', color: '#e5897c',
+      fontSize: '0.875rem', color: tones.dangerText,
       margin: '0.5rem 0',
     }}>
       Chart — could not read the spec

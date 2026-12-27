@@ -10,9 +10,10 @@ import { Avatar } from './CommBubble'
 import AgentModelPicker from './AgentModelPicker'
 import { Skeleton } from './Skeleton'
 import { useT } from '../lib/i18n'
+import { black, white } from '../profile/theme'
 
 const MONO = "var(--font-mono)"
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 /**
  * ROSTER CORES — a floating, draggable command window for configuring every
@@ -89,7 +90,7 @@ export default function RosterModelWindow({ config, onClose }: {
         ...(pos
           ? { left: pos.x, top: pos.y }
           : { left: '50%', top: '18%', transform: 'translateX(-50%)' }),
-        boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.28), 0 18px 60px rgba(0,0,0,0.6)',
+        boxShadow: `inset 0 1px 0 0 ${white(0.28)}, 0 18px 60px ${black(0.6)}`,
         animation: 'modalIn 0.16s ease',
       }}
     >

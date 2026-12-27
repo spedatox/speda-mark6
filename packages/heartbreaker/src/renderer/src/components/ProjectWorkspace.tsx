@@ -5,7 +5,7 @@ import type { AppConfig, Project } from '../lib/types'
 import { CloudProjectPanel } from './CloudProjects'
 import { projectRequest, type FolderListing, type WorkspaceState, type ProjectChanges } from '../lib/projectWorkspace'
 
-const box: React.CSSProperties = {padding:12, marginBottom:12, border:'1px solid var(--hb-edge)', borderRadius:8}
+const box: React.CSSProperties = {padding:12, marginBottom:12, border:'1px solid var(--hb-edge)', borderRadius:'var(--r-xs)'}
 const code: React.CSSProperties = {whiteSpace:'pre-wrap', overflowWrap:'anywhere', maxHeight:360, overflow:'auto', fontSize:12, userSelect:'text'}
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 

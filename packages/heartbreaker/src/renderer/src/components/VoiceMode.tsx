@@ -14,6 +14,7 @@ import type { ToolBadge } from '../lib/types'
 import type { CanvasSettings } from '../lib/voice'
 import type { MicState } from '../lib/mic'
 import { useT, LOCALES, type Locale } from '../lib/i18n'
+import { fade, tones } from '../profile/theme'
 
 /**
  * Voice mode's surface: the orb, and the reply as it is being spoken.
@@ -309,7 +310,7 @@ export default function VoiceMode({
 
   const chip = {
     height: 24, padding: '0 0.6rem',
-    fontFamily: "'Rajdhani', sans-serif", fontSize: '0.64rem',
+    fontFamily: 'var(--font-ui)', fontSize: '0.64rem',
     fontWeight: 700, letterSpacing: '0.16em',
   } as const
 
@@ -474,7 +475,7 @@ export default function VoiceMode({
           : '3rem 1.5rem 1.1rem',
         // A wash under the text, so prose stays legible over the orb's glow.
         background: hasCaption && !hasCanvas
-          ? 'linear-gradient(to top, rgba(4,8,10,0.92) 42%, rgba(4,8,10,0.72) 68%, rgba(4,8,10,0))'
+          ? `linear-gradient(to top, ${fade(tones.inkNight, 0.92)} 42%, ${fade(tones.inkNight, 0.72)} 68%, ${fade(tones.inkNight, 0)})`
           : 'none',
       }}>
         {/* ── The spoken words, with no board ─────────────────────────────
@@ -517,9 +518,9 @@ export default function VoiceMode({
         ) : <div
           className={state === 'thinking' ? 'thinking-shimmer' : undefined}
           style={{
-            fontFamily: "'Rajdhani', sans-serif", fontSize: '0.7rem',
+            fontFamily: 'var(--font-ui)', fontSize: '0.7rem',
             fontWeight: 700, letterSpacing: '0.22em',
-            color: configured ? 'var(--hb-cyan-dim)' : '#f87171',
+            color: configured ? 'var(--hb-cyan-dim)' : tones.dangerError,
           }}
         >
           {label}

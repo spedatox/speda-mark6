@@ -16,6 +16,7 @@ function compile(file, requireModule) {
   vm.runInNewContext(source, { exports, require: requireModule })
   return exports
 }
+const theme = compile('profile/theme.ts', () => ({}))
 const dictionary = compile('lib/i18n/en.ts', () => ({})).default
 const agent = {
   agent_id: 'test-agent', name: 'Test', default_voice: 'openai:tts-1:alloy',
@@ -50,7 +51,7 @@ function harness(props = {}, api = {}) {
     './Skeleton': { SkeletonList: 'SkeletonList' },
     './FormSelect': { default: 'FormSelect' },
   }
-  const component = compile('components/VoicesTab.tsx', name => modules[name])
+  const component = compile('components/VoicesTab.tsx', name => name === '../profile/theme' ? theme : modules[name])
   const editorProps = { agent, language: 'tr', voiceOptions: [], onSave: async () => {}, onClearAll: async () => {}, onCancel() {}, ...props }
   return {
     render(editor = true) {

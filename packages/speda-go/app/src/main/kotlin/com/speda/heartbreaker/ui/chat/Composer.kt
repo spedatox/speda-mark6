@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.ui.HbGlassButton
 
 import android.content.Intent
@@ -801,11 +802,11 @@ private fun ThinkingLevelSlider(
             enabled = supported && levels.size > 1,
             modifier = Modifier.width(150.dp),
             colors = androidx.compose.material3.SliderDefaults.colors(
-                thumbColor = Color(0xFFF7F7F8),
+                thumbColor = Tone.goPaper,
                 activeTrackColor = tint,
                 inactiveTrackColor = palette.iconDim.copy(alpha = 0.28f),
-                activeTickColor = Color.White.copy(alpha = 0.32f),
-                inactiveTickColor = Color.White.copy(alpha = 0.32f),
+                activeTickColor = Tone.white.copy(alpha = 0.32f),
+                inactiveTickColor = Tone.white.copy(alpha = 0.32f),
                 disabledThumbColor = palette.iconDim,
                 disabledActiveTrackColor = palette.iconDim.copy(alpha = 0.35f),
                 disabledInactiveTrackColor = palette.iconDim.copy(alpha = 0.18f),
@@ -842,7 +843,7 @@ private fun ModelRow(model: ModelInfo, active: Boolean, onClick: () -> Unit) {
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                     letterSpacing = 0.1.em,
                 ),
-                color = if (active) Color.White else palette.textDim,
+                color = if (active) Tone.white else palette.textDim,
                 caps = true,
                 maxLines = 1,
             )

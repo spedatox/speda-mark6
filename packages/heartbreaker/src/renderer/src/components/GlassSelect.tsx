@@ -3,6 +3,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { black, fade, tones, white } from '../profile/theme'
 
 /**
  * GlassSelect — the fluid-glass replacement for native <select>.
@@ -16,7 +17,7 @@ import { createPortal } from 'react-dom'
  */
 
 const MONO = "var(--font-mono)"
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 export interface GlassOption {
   value: string
@@ -124,7 +125,7 @@ export default function GlassSelect({ value, options, onChange, tint, active = f
           background: active
             ? `linear-gradient(${tint}1f, ${tint}1f), var(--glass-fill)`
             : 'linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-menu)',
-          boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.16), 0 2px 10px rgba(0,0,0,0.22)',
+          boxShadow: `inset 0 1px 0 0 ${white(0.16)}, 0 2px 10px ${black(0.22)}`,
           color: active ? tint : 'var(--hb-text-dim)',
           fontFamily: UI, fontSize: '0.8125rem', fontWeight: 600, letterSpacing: '0.03em',
           cursor: 'pointer', transition: 'border-color 0.12s, background 0.12s, color 0.12s',
@@ -154,7 +155,7 @@ export default function GlassSelect({ value, options, onChange, tint, active = f
             onClick={() => setOpen(false)}
             style={{
               position: 'fixed', inset: 0, zIndex: 9950,
-              background: 'rgba(4, 9, 12, 0.45)',
+              background: fade(tones.inkNight, 0.45),
               backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
               animation: 'fadeIn 0.15s ease both',
             }}

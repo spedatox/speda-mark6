@@ -70,7 +70,7 @@ export function ImagePreview({ src = '', alt = '', height, fit = 'contain', show
       style={{
         display: 'block', width: '100%', height: height ?? 'auto',
         maxHeight: height ?? 480, objectFit: fit,
-        border: '1px solid var(--hb-line)', borderRadius: 6, background: 'var(--hb-petrol)',
+        border: '1px solid var(--hb-line)', borderRadius: 'var(--r-xs)', background: 'var(--hb-petrol)',
       }}
     />
   )

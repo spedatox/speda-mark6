@@ -27,6 +27,7 @@ import { PillBtn, SettingsField, SettingsSection, SliderField, Switch, fieldStyl
 import { SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
 import { useSettings } from '../store/settings'
+import { tones, white } from '../profile/theme'
 
 // ElevenLabs' own documented defaults for a voice nobody has tuned — the
 // sliders' starting position when no override exists yet, so opening the
@@ -85,7 +86,7 @@ export default function VoicesTab({ config }: { config: AppConfig }) {
             return (
             <div key={ag.agent_id} className="hb-tile" style={{
               display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
-              background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)',
+              background: white(0.03), border: `1px solid ${white(0.07)}`,
             }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: '0.9375rem', color: 'var(--hb-text)' }}>{ag.name}</div>
@@ -198,7 +199,7 @@ export function VoiceEditor({ agent, language, voiceOptions, onCancel, onSave, o
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <SettingsSection title={agent.name} first />
       <p style={{ margin: 0, color: 'var(--hb-text-dim)' }}>{language === 'tr' ? 'Türkçe' : language === 'en' ? 'English' : a.shared}</p>
-      {error && <p role="alert" style={{ color: 'var(--hb-danger, #f28484)' }}>{error}</p>}
+      {error && <p role="alert" style={{ color: tones.dangerCoral }}>{error}</p>}
       <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
 
       <SettingsField label={a.voicePick} hint={a.voicePickHint}>

@@ -32,7 +32,7 @@ data class HbPalette(
     // ── Re-hued rgba (BASE_RGBA) ───────────────────────────────────────────
     val line: Color,
     val lineBright: Color,
-    /** Resting glass rim — fixed neutral white, NOT re-hued (BaseTokens.EDGE). */
+    /** Resting glass rim — fixed neutral white, NOT re-hued (ThemeTokens.EDGE). */
     val edge: Color,
     val edgeBright: Color,
     val bgSidebar: Color,

@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import type { QuestionRequest, PendingAsk, InteractionQuestion } from '../lib/types'
+import { fade, tones, white } from '../profile/theme'
 
 /**
  * Mid-turn owner interactions from the Optimus peer — the TUI's
@@ -15,7 +16,7 @@ import type { QuestionRequest, PendingAsk, InteractionQuestion } from '../lib/ty
  *              POST /agents/asks/{ask_id} and relayed to the peer.
  */
 
-const mono = "'JetBrains Mono', monospace"
+const mono = 'var(--font-code)'
 
 // The app's liquid-glass slab (heartbreaker.css --hb-holo-*): frosted fill,
 // deep blur, specular rim — over a dark scrim so text stays readable while
@@ -23,7 +24,7 @@ const mono = "'JetBrains Mono', monospace"
 const frame: React.CSSProperties = {
   position: 'absolute', left: '50%', bottom: '5.5rem', transform: 'translateX(-50%)',
   width: 'min(620px, calc(100% - 2rem))',
-  background: 'linear-gradient(rgba(4,10,16,0.55), rgba(4,10,16,0.55)), var(--hb-holo-fill)',
+  background: `linear-gradient(${fade(tones.inkWell, 0.55)}, ${fade(tones.inkWell, 0.55)}), var(--hb-holo-fill)`,
   backdropFilter: 'var(--hb-holo-blur)',
   WebkitBackdropFilter: 'var(--hb-holo-blur)',
   border: '1px solid var(--hb-edge-bright)',
@@ -44,8 +45,8 @@ const btn = (variant: 'primary' | 'ghost' | 'danger'): React.CSSProperties => ({
   fontFamily: mono, fontSize: '0.66rem', letterSpacing: '0.08em',
   padding: '0.4rem 0.85rem', cursor: 'pointer',
   background: variant === 'primary' ? 'rgba(var(--hb-accent-rgb),0.18)' : 'transparent',
-  color: variant === 'danger' ? '#ff6b80' : variant === 'primary' ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
-  border: `1px solid ${variant === 'danger' ? 'rgba(255,107,128,0.4)' : 'rgba(var(--hb-accent-rgb),0.35)'}`,
+  color: variant === 'danger' ? tones.dangerPrompt : variant === 'primary' ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
+  border: `1px solid ${variant === 'danger' ? fade(tones.dangerPrompt, 0.4) : 'rgba(var(--hb-accent-rgb),0.35)'}`,
 })
 
 /* ── Permission ──────────────────────────────────────────────────────────── */
@@ -84,16 +85,16 @@ export function PermissionPrompt({ ask, onResolve, embedded = false }: {
     <div className="hb-glass-sm" style={cardStyle}>
       <div style={{ ...headerStyle, display: 'flex', justifyContent: 'space-between', gap: '1rem' }}>
         <span>◈ Permission — {ask.agent_id} wants to run {ask.tool}</span>
-        <span style={{ color: expired ? '#ff6b80' : left <= 20 ? '#f2b75c' : 'var(--hb-text-dim)' }}>
+        <span style={{ color: expired ? tones.dangerPrompt : left <= 20 ? tones.amberBright : 'var(--hb-text-dim)' }}>
           {expired ? 'expired — denied' : `${left}s`}
         </span>
       </div>
 
       <pre style={{
-        margin: 0, fontFamily: mono, fontSize: '0.68rem', color: '#ecf6f9',
+        margin: 0, fontFamily: mono, fontSize: '0.68rem', color: tones.textIce,
         whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 160, overflow: 'auto',
-        background: 'rgba(255,255,255,0.03)', padding: '0.45rem 0.6rem',
-        borderLeft: '2px solid rgba(255,107,128,0.5)',
+        background: white(0.03), padding: '0.45rem 0.6rem',
+        borderLeft: `2px solid ${fade(tones.dangerPrompt, 0.5)}`,
       }}>{ask.action_key}</pre>
 
       <div style={{ fontFamily: mono, fontSize: '0.62rem', color: 'var(--hb-text-dim)', lineHeight: 1.5 }}>
@@ -157,7 +158,7 @@ export function QuestionPrompt({ data, onResolve }: {
       <div style={headerStyle}>
         ◆ {q.header || 'Optimus asks'}{questions.length > 1 ? `  ·  ${index + 1}/${questions.length}` : ''}
       </div>
-      <div style={{ fontFamily: "'Inter', sans-serif", fontSize: '0.92rem', color: '#ecf6f9' }}>
+      <div style={{ fontFamily: 'var(--font-read)', fontSize: '0.92rem', color: tones.textIce }}>
         {q.question}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
@@ -201,7 +202,7 @@ export function QuestionPrompt({ data, onResolve }: {
           placeholder="Other — type your own answer"
           style={{
             flex: 1, fontFamily: mono, fontSize: '0.68rem',
-            background: 'rgba(255,255,255,0.04)', color: '#ecf6f9',
+            background: white(0.04), color: tones.textIce,
             border: '1px solid rgba(var(--hb-accent-rgb),0.25)', padding: '0.4rem 0.6rem',
             outline: 'none',
           }}

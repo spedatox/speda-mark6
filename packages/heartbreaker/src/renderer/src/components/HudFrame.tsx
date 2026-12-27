@@ -100,8 +100,8 @@ export default function HudFrame() {
     // Top anchor of the glass HUD — whisper tint, gentle frost under the telemetry.
     // Strictly square-cornered, anchored edge to edge. Re-hues with the agent.
     background: 'var(--glass-tint)',
-    backdropFilter: 'blur(8px)',
-    WebkitBackdropFilter: 'blur(8px)',
+    backdropFilter: 'blur(var(--blur-3))',
+    WebkitBackdropFilter: 'blur(var(--blur-3))',
   }
 
   if (isMobile) {
@@ -122,7 +122,7 @@ export default function HudFrame() {
         <span style={{
           flex: '0 1 auto', minWidth: 0,
           overflow: 'hidden', textOverflow: 'ellipsis',
-          fontFamily: "'Rajdhani', sans-serif", fontSize: '0.56rem', fontWeight: 700,
+          fontFamily: 'var(--font-ui)', fontSize: '0.56rem', fontWeight: 700,
           letterSpacing: '0.2em', textTransform: 'uppercase',
           color: 'rgba(var(--hb-accent-rgb),0.55)', whiteSpace: 'nowrap',
         }}>
@@ -203,7 +203,7 @@ export default function HudFrame() {
         {/* Center — system designation */}
         <span style={{
           position: 'absolute', left: '50%', transform: 'translateX(-50%)',
-          fontFamily: "'Rajdhani', sans-serif", fontSize: '0.62rem', fontWeight: 700,
+          fontFamily: 'var(--font-ui)', fontSize: '0.62rem', fontWeight: 700,
           letterSpacing: '0.42em', textTransform: 'uppercase',
           color: 'rgba(var(--hb-accent-rgb),0.55)', whiteSpace: 'nowrap',
         }}>

@@ -35,6 +35,7 @@ import type {
   AutomationAgent, AutomationDayFlag, AutomationDraft, AutomationFrequency,
   AutomationHook, AutomationInfo, AutomationSchedule, AutomationTemplate,
 } from '../lib/api'
+import { fade, tones, white } from '../profile/theme'
 
 /** ISO weekday numbers, the vocabulary the backend speaks. 1=Mon … 7=Sun. */
 const WEEK: number[] = [1, 2, 3, 4, 5, 6, 7]
@@ -131,8 +132,8 @@ function TemplateGrid({ templates, template, editing, onPick, t }: {
             className="hb-tile"
             style={{
               textAlign: 'left', padding: '13px 15px', cursor: editing ? 'default' : 'pointer',
-              background: on ? 'rgba(var(--hb-accent-rgb),0.1)' : 'rgba(255,255,255,0.03)',
-              border: `1px solid ${on ? 'rgba(var(--hb-accent-rgb),0.34)' : 'rgba(255,255,255,0.08)'}`,
+              background: on ? 'rgba(var(--hb-accent-rgb),0.1)' : white(0.03),
+              border: `1px solid ${on ? 'rgba(var(--hb-accent-rgb),0.34)' : white(0.08)}`,
               color: 'var(--hb-text)',
               opacity: editing && !on ? 0.32 : 1,
             }}
@@ -168,7 +169,7 @@ function WeekPicker({ value, onChange, labels }: {
               height: 34, padding: '0 14px', cursor: 'pointer',
               fontFamily: 'var(--font-read)', fontSize: '0.845rem',
               background: on ? 'rgba(var(--hb-accent-rgb),0.14)' : 'var(--glass-sheen)',
-              border: `1px solid ${on ? 'rgba(var(--hb-accent-rgb),0.34)' : 'rgba(255,255,255,0.1)'}`,
+              border: `1px solid ${on ? 'rgba(var(--hb-accent-rgb),0.34)' : white(0.1)}`,
               color: on ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
             }}
           >
@@ -582,8 +583,8 @@ export function AutomationBuilder({ existing, agents, onCancel, onSave }: {
                 <div key={i} style={{
                   display: 'flex', flexDirection: 'column', gap: 8,
                   padding: '12px 14px',
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px solid rgba(255,255,255,0.07)',
+                  background: white(0.03),
+                  border: `1px solid ${white(0.07)}`,
                 }}>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
@@ -615,9 +616,9 @@ export function AutomationBuilder({ existing, agents, onCancel, onSave }: {
 
           {error && (
             <div style={{
-              fontSize: '0.845rem', color: '#e5897c', lineHeight: 1.5,
-              padding: '11px 14px', background: 'rgba(216,72,60,0.08)',
-              border: '1px solid rgba(216,72,60,0.28)',
+              fontSize: '0.845rem', color: tones.dangerText, lineHeight: 1.5,
+              padding: '11px 14px', background: fade(tones.alarm, 0.08),
+              border: `1px solid ${fade(tones.alarm, 0.28)}`,
             }}>
               {error}
             </div>

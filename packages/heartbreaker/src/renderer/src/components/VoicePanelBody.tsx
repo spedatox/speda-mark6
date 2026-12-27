@@ -48,7 +48,7 @@ const rows = (src: string): string[] =>
   src.split('\n').map(l => l.trim()).filter(Boolean)
 
 const LABEL_STYLE: React.CSSProperties = {
-  fontFamily: "'Rajdhani', sans-serif", fontSize: '0.72rem', fontWeight: 700,
+  fontFamily: 'var(--font-ui)', fontSize: '0.72rem', fontWeight: 700,
   letterSpacing: '0.08em', color: 'var(--hb-text-dim)', textTransform: 'uppercase',
 }
 
@@ -73,7 +73,7 @@ function Stat({ src }: { src: string }) {
       justifyContent: 'center', gap: '0.3rem', padding: '0.2rem 0.1rem',
     }}>
       <div style={{
-        fontFamily: "'Rajdhani', sans-serif", fontWeight: 700,
+        fontFamily: 'var(--font-ui)', fontWeight: 700,
         fontSize: value.length > 18 ? '1.5rem' : 'clamp(1.4rem, 10cqi, 2.25rem)', lineHeight: 1.12,
         letterSpacing: '0.01em', color: 'var(--hb-text)', overflowWrap: 'break-word', wordBreak: 'normal',
       }}>
@@ -81,7 +81,7 @@ function Stat({ src }: { src: string }) {
       </div>
       {delta && (
         <div style={{
-          fontFamily: "'Rajdhani', sans-serif", fontWeight: 600,
+          fontFamily: 'var(--font-ui)', fontWeight: 600,
           fontSize: '0.8rem', letterSpacing: '0.06em', color,
         }}>
           {delta}
@@ -116,7 +116,7 @@ function Article({ src }: { src: string }) {
       </div>
       {title && (
         <div style={{
-          fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: '0.95rem',
+          fontFamily: 'var(--font-ui)', fontWeight: 700, fontSize: '0.95rem',
           lineHeight: 1.25, color: 'var(--hb-text)',
         }}>
           {/* The headline is the link. A URL printed on a board is noise — it is
@@ -160,7 +160,7 @@ function Card({ src }: { src: string }) {
       {photo && <div style={{ flexShrink: 0 }}><ImagePreview fit="cover" src={photo} alt={name} height={120} /></div>}
       {name && (
         <div style={{
-          fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, fontSize: '1rem',
+          fontFamily: 'var(--font-ui)', fontWeight: 700, fontSize: '1rem',
           letterSpacing: '0.04em', color: 'var(--hb-text)',
         }}>
           {name}

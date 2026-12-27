@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect } from 'react'
+import { fade, tones } from '../profile/theme'
 
 const MONO = 'var(--font-mono)'
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 /**
  * LOCKDOWN PROTOCOL — the containment cinematic.
@@ -67,16 +68,16 @@ export default function LockdownActivation({ mode, onIgnite, onDone }: {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])
 
-  const RED = 'var(--hb-red, #e8564a)'
+  const RED = 'var(--hb-red)'
 
   return (
     <div style={{
       position: 'fixed', inset: 0, zIndex: 9999,
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       gap: '1.9rem', padding: '2rem', overflow: 'hidden',
-      background: 'rgba(6, 2, 3, 0.92)',
-      backdropFilter: 'blur(24px) saturate(120%)',
-      WebkitBackdropFilter: 'blur(24px) saturate(120%)',
+      background: fade(tones.inkBlood, 0.92),
+      backdropFilter: 'blur(var(--blur-9)) saturate(120%)',
+      WebkitBackdropFilter: 'blur(var(--blur-9)) saturate(120%)',
       animation: sealing
         ? 'lkaIn 0.2s ease both, lkaOut 0.55s ease 2.35s both'
         : 'lkaIn 0.16s ease both, lkaOut 0.5s ease 1.1s both',
@@ -90,7 +91,7 @@ export default function LockdownActivation({ mode, onIgnite, onDone }: {
       ].map(s => (
         <div key={s.side} aria-hidden style={{
           position: 'absolute', top: 0, bottom: 0, [s.side]: 0, width: '50%',
-          background: `linear-gradient(${s.side === 'left' ? '90deg' : '270deg'}, rgba(232,86,74,0.09), transparent)`,
+          background: `linear-gradient(${s.side === 'left' ? '90deg' : '270deg'}, ${fade(tones.lockdown, 0.09)}, transparent)`,
           borderLeft: s.side === 'right' ? `1px solid ${RED}55` : 'none',
           borderRight: s.side === 'left' ? `1px solid ${RED}55` : 'none',
           animation: s.anim, pointerEvents: 'none',
@@ -101,7 +102,7 @@ export default function LockdownActivation({ mode, onIgnite, onDone }: {
       {sealing && ['top', 'bottom'].map(edge => (
         <div key={edge} aria-hidden style={{
           position: 'absolute', left: 0, right: 0, [edge]: 0, height: 90,
-          background: `linear-gradient(${edge === 'top' ? '180deg' : '0deg'}, rgba(232,86,74,0.35), transparent)`,
+          background: `linear-gradient(${edge === 'top' ? '180deg' : '0deg'}, ${fade(tones.lockdown, 0.35)}, transparent)`,
           animation: 'lkaAlarm 1.2s ease-in-out infinite', pointerEvents: 'none',
         }} />
       ))}
@@ -118,7 +119,7 @@ export default function LockdownActivation({ mode, onIgnite, onDone }: {
 
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.7rem', position: 'relative' }}>
             <span style={{
-              fontFamily: UI, fontWeight: 800, lineHeight: 1, color: '#fff',
+              fontFamily: UI, fontWeight: 800, lineHeight: 1, color: tones.white,
               fontSize: 'clamp(2.2rem, 7.5vw, 4.6rem)',
               textTransform: 'uppercase', whiteSpace: 'nowrap', letterSpacing: '0.26em',
               textShadow: `0 0 46px ${RED}`,
@@ -145,7 +146,7 @@ export default function LockdownActivation({ mode, onIgnite, onDone }: {
                 <div key={p.port} style={{
                   display: 'flex', alignItems: 'center', gap: '0.8rem',
                   padding: '0.4rem 0.8rem',
-                  border: `1px solid ${RED}44`, background: 'rgba(232,86,74,0.06)',
+                  border: `1px solid ${RED}44`, background: fade(tones.lockdown, 0.06),
                   animation: `lkaSub 0.3s ease ${d}s both`,
                 }}>
                   <span style={{ position: 'relative', flex: 1, fontFamily: MONO, fontSize: '0.66rem', letterSpacing: '0.18em', color: 'var(--hb-text-dim)' }}>

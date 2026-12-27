@@ -25,6 +25,7 @@
 
 import { useMemo } from 'react'
 import { looksIncomplete } from '../lib/partialJson'
+import { fade, tones } from '../profile/theme'
 
 /* ── Types ────────────────────────────────────────────────────────────────── */
 interface BusEntry {
@@ -62,7 +63,7 @@ function BusRow({ e }: { e: BusEntry }) {
   return (
     <div style={{
       display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-      gap: 10, padding: '8px 10px', marginBottom: 6, borderRadius: 8,
+      gap: 10, padding: '8px 10px', marginBottom: 6, borderRadius: 'var(--r-xs)',
       background: 'rgba(var(--hb-accent-rgb),0.06)',
     }}>
       <div style={{ minWidth: 0, flex: 1 }}>
@@ -122,7 +123,7 @@ export default function BusBlock({ children }: { children: string }): React.Reac
           marginBottom: 12, gap: 12,
         }}>
           <div style={{
-            fontFamily: "'Rajdhani', sans-serif", fontWeight: 600, fontSize: '1.02rem',
+            fontFamily: 'var(--font-ui)', fontWeight: 600, fontSize: '1.02rem',
             letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--hb-text)',
           }}>
             BUS STOP {spec.stopNumber}
@@ -145,9 +146,9 @@ function ParseError({ raw }: { raw: string }) {
   return (
     <div style={{
       padding: '0.5rem 0.75rem',
-      background: 'rgba(200,74,58,0.09)',
-      border: '1px solid rgba(200,74,58,0.35)',
-      fontSize: '0.875rem', color: '#e88a7c',
+      background: fade(tones.red, 0.09),
+      border: `1px solid ${fade(tones.red, 0.35)}`,
+      fontSize: '0.875rem', color: tones.dangerSoft,
       margin: '0.5rem 0',
     }}>
       Bus — could not parse<br />
@@ -165,7 +166,7 @@ function Materializing() {
       gap: '0.55rem', animation: 'widgetEntrance 0.3s ease both',
     }}>
       <span style={{
-        width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
+        width: 6, height: 6, borderRadius: 'var(--r-pill)', flexShrink: 0,
         background: 'var(--hb-cyan-bright)', animation: 'skeletonPulse 1.4s ease-in-out infinite',
       }} />
       <span style={{ fontSize: '0.875rem', color: 'var(--hb-text-faint)' }}>

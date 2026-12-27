@@ -31,6 +31,7 @@ import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.glass.hbSeamBottom
 import com.speda.heartbreaker.designsystem.icons.HbGlyphs
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.HbText
@@ -103,7 +104,7 @@ private fun QueryBox(title: String, modifier: Modifier = Modifier) {
         HbText(
             title,
             style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.14.em),
-            color = Color(0xFFEAF6FA),
+            color = Tone.textBrand,
             caps = true,
             maxLines = 1,
         )

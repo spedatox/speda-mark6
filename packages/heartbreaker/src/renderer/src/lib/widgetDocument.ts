@@ -2,6 +2,7 @@
 import controlsCss from '../../../../../speda-go/app/src/main/assets/artifact-controls.css?raw'
 import controlsScript from '../../../../../speda-go/app/src/main/assets/artifact-controls.js?raw'
 import diagramCss from '../../../../../speda-go/app/src/main/assets/markvi-diagram.css?raw'
+import { AGENTS, buildThemeVars, tones, white } from '../profile/theme'
 
 const diagramTokens: Record<string, string> = {
   PANEL: '--hb-petrol', TEXT: '--hb-text', MUTED: '--hb-text-dim',
@@ -9,11 +10,13 @@ const diagramTokens: Record<string, string> = {
 }
 const diagramStyles = diagramCss.replace(/__([A-Z]+)__/g, (_, name) => `var(${diagramTokens[name]})`)
 
+const speda = buildThemeVars(AGENTS.speda)
+
+/** The tokens a widget may use, with SPEDA's values until the live theme arrives. */
 export const WIDGET_THEME_DEFAULTS: Record<string, string> = {
-  '--hb-text': '#dbe6ec', '--hb-text-dim': '#98adb8', '--hb-text-faint': '#7e929d',
-  '--hb-cyan': '#36abca', '--hb-cyan-bright': '#74cfe3', '--hb-accent-rgb': '54,171,202',
-  '--bg-primary': '#0d1419', '--bg-sidebar': '#151f26', '--border': 'rgba(219,230,236,.14)',
-  '--hb-petrol': '#16252d', '--hb-green': '#4fa377', '--hb-red': '#c84a3a',
+  ...Object.fromEntries(['--hb-text', '--hb-text-dim', '--hb-text-faint', '--hb-cyan', '--hb-cyan-bright',
+    '--hb-accent-rgb', '--bg-primary', '--bg-sidebar', '--hb-petrol'].map((key) => [key, speda[key]])),
+  '--border': speda['--hb-line'], '--hb-green': tones.green, '--hb-red': tones.red,
 }
 
 export function buildWidgetDocument(raw: string, theme: Record<string, string> = {}, vector = false): string {
@@ -21,7 +24,7 @@ export function buildWidgetDocument(raw: string, theme: Record<string, string> =
     .map(([key, value]) => `${key}:${value.replace(/[<>]/g, '')}`).join(';')
   const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-:root{${vars};color-scheme:dark;--accent:var(--hb-cyan);--accent-hover:var(--hb-cyan-bright);--text-primary:var(--hb-text);--text-secondary:var(--hb-text-dim);--text-muted:var(--hb-text-faint);--bg-secondary:var(--bg-sidebar);--bg-hover:rgba(255,255,255,.06);--bg-active:rgba(var(--hb-accent-rgb),.16);--border-focus:var(--accent)}
+:root{${vars};color-scheme:dark;--accent:var(--hb-cyan);--accent-hover:var(--hb-cyan-bright);--text-primary:var(--hb-text);--text-secondary:var(--hb-text-dim);--text-muted:var(--hb-text-faint);--bg-secondary:var(--bg-sidebar);--bg-hover:${white(0.06)};--bg-active:rgba(var(--hb-accent-rgb),.16);--border-focus:var(--accent)}
 *,*::before,*::after{box-sizing:border-box}:where(html,body){margin:0;padding:0;background:transparent}
 body{display:flow-root;font:14px/1.55 'Segoe UI',sans-serif;color:var(--hb-text);overflow-wrap:break-word}
 body>svg{display:block;width:100%;height:auto}img,canvas{max-width:100%}a{color:var(--accent)}

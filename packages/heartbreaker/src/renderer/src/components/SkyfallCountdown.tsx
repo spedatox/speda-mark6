@@ -6,6 +6,7 @@ import { fireSkyfall, abortSkyfall } from '../lib/api'
 import type { AppConfig } from '../lib/types'
 import type { SkyfallArm, SkyfallResult } from '../lib/api'
 import { useT } from '../lib/i18n'
+import { fade, rgbOf, tones, white } from '../profile/theme'
 
 /**
  * SKYFALL — the countdown. This screen IS the protocol.
@@ -136,10 +137,10 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
       style={{
         position: 'fixed', inset: 0, zIndex: 4000,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: `radial-gradient(circle at 50% 45%, rgba(216,72,60,${
+        background: `radial-gradient(circle at 50% 45%, rgba(${rgbOf(tones.alarm)}, ${
           phase === 'armed' ? 0.1 + (urgent ? beat * 0.14 : 0.02) : 0.06
-        }) 0%, rgba(6,7,9,0.97) 62%, rgba(4,5,6,0.99) 100%)`,
-        backdropFilter: 'blur(3px)',
+        }) 0%, ${fade(tones.inkNight, 0.97)} 62%, ${fade(tones.inkNight, 0.99)} 100%)`,
+        backdropFilter: 'blur(var(--blur-hair))',
         transition: 'background 120ms linear',
       }}
     >
@@ -148,8 +149,8 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
       <div style={{
         position: 'absolute', top: 0, left: 0, height: 2,
         width: `${phase === 'armed' ? (remaining / total) * 100 : 0}%`,
-        background: '#d8483c',
-        boxShadow: '0 0 18px rgba(216,72,60,0.9)',
+        background: tones.alarm,
+        boxShadow: `0 0 18px ${fade(tones.alarm, 0.9)}`,
         transition: 'width 80ms linear',
       }} />
 
@@ -160,7 +161,7 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
         <div style={{
           fontFamily: 'var(--font-mono)', fontSize: '0.62rem', letterSpacing: '0.42em',
           textTransform: 'uppercase',
-          color: phase === 'aborted' || phase === 'stalled' ? 'var(--hb-text-faint)' : '#e5897c',
+          color: phase === 'aborted' || phase === 'stalled' ? 'var(--hb-text-faint)' : tones.dangerText,
         }}>
           {phase === 'armed' ? t.skyfall.armed
             : phase === 'firing' ? t.skyfall.firing
@@ -195,8 +196,8 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
             <div style={{
               fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums',
               fontSize: urgent ? '7.5rem' : '6.5rem', lineHeight: 1, fontWeight: 700,
-              color: urgent ? '#ff6a58' : '#e5897c',
-              textShadow: `0 0 ${urgent ? 46 + beat * 26 : 28}px rgba(216,72,60,${urgent ? 0.75 : 0.45})`,
+              color: urgent ? tones.dangerUrgent : tones.dangerText,
+              textShadow: `0 0 ${urgent ? 46 + beat * 26 : 28}px rgba(${rgbOf(tones.alarm)}, ${urgent ? 0.75 : 0.45})`,
               transform: `scale(${urgent ? 1 + beat * 0.045 : 1})`,
               transition: 'font-size 160ms ease, transform 90ms linear',
             }}>
@@ -210,7 +211,7 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
 
         {phase === 'firing' && (
           <div style={{
-            fontFamily: 'var(--font-mono)', fontSize: '1.1rem', color: '#ff6a58',
+            fontFamily: 'var(--font-mono)', fontSize: '1.1rem', color: tones.dangerUrgent,
             letterSpacing: '0.2em',
           }}>
             {t.skyfall.sending}
@@ -235,8 +236,8 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
                 className="glass-round"
                 style={{
                   minWidth: 190, height: 46, padding: '0 26px',
-                  border: '1px solid rgba(255,255,255,0.22)',
-                  background: 'rgba(255,255,255,0.1)', color: 'var(--hb-text)',
+                  border: `1px solid ${white(0.22)}`,
+                  background: white(0.1), color: 'var(--hb-text)',
                   fontFamily: 'var(--font-ui)', fontSize: '0.95rem', fontWeight: 600,
                   letterSpacing: '0.06em', cursor: 'pointer',
                 }}
@@ -252,8 +253,8 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
                 className="glass-round"
                 style={{
                   height: 46, padding: '0 20px',
-                  border: '1px solid rgba(216,72,60,0.4)',
-                  background: 'rgba(216,72,60,0.12)', color: '#e5897c',
+                  border: `1px solid ${fade(tones.alarm, 0.4)}`,
+                  background: fade(tones.alarm, 0.12), color: tones.dangerText,
                   fontFamily: 'var(--font-ui)', fontSize: '0.875rem',
                   cursor: 'pointer',
                 }}
@@ -268,7 +269,7 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
               className="glass-round"
               style={{
                 minWidth: 150, height: 44, padding: '0 24px',
-                border: '1px solid rgba(255,255,255,0.14)',
+                border: `1px solid ${white(0.14)}`,
                 background: 'var(--glass-sheen)', color: 'var(--hb-text)',
                 fontFamily: 'var(--font-ui)', fontSize: '0.9rem', cursor: 'pointer',
               }}
@@ -294,14 +295,14 @@ export default function SkyfallCountdown({ config, arm, onClose }: {
 function Outcome({ result }: { result: SkyfallResult }) {
   const t = useT()
   const good = result.fired && result.ok
-  const tint = !result.fired ? 'var(--hb-text-faint)' : good ? '#7fd6a2' : '#e5897c'
+  const tint = !result.fired ? 'var(--hb-text-faint)' : good ? tones.greenPass : tones.dangerText
 
   return (
     <div style={{
       width: '100%', display: 'flex', flexDirection: 'column', gap: 8,
       padding: '14px 16px', textAlign: 'left',
-      background: 'rgba(255,255,255,0.03)',
-      border: `1px solid ${good ? 'rgba(127,214,162,0.3)' : 'rgba(216,72,60,0.3)'}`,
+      background: white(0.03),
+      border: `1px solid ${good ? fade(tones.greenPass, 0.3) : fade(tones.alarm, 0.3)}`,
       fontFamily: 'var(--font-mono)', fontSize: '0.7rem',
     }}>
       <div style={{ color: tint, letterSpacing: '0.14em', textTransform: 'uppercase', fontSize: '0.6rem' }}>

@@ -5,15 +5,22 @@
   "main": "./out/main/index.js",
   "author": "Ahmet Erol Bayrak",
   "scripts": {
+    "theme": "node --no-warnings scripts/gen-theme.mjs",
+    "predev": "npm run theme",
     "dev": "electron-vite dev",
+    "prebuild": "npm run theme",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "preweb:dev": "npm run theme",
     "web:dev": "vite --config vite.web.config.ts",
+    "preweb:build": "npm run theme",
     "web:build": "vite build --config vite.web.config.ts",
+    "preteaser:dev": "npm run theme",
     "teaser:dev": "vite --config vite.teaser.config.ts",
+    "preteaser:build": "npm run theme",
     "teaser:build": "vite build --config vite.teaser.config.ts",
-    "dist": "electron-vite build && electron-builder --win"
+    "dist": "npm run build && electron-builder --win"
   },
   "devDependencies": {
     "@electron-toolkit/tsconfig": "^1.0.1",

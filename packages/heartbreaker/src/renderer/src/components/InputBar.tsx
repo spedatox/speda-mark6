@@ -20,6 +20,7 @@ import ThinkingLevelSlider from './ThinkingLevelSlider'
 import { useT } from '../lib/i18n'
 import type { Dict } from '../lib/i18n/en'
 import AgentMentionInput from './AgentMentionInput'
+import { fade, tones, white } from '../profile/theme'
 
 interface AttachedFile {
   id: string
@@ -101,17 +102,17 @@ function ToolBtn({
       style={{
         width: 30, height: 30,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        border: `1px solid ${active ? 'var(--hb-edge-bright)' : lit ? 'rgba(0,163,255,0.3)' : 'var(--hb-edge)'}`,
+        border: `1px solid ${active ? 'var(--hb-edge-bright)' : lit ? fade(tones.signal, 0.3) : 'var(--hb-edge)'}`,
         background: active
           ? 'rgba(var(--hb-accent-rgb),0.18)'
           : hover
-          ? 'rgba(255,255,255,0.08)'
+          ? white(0.08)
           : 'var(--hb-holo-fill)',
         backdropFilter: 'var(--hb-holo-blur)',
         WebkitBackdropFilter: 'var(--hb-holo-blur)',
-        boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.12)',
+        boxShadow: `inset 0 1px 0 0 ${white(0.12)}`,
         color: danger
-          ? (lit ? '#c84a3a' : 'var(--hb-icon-dim)')
+          ? (lit ? tones.red : 'var(--hb-icon-dim)')
           : active
           ? 'var(--hb-cyan-bright)'
           : lit
@@ -147,9 +148,9 @@ function SendBtn({ canSend, isStreaming, canSteer, onSend, onStop }: {
         style={{
           width: 32, height: 32,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          border: '1px solid rgba(200,74,58,0.5)',
-          background: 'rgba(200,74,58,0.18)',
-          color: '#c84a3a',
+          border: `1px solid ${fade(tones.red, 0.5)}`,
+          background: fade(tones.red, 0.18),
+          color: tones.red,
           cursor: 'pointer',
           transform: press ? 'scale(0.9)' : 'scale(1)',
           transition: 'transform 0.1s',
@@ -181,8 +182,8 @@ function SendBtn({ canSend, isStreaming, canSteer, onSend, onStop }: {
         backdropFilter: 'var(--hb-holo-blur)',
         WebkitBackdropFilter: 'var(--hb-holo-blur)',
         boxShadow: active
-          ? 'inset 0 1px 0 0 rgba(255,255,255,0.3)'
-          : 'inset 0 1px 0 0 rgba(255,255,255,0.12)',
+          ? `inset 0 1px 0 0 ${white(0.3)}`
+          : `inset 0 1px 0 0 ${white(0.12)}`,
         color: active ? 'var(--hb-cyan-bright)' : 'var(--hb-icon-dim)',
         cursor: active ? 'pointer' : 'default',
         transform: press ? 'scale(0.9)' : 'scale(1)',
@@ -228,7 +229,7 @@ function ModelItem({ model, selected, onSelect }: {
     >
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
-          fontFamily: "'Rajdhani',sans-serif",
+          fontFamily: 'var(--font-ui)',
           fontSize: '0.8rem', fontWeight: selected ? 700 : 600,
           letterSpacing: '0.08em', textTransform: 'uppercase',
           color: selected ? 'var(--hb-cyan-bright)' : hover ? 'var(--hb-text-dim)' : 'var(--hb-icon-bright)',
@@ -237,7 +238,7 @@ function ModelItem({ model, selected, onSelect }: {
         </div>
         {model.description && (
           <div style={{
-            fontFamily: "'SamsungOne','Inter',sans-serif",
+            fontFamily: 'var(--font-chat)',
             fontSize: '0.7rem', color: 'var(--hb-icon-dim)',
             marginTop: '0.1rem', lineHeight: 1.35,
           }}>
@@ -285,12 +286,12 @@ function ProviderRow({ label, count, open, holdsActive, onClick }: {
     >
       {/* A shut group still says where the pin lives. */}
       <span style={{
-        width: 5, height: 5, borderRadius: '50%', flexShrink: 0,
+        width: 5, height: 5, borderRadius: 'var(--r-pill)', flexShrink: 0,
         background: holdsActive ? 'var(--hb-cyan-bright)' : 'transparent',
       }}/>
       <span style={{
         flex: 1, minWidth: 0,
-        fontFamily: "'Rajdhani',sans-serif",
+        fontFamily: 'var(--font-ui)',
         fontSize: '0.68rem', fontWeight: 700,
         letterSpacing: '0.18em', textTransform: 'uppercase',
         color: open || holdsActive
@@ -435,14 +436,14 @@ function ModelPicker({ models, activeId, onSelect, voices, activeVoiceId, onSele
           background: open ? 'rgba(var(--hb-accent-rgb),0.14)' : 'var(--hb-holo-fill)',
           backdropFilter: 'var(--hb-holo-blur)',
           WebkitBackdropFilter: 'var(--hb-holo-blur)',
-          boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.12)',
+          boxShadow: `inset 0 1px 0 0 ${white(0.12)}`,
           color: open || hover ? 'var(--hb-text-dim)' : 'var(--hb-icon)',
           cursor: 'pointer',
           transition: 'border-color 0.12s, background 0.12s, color 0.12s',
         }}
       >
         <span style={{
-          fontFamily: "'Rajdhani', sans-serif",
+          fontFamily: 'var(--font-ui)',
           fontSize: '0.78rem', fontWeight: 600,
           letterSpacing: '0.08em', textTransform: 'uppercase',
         }}>
@@ -475,7 +476,7 @@ function ModelPicker({ models, activeId, onSelect, voices, activeVoiceId, onSele
           <div style={{
             height: 24, display: 'flex', alignItems: 'stretch',
             background: 'rgba(var(--hb-accent-rgb),0.12)',
-            boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.14)',
+            boxShadow: `inset 0 1px 0 0 ${white(0.14)}`,
             borderBottom: '1px solid rgba(var(--hb-accent-rgb),0.2)',
           }}>
             {(['text', 'voice'] as const).map(tabId => (
@@ -487,7 +488,7 @@ function ModelPicker({ models, activeId, onSelect, voices, activeVoiceId, onSele
                   background: tab === tabId ? 'rgba(var(--hb-accent-rgb),0.22)' : 'transparent',
                   color: tab === tabId ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
                   borderBottom: tab === tabId ? '2px solid var(--hb-cyan)' : '2px solid transparent',
-                  fontFamily: "'Rajdhani', sans-serif",
+                  fontFamily: 'var(--font-ui)',
                   fontSize: '0.62rem', fontWeight: 700,
                   letterSpacing: '0.2em', textTransform: 'uppercase',
                   transition: 'background 0.1s, color 0.1s, border-color 0.1s',
@@ -527,19 +528,19 @@ function ModelPicker({ models, activeId, onSelect, voices, activeVoiceId, onSele
                         disabled={daybreakDisabled}
                         onClick={() => daybreakModel && onDaybreakChange(daybreakModel.id,
                           daybreakSelection === null ? true : !daybreakOn)}
-                        style={{ width: 30, height: 18, borderRadius: 10, padding: 2,
+                        style={{ width: 30, height: 18, borderRadius: 'var(--r-xs)', padding: 2,
                           border: '1px solid var(--hb-edge-bright)',
                           background: daybreakOn || daybreakRequired ? 'var(--hb-cyan)' : 'var(--hb-holo-fill)',
                           cursor: daybreakDisabled ? 'not-allowed' : 'pointer', opacity: daybreakDisabled ? 0.45 : 1,
                           display: 'flex', alignItems: 'center', justifyContent: daybreakOn || daybreakRequired ? 'flex-end' : 'flex-start' }}>
-                        <span style={{ width: 12, height: 12, borderRadius: '50%', background: 'white',
-                          display: 'block', lineHeight: '12px', textAlign: 'center', color: '#333', fontSize: 10 }}>
+                        <span style={{ width: 12, height: 12, borderRadius: 'var(--r-pill)', background: 'white',
+                          display: 'block', lineHeight: '12px', textAlign: 'center', color: tones.inkMuted, fontSize: 10 }}>
                           {daybreakSelection === null && !daybreakRequired ? '–' : ''}
                         </span>
                       </button>
                     </div>
                     <div role={daybreakError ? 'alert' : undefined} style={{ marginTop: 4, fontSize: '0.68rem',
-                      color: daybreakError ? '#e69883' : 'var(--hb-icon-dim)' }}>
+                      color: daybreakError ? tones.daybreak : 'var(--hb-icon-dim)' }}>
                       {daybreakError || (daybreakBusy ? t.inputBar.daybreakPending : !daybreakModel
                         ? t.inputBar.daybreakChoose : daybreakRequired ? t.inputBar.daybreakRequired
                           : daybreakSelection === null ? t.inputBar.daybreakAuto : t.inputBar.daybreakSaved)}
@@ -590,11 +591,11 @@ function LanguageChip({ language, onLanguage }: {
         background: 'rgba(var(--hb-accent-rgb),0.08)',
         backdropFilter: 'var(--hb-holo-blur)',
         WebkitBackdropFilter: 'var(--hb-holo-blur)',
-        boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.12)',
+        boxShadow: `inset 0 1px 0 0 ${white(0.12)}`,
         color: 'var(--hb-cyan-bright)',
         cursor: 'pointer',
         transition: 'all 0.15s',
-        fontFamily: "'Rajdhani',sans-serif",
+        fontFamily: 'var(--font-ui)',
         fontSize: '0.7rem', fontWeight: 700,
         letterSpacing: '0.12em', textTransform: 'uppercase',
       }}
@@ -630,7 +631,7 @@ function MenuRow({ icon, label, value, valueColor, onClick }: {
         borderLeft: hover ? '2px solid var(--hb-cyan)' : '2px solid transparent',
         color: hover ? 'var(--hb-text)' : 'var(--hb-text-dim)',
         cursor: 'pointer',
-        fontFamily: "'Rajdhani',sans-serif",
+        fontFamily: 'var(--font-ui)',
         fontSize: '0.76rem', fontWeight: 600,
         letterSpacing: '0.12em', textTransform: 'uppercase',
         textAlign: 'left',
@@ -706,7 +707,7 @@ function MobileToolsMenu({ budget, listening, language, thinking, thinkingPinned
           background: open ? 'rgba(var(--hb-accent-rgb),0.18)' : 'var(--hb-holo-fill)',
           backdropFilter: 'var(--hb-holo-blur)',
           WebkitBackdropFilter: 'var(--hb-holo-blur)',
-          boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.12)',
+          boxShadow: `inset 0 1px 0 0 ${white(0.12)}`,
           color: open ? 'var(--hb-cyan-bright)' : 'var(--hb-icon-dim)',
           cursor: 'pointer',
           transition: 'border-color 0.12s, background 0.12s, color 0.12s',
@@ -735,9 +736,9 @@ function MobileToolsMenu({ budget, listening, language, thinking, thinkingPinned
             height: 22, padding: '0 0.6rem',
             display: 'flex', alignItems: 'center',
             background: 'rgba(var(--hb-accent-rgb),0.12)',
-            boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.14)',
+            boxShadow: `inset 0 1px 0 0 ${white(0.14)}`,
             borderBottom: '1px solid rgba(var(--hb-accent-rgb),0.2)',
-            fontFamily: "'Rajdhani', sans-serif",
+            fontFamily: 'var(--font-ui)',
             fontSize: '0.62rem', fontWeight: 700,
             letterSpacing: '0.2em', textTransform: 'uppercase',
             color: 'var(--hb-text-dim)',
@@ -753,7 +754,7 @@ function MobileToolsMenu({ budget, listening, language, thinking, thinkingPinned
             icon={<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M9.5 9.2a2.4 2.4 0 0 1 2.5-1.7c1.3 0 2.3.8 2.3 1.9 0 2.4-4.6 1.4-4.6 3.7 0 1.1 1 1.9 2.3 1.9a2.4 2.4 0 0 0 2.5-1.7"/></svg>}
             label={t.inputBar.budgetMode}
             value={budget ? t.inputBar.on : t.inputBar.off}
-            valueColor={budget ? '#5fc78f' : '#d3a04a'}
+            valueColor={budget ? tones.greenBudget : tones.amberText}
             onClick={onToggleBudget}
           />
           {/* The narrow-screen home of the composer's language switch. Kept in
@@ -1176,7 +1177,7 @@ export default function InputBar({
     <div className="hb-composer" style={{ padding: '0.5rem 1.25rem 0.875rem', flexShrink: 0 }}>
       <div style={{ maxWidth: 780, margin: '0 auto' }}>
         {selectionContext.panel}
-        {steeringNotice && <div role="status" style={{ color: 'var(--hb-text-muted)', fontSize: '0.75rem', padding: '0.4rem 0' }}>{steeringNotice}</div>}
+        {steeringNotice && <div role="status" style={{ color: 'var(--hb-text-faint)', fontSize: '0.75rem', padding: '0.4rem 0' }}>{steeringNotice}</div>}
 
         {/* ── Composer panel — precision-machined holographic glass ─────── */}
         <div
@@ -1188,7 +1189,7 @@ export default function InputBar({
           style={{
             position: 'relative',
             borderColor: dragOver
-              ? 'rgba(242,183,92,0.7)'
+              ? fade(tones.amberBright, 0.7)
               : focused
               ? 'var(--hb-edge-bright)'
               : 'var(--hb-edge)',
@@ -1222,7 +1223,7 @@ export default function InputBar({
                       <span style={{ color: 'var(--hb-cyan)', flexShrink: 0 }}><FileIcon /></span>
                       <div style={{ minWidth: 0 }}>
                         <div style={{
-                          fontFamily: "'SamsungOne','Inter',sans-serif",
+                          fontFamily: 'var(--font-chat)',
                           fontSize: '0.75rem', color: 'var(--hb-text)',
                           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                         }}>{a.name}</div>
@@ -1239,7 +1240,7 @@ export default function InputBar({
                       position: 'absolute', bottom: 0, left: 0, right: 0,
                       padding: '1px 4px', fontSize: '0.56rem',
                       fontFamily: "var(--font-mono)",
-                      color: 'var(--hb-text-dim)', background: 'rgba(4,8,12,0.75)', textAlign: 'right',
+                      color: 'var(--hb-text-dim)', background: fade(tones.inkNight, 0.75), textAlign: 'right',
                     }}>{formatSize(a.size)}</span>
                   )}
                   <button onClick={() => removeAttachment(a.id)} title={t.inputBar.remove}
@@ -1251,7 +1252,7 @@ export default function InputBar({
                       backdropFilter: 'var(--hb-holo-blur)',
                       WebkitBackdropFilter: 'var(--hb-holo-blur)',
                       border: '1px solid rgba(var(--hb-accent-rgb),0.4)',
-                      boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.14)',
+                      boxShadow: `inset 0 1px 0 0 ${white(0.14)}`,
                       color: 'var(--hb-icon-bright)', cursor: 'pointer',
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       fontSize: '0.65rem', lineHeight: 1,
@@ -1269,11 +1270,11 @@ export default function InputBar({
             <div style={{ padding: '0.85rem 1.05rem 0' }}>
               <span style={{
                 display: 'inline-flex', alignItems: 'center', gap: '0.4rem',
-                padding: '0.2rem 0.55rem', borderRadius: 999,
+                padding: '0.2rem 0.55rem', borderRadius: 'var(--r-pill)',
                 background: 'rgba(var(--hb-accent-rgb),0.16)',
                 border: '1px solid rgba(var(--hb-accent-rgb),0.4)',
                 color: 'var(--hb-text)', fontSize: '0.8rem',
-                fontFamily: "'SamsungOne','Inter',sans-serif",
+                fontFamily: 'var(--font-chat)',
               }}>
                 <strong style={{ fontWeight: 700 }}>Background mode</strong>
                 <button
@@ -1344,15 +1345,15 @@ export default function InputBar({
                 style={{
                   height: 30, padding: '0 0.55rem',
                   display: 'flex', alignItems: 'center', gap: '0.35rem',
-                  border: `1px solid ${budget ? 'rgba(79,163,119,0.45)' : 'rgba(211,154,58,0.4)'}`,
-                  background: budget ? 'rgba(79,163,119,0.1)' : 'rgba(211,154,58,0.08)',
+                  border: `1px solid ${budget ? fade(tones.green, 0.45) : fade(tones.amberEdge, 0.4)}`,
+                  background: budget ? fade(tones.green, 0.1) : fade(tones.amberEdge, 0.08),
                   backdropFilter: 'var(--hb-holo-blur)',
                   WebkitBackdropFilter: 'var(--hb-holo-blur)',
-                  boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.12)',
-                  color: budget ? '#5fc78f' : '#d3a04a',
+                  boxShadow: `inset 0 1px 0 0 ${white(0.12)}`,
+                  color: budget ? tones.greenBudget : tones.amberText,
                   cursor: 'pointer',
                   transition: 'all 0.15s',
-                  fontFamily: "'Rajdhani',sans-serif",
+                  fontFamily: 'var(--font-ui)',
                   fontSize: '0.7rem', fontWeight: 700,
                   letterSpacing: '0.12em', textTransform: 'uppercase',
                 }}
@@ -1451,10 +1452,10 @@ export default function InputBar({
               position: 'absolute', inset: 0, zIndex: 5, pointerEvents: 'none',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6rem',
               background: 'rgba(var(--hb-accent-rgb),0.12)',
-              backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)',
+              backdropFilter: 'blur(var(--blur-1))', WebkitBackdropFilter: 'blur(var(--blur-1))',
               border: '1px dashed var(--hb-cyan-bright)',
               color: 'var(--hb-cyan-bright)',
-              fontFamily: "'Rajdhani',sans-serif",
+              fontFamily: 'var(--font-ui)',
               fontSize: '0.78rem', fontWeight: 700,
               letterSpacing: '0.2em', textTransform: 'uppercase',
             }}>
@@ -1486,7 +1487,7 @@ export default function InputBar({
           ].map((seg, i) => (
             <span key={i} data-brand-text={i === 0 ? '' : undefined} style={{ display: 'flex', alignItems: 'center' }}>
               {i > 0 && (
-                <span style={{ margin: '0 0.55rem', color: '#162a33' }}>·</span>
+                <span style={{ margin: '0 0.55rem', color: tones.inkDot }}>·</span>
               )}
               {seg}
             </span>

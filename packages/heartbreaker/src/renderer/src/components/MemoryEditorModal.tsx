@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm'
 import { commitMemoryFile, fetchMemoryRevisions, memoryFileLabel, restoreMemoryRevision } from '../lib/api'
 import type { MemoryFileInfo, MemoryRevisionInfo } from '../lib/api'
 import type { AppConfig } from '../lib/types'
+import { black, fade, tones, white } from '../profile/theme'
 
 export interface MemoryEditorModalProps {
   config: AppConfig
@@ -176,9 +177,9 @@ export default function MemoryEditorModal({
         position: 'fixed',
         inset: 0,
         zIndex: 10000,
-        background: 'rgba(3, 6, 10, 0.82)',
-        backdropFilter: 'blur(22px)',
-        WebkitBackdropFilter: 'blur(22px)',
+        background: fade(tones.inkVoid, 0.82),
+        backdropFilter: 'blur(var(--blur-8))',
+        WebkitBackdropFilter: 'blur(var(--blur-8))',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -194,17 +195,17 @@ export default function MemoryEditorModal({
           maxWidth: 1260,
           height: '90vh',
           maxHeight: 900,
-          borderRadius: 16,
-          background: 'linear-gradient(145deg, rgba(20, 24, 33, 0.82) 0%, rgba(10, 13, 19, 0.95) 100%), var(--glass-fill)',
-          backdropFilter: 'blur(28px) saturate(140%)',
-          WebkitBackdropFilter: 'blur(28px) saturate(140%)',
-          border: '1px solid rgba(255, 255, 255, 0.16)',
-          boxShadow: '0 28px 72px rgba(0, 0, 0, 0.85), inset 0 1px 0 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 0 rgba(255, 255, 255, 0.06), 0 0 40px rgba(95, 204, 230, 0.12)',
+          borderRadius: 'var(--r-ctl)',
+          background: `linear-gradient(145deg, ${fade(tones.inkRaised, 0.82)} 0%, ${fade(tones.inkWell, 0.95)} 100%), var(--glass-fill)`,
+          backdropFilter: 'blur(var(--blur-10)) saturate(140%)',
+          WebkitBackdropFilter: 'blur(var(--blur-10)) saturate(140%)',
+          border: `1px solid ${white(0.16)}`,
+          boxShadow: `0 28px 72px ${black(0.85)}, inset 0 1px 0 0 ${white(0.28)}, inset 0 -1px 0 0 ${white(0.06)}, 0 0 40px ${fade(tones.ice, 0.12)}`,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
           fontFamily: 'var(--font-read), -apple-system, sans-serif',
-          color: '#e6edf3',
+          color: tones.textMist,
           position: 'relative',
         }}
       >
@@ -213,8 +214,8 @@ export default function MemoryEditorModal({
           style={{
             height: 42,
             flexShrink: 0,
-            background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(0, 0, 0, 0.22) 100%)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+            background: `linear-gradient(180deg, ${white(0.06)} 0%, ${black(0.22)} 100%)`,
+            borderBottom: `1px solid ${white(0.08)}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -228,19 +229,19 @@ export default function MemoryEditorModal({
               style={{
                 width: 8,
                 height: 8,
-                borderRadius: '50%',
-                background: isDirty ? 'var(--hb-amber, #f2b75c)' : 'var(--hb-cyan-bright, #5fcce6)',
-                boxShadow: isDirty ? '0 0 10px #f2b75c' : '0 0 10px var(--hb-cyan-bright, #5fcce6)',
+                borderRadius: 'var(--r-pill)',
+                background: isDirty ? 'var(--hb-amber)' : 'var(--hb-cyan-bright)',
+                boxShadow: isDirty ? `0 0 10px ${tones.amberBright}` : '0 0 10px var(--hb-cyan-bright)',
                 transition: 'all 0.2s',
               }}
             />
             <span
               style={{
-                fontFamily: "'Rajdhani', sans-serif",
+                fontFamily: 'var(--font-ui)',
                 fontSize: '0.85rem',
                 fontWeight: 700,
                 letterSpacing: '0.12em',
-                color: '#fff',
+                color: tones.white,
                 textTransform: 'uppercase',
               }}
             >
@@ -250,11 +251,11 @@ export default function MemoryEditorModal({
               style={{
                 fontFamily: 'var(--font-mono), monospace',
                 fontSize: '0.64rem',
-                color: 'var(--hb-cyan-bright, #5fcce6)',
-                background: 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.12)',
-                border: '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.3)',
+                color: 'var(--hb-cyan-bright)',
+                background: 'rgba(var(--hb-cyan-bright-rgb), 0.12)',
+                border: '1px solid rgba(var(--hb-cyan-bright-rgb), 0.3)',
                 padding: '1px 8px',
-                borderRadius: 4,
+                borderRadius: 'var(--r-xs)',
               }}
             >
               {relativePath}
@@ -267,7 +268,7 @@ export default function MemoryEditorModal({
               style={{
                 fontFamily: 'var(--font-mono), monospace',
                 fontSize: '0.62rem',
-                color: 'var(--hb-text-faint, #5f6368)',
+                color: 'var(--hb-text-faint)',
                 letterSpacing: '0.08em',
               }}
             >
@@ -280,10 +281,10 @@ export default function MemoryEditorModal({
               style={{
                 width: 28,
                 height: 28,
-                borderRadius: 6,
+                borderRadius: 'var(--r-xs)',
                 background: 'transparent',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                color: '#9aa0a6',
+                border: `1px solid ${white(0.12)}`,
+                color: tones.greyText,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -291,14 +292,14 @@ export default function MemoryEditorModal({
                 transition: 'all 0.15s ease',
               }}
               onMouseEnter={e => {
-                e.currentTarget.style.background = 'rgba(232, 17, 35, 0.35)'
-                e.currentTarget.style.borderColor = 'rgba(232, 17, 35, 0.8)'
-                e.currentTarget.style.color = '#fff'
+                e.currentTarget.style.background = fade(tones.dangerClose, 0.35)
+                e.currentTarget.style.borderColor = fade(tones.dangerClose, 0.8)
+                e.currentTarget.style.color = tones.white
               }}
               onMouseLeave={e => {
                 e.currentTarget.style.background = 'transparent'
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.12)'
-                e.currentTarget.style.color = '#9aa0a6'
+                e.currentTarget.style.borderColor = white(0.12)
+                e.currentTarget.style.color = tones.greyText
               }}
             >
               ✕
@@ -311,8 +312,8 @@ export default function MemoryEditorModal({
           style={{
             height: 46,
             flexShrink: 0,
-            background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(0, 0, 0, 0.12) 100%)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+            background: `linear-gradient(180deg, ${white(0.03)} 0%, ${black(0.12)} 100%)`,
+            borderBottom: `1px solid ${white(0.08)}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -326,21 +327,21 @@ export default function MemoryEditorModal({
               style={{
                 height: '100%',
                 padding: '0 18px',
-                background: 'rgba(255, 255, 255, 0.05)',
-                borderTop: '2px solid var(--hb-cyan-bright, #5fcce6)',
-                borderRight: '1px solid rgba(255, 255, 255, 0.08)',
-                borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
+                background: white(0.05),
+                borderTop: '2px solid var(--hb-cyan-bright)',
+                borderRight: `1px solid ${white(0.08)}`,
+                borderLeft: `1px solid ${white(0.08)}`,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 9,
                 fontSize: '0.78rem',
-                color: '#fff',
+                color: tones.white,
                 fontWeight: 600,
                 letterSpacing: '0.02em',
-                boxShadow: 'inset 0 1px 0 0 rgba(255, 255, 255, 0.15)',
+                boxShadow: `inset 0 1px 0 0 ${white(0.15)}`,
               }}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--hb-cyan-bright, #5fcce6)" strokeWidth="2">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--hb-cyan-bright)" strokeWidth="2">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                 <polyline points="14 2 14 8 20 8" />
                 <line x1="16" y1="13" x2="8" y2="13" />
@@ -354,9 +355,9 @@ export default function MemoryEditorModal({
                   style={{
                     width: 7,
                     height: 7,
-                    borderRadius: '50%',
-                    background: 'var(--hb-amber, #f2b75c)',
-                    boxShadow: '0 0 8px #f2b75c',
+                    borderRadius: 'var(--r-pill)',
+                    background: 'var(--hb-amber)',
+                    boxShadow: `0 0 8px ${tones.amberBright}`,
                     display: 'inline-block',
                   }}
                 />
@@ -372,9 +373,9 @@ export default function MemoryEditorModal({
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                background: 'rgba(0, 0, 0, 0.45)',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                borderRadius: 8,
+                background: black(0.45),
+                border: `1px solid ${white(0.12)}`,
+                borderRadius: 'var(--r-xs)',
                 padding: 3,
               }}
             >
@@ -382,11 +383,11 @@ export default function MemoryEditorModal({
                 onClick={() => setViewMode('code')}
                 title="Yalnızca Kod Düzenleyici"
                 style={{
-                  background: viewMode === 'code' ? 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.22)' : 'transparent',
-                  color: viewMode === 'code' ? 'var(--hb-cyan-bright, #5fcce6)' : '#9aa0a6',
-                  border: viewMode === 'code' ? '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.4)' : '1px solid transparent',
+                  background: viewMode === 'code' ? 'rgba(var(--hb-cyan-bright-rgb), 0.22)' : 'transparent',
+                  color: viewMode === 'code' ? 'var(--hb-cyan-bright)' : tones.greyText,
+                  border: viewMode === 'code' ? '1px solid rgba(var(--hb-cyan-bright-rgb), 0.4)' : '1px solid transparent',
                   padding: '4px 10px',
-                  borderRadius: 6,
+                  borderRadius: 'var(--r-xs)',
                   cursor: 'pointer',
                   fontSize: '0.74rem',
                   fontWeight: 600,
@@ -399,11 +400,11 @@ export default function MemoryEditorModal({
                 onClick={() => setViewMode('split')}
                 title="İkili Bölünmüş Görünüm (Kod + Canlı Markdown)"
                 style={{
-                  background: viewMode === 'split' ? 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.22)' : 'transparent',
-                  color: viewMode === 'split' ? 'var(--hb-cyan-bright, #5fcce6)' : '#9aa0a6',
-                  border: viewMode === 'split' ? '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.4)' : '1px solid transparent',
+                  background: viewMode === 'split' ? 'rgba(var(--hb-cyan-bright-rgb), 0.22)' : 'transparent',
+                  color: viewMode === 'split' ? 'var(--hb-cyan-bright)' : tones.greyText,
+                  border: viewMode === 'split' ? '1px solid rgba(var(--hb-cyan-bright-rgb), 0.4)' : '1px solid transparent',
                   padding: '4px 10px',
-                  borderRadius: 6,
+                  borderRadius: 'var(--r-xs)',
                   cursor: 'pointer',
                   fontSize: '0.74rem',
                   fontWeight: 600,
@@ -416,11 +417,11 @@ export default function MemoryEditorModal({
                 onClick={() => setViewMode('preview')}
                 title="Yalnızca Markdown Önizleme"
                 style={{
-                  background: viewMode === 'preview' ? 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.22)' : 'transparent',
-                  color: viewMode === 'preview' ? 'var(--hb-cyan-bright, #5fcce6)' : '#9aa0a6',
-                  border: viewMode === 'preview' ? '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.4)' : '1px solid transparent',
+                  background: viewMode === 'preview' ? 'rgba(var(--hb-cyan-bright-rgb), 0.22)' : 'transparent',
+                  color: viewMode === 'preview' ? 'var(--hb-cyan-bright)' : tones.greyText,
+                  border: viewMode === 'preview' ? '1px solid rgba(var(--hb-cyan-bright-rgb), 0.4)' : '1px solid transparent',
                   padding: '4px 10px',
-                  borderRadius: 6,
+                  borderRadius: 'var(--r-xs)',
                   cursor: 'pointer',
                   fontSize: '0.74rem',
                   fontWeight: 600,
@@ -437,10 +438,10 @@ export default function MemoryEditorModal({
               title={wordWrap ? 'Satır Kaydırmayı Kapat' : 'Satır Kaydırmayı Aç'}
               className="glass glass-interactive"
               style={{
-                background: wordWrap ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                color: wordWrap ? '#fff' : '#8b949e',
-                borderRadius: 7,
+                background: wordWrap ? white(0.08) : white(0.03),
+                border: `1px solid ${white(0.12)}`,
+                color: wordWrap ? tones.white : tones.greyLabel,
+                borderRadius: 'var(--r-xs)',
                 padding: '5px 10px',
                 fontSize: '0.74rem',
                 fontWeight: 500,
@@ -460,10 +461,10 @@ export default function MemoryEditorModal({
               title="Sürüm Geçmişini Görüntüle"
               className="glass glass-interactive"
               style={{
-                background: showHistory ? 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.18)' : 'rgba(255, 255, 255, 0.03)',
-                border: showHistory ? '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.45)' : '1px solid rgba(255, 255, 255, 0.12)',
-                color: showHistory ? 'var(--hb-cyan-bright, #5fcce6)' : '#c9d1d9',
-                borderRadius: 7,
+                background: showHistory ? 'rgba(var(--hb-cyan-bright-rgb), 0.18)' : white(0.03),
+                border: showHistory ? '1px solid rgba(var(--hb-cyan-bright-rgb), 0.45)' : `1px solid ${white(0.12)}`,
+                color: showHistory ? 'var(--hb-cyan-bright)' : tones.greyBright,
+                borderRadius: 'var(--r-xs)',
                 padding: '5px 12px',
                 fontSize: '0.74rem',
                 fontWeight: 600,
@@ -488,11 +489,11 @@ export default function MemoryEditorModal({
               title="Değişiklikleri Kaydet (Ctrl+S)"
               style={{
                 background: isDirty
-                  ? 'linear-gradient(135deg, rgba(95, 204, 230, 0.95) 0%, rgba(54, 171, 202, 0.95) 100%)'
-                  : 'rgba(255, 255, 255, 0.05)',
-                color: isDirty ? '#05080c' : '#5f6368',
-                border: isDirty ? '1px solid rgba(255, 255, 255, 0.3)' : '1px solid rgba(255, 255, 255, 0.08)',
-                borderRadius: 7,
+                  ? `linear-gradient(135deg, ${fade(tones.ice, 0.95)} 0%, ${fade(tones.cyan, 0.95)} 100%)`
+                  : white(0.05),
+                color: isDirty ? tones.inkNight : tones.greyDim,
+                border: isDirty ? `1px solid ${white(0.3)}` : `1px solid ${white(0.08)}`,
+                borderRadius: 'var(--r-xs)',
                 padding: '5px 16px',
                 fontSize: '0.76rem',
                 fontWeight: 700,
@@ -501,7 +502,7 @@ export default function MemoryEditorModal({
                 display: 'flex',
                 alignItems: 'center',
                 gap: 7,
-                boxShadow: isDirty ? '0 0 16px rgba(95, 204, 230, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.4)' : 'none',
+                boxShadow: isDirty ? `0 0 16px ${fade(tones.ice, 0.4)}, inset 0 1px 0 ${white(0.4)}` : 'none',
                 transition: 'all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1)',
               }}
             >
@@ -528,11 +529,11 @@ export default function MemoryEditorModal({
                 bottom: 0,
                 width: 360,
                 zIndex: 35,
-                background: 'linear-gradient(180deg, rgba(16, 20, 28, 0.94) 0%, rgba(10, 13, 18, 0.97) 100%)',
-                backdropFilter: 'blur(28px)',
-                WebkitBackdropFilter: 'blur(28px)',
-                borderLeft: '1px solid rgba(95, 204, 230, 0.3)',
-                boxShadow: '-12px 0 36px rgba(0, 0, 0, 0.75)',
+                background: `linear-gradient(180deg, ${fade(tones.inkPanel, 0.94)} 0%, ${fade(tones.inkBase, 0.97)} 100%)`,
+                backdropFilter: 'blur(var(--blur-10))',
+                WebkitBackdropFilter: 'blur(var(--blur-10))',
+                borderLeft: `1px solid ${fade(tones.ice, 0.3)}`,
+                boxShadow: `-12px 0 36px ${black(0.75)}`,
                 display: 'flex',
                 flexDirection: 'column',
                 animation: 'hbFadeIn 0.2s ease',
@@ -542,11 +543,11 @@ export default function MemoryEditorModal({
                 style={{
                   height: 42,
                   padding: '0 16px',
-                  borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderBottom: `1px solid ${white(0.08)}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  background: 'rgba(255, 255, 255, 0.02)',
+                  background: white(0.02),
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -554,18 +555,18 @@ export default function MemoryEditorModal({
                     style={{
                       width: 6,
                       height: 6,
-                      borderRadius: '50%',
-                      background: 'var(--hb-cyan-bright, #5fcce6)',
-                      boxShadow: '0 0 8px var(--hb-cyan-bright, #5fcce6)',
+                      borderRadius: 'var(--r-pill)',
+                      background: 'var(--hb-cyan-bright)',
+                      boxShadow: '0 0 8px var(--hb-cyan-bright)',
                     }}
                   />
                   <span
                     style={{
-                      fontFamily: "'Rajdhani', sans-serif",
+                      fontFamily: 'var(--font-ui)',
                       fontWeight: 700,
                       fontSize: '0.82rem',
                       letterSpacing: '0.08em',
-                      color: '#fff',
+                      color: tones.white,
                       textTransform: 'uppercase',
                     }}
                   >
@@ -577,12 +578,12 @@ export default function MemoryEditorModal({
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#8b949e',
+                    color: tones.greyLabel,
                     cursor: 'pointer',
                     fontSize: '0.85rem',
                   }}
-                  onMouseEnter={e => (e.currentTarget.style.color = '#fff')}
-                  onMouseLeave={e => (e.currentTarget.style.color = '#8b949e')}
+                  onMouseEnter={e => (e.currentTarget.style.color = tones.white)}
+                  onMouseLeave={e => (e.currentTarget.style.color = tones.greyLabel)}
                 >
                   ✕
                 </button>
@@ -590,12 +591,12 @@ export default function MemoryEditorModal({
 
               <div style={{ flex: 1, overflowY: 'auto', padding: '12px' }}>
                 {loadingRevs && (
-                  <p style={{ padding: '24px', fontSize: '0.75rem', color: '#8b949e', textAlign: 'center' }}>
+                  <p style={{ padding: '24px', fontSize: '0.75rem', color: tones.greyLabel, textAlign: 'center' }}>
                     Sürümler yükleniyor...
                   </p>
                 )}
                 {!loadingRevs && (!revs || revs.length === 0) && (
-                  <p style={{ padding: '24px', fontSize: '0.75rem', color: '#8b949e', textAlign: 'center' }}>
+                  <p style={{ padding: '24px', fontSize: '0.75rem', color: tones.greyLabel, textAlign: 'center' }}>
                     Henüz kayıtlı bir sürüm geçmişi bulunmuyor.
                   </p>
                 )}
@@ -605,9 +606,9 @@ export default function MemoryEditorModal({
                       key={r.id}
                       className="glass"
                       style={{
-                        background: 'rgba(255, 255, 255, 0.03)',
-                        border: '1px solid rgba(255, 255, 255, 0.08)',
-                        borderRadius: 8,
+                        background: white(0.03),
+                        border: `1px solid ${white(0.08)}`,
+                        borderRadius: 'var(--r-xs)',
                         padding: '10px 12px',
                         marginBottom: 10,
                         fontSize: '0.74rem',
@@ -619,17 +620,17 @@ export default function MemoryEditorModal({
                           style={{
                             fontWeight: 700,
                             letterSpacing: '0.05em',
-                            color: r.author === 'owner' ? '#f2b75c' : 'var(--hb-cyan-bright, #5fcce6)',
+                            color: r.author === 'owner' ? tones.amberBright : 'var(--hb-cyan-bright)',
                           }}
                         >
                           {r.author.toUpperCase()}
                         </span>
-                        <span style={{ color: '#8b949e', fontSize: '0.68rem', fontFamily: 'monospace' }}>
+                        <span style={{ color: tones.greyLabel, fontSize: '0.68rem', fontFamily: 'monospace' }}>
                           {r.created_at ? new Date(r.created_at).toLocaleString() : ''}
                         </span>
                       </div>
-                      <div style={{ color: '#c9d1d9', marginBottom: 8, fontSize: '0.72rem' }}>
-                        <span style={{ color: '#8b949e' }}>İşlem: </span>
+                      <div style={{ color: tones.greyBright, marginBottom: 8, fontSize: '0.72rem' }}>
+                        <span style={{ color: tones.greyLabel }}>İşlem: </span>
                         {r.action}
                       </div>
                       <button
@@ -637,10 +638,10 @@ export default function MemoryEditorModal({
                         disabled={!file.editable}
                         className="glass glass-interactive"
                         style={{
-                          background: 'rgba(255, 255, 255, 0.06)',
-                          border: '1px solid rgba(255, 255, 255, 0.14)',
-                          color: '#fff',
-                          borderRadius: 6,
+                          background: white(0.06),
+                          border: `1px solid ${white(0.14)}`,
+                          color: tones.white,
+                          borderRadius: 'var(--r-xs)',
                           padding: '5px 10px',
                           fontSize: '0.72rem',
                           fontWeight: 600,
@@ -649,12 +650,12 @@ export default function MemoryEditorModal({
                           transition: 'all 0.15s ease',
                         }}
                         onMouseEnter={e => {
-                          e.currentTarget.style.background = 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.25)'
-                          e.currentTarget.style.borderColor = 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.5)'
+                          e.currentTarget.style.background = 'rgba(var(--hb-cyan-bright-rgb), 0.25)'
+                          e.currentTarget.style.borderColor = 'rgba(var(--hb-cyan-bright-rgb), 0.5)'
                         }}
                         onMouseLeave={e => {
-                          e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'
-                          e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.14)'
+                          e.currentTarget.style.background = white(0.06)
+                          e.currentTarget.style.borderColor = white(0.14)
                         }}
                       >
                         Bu Sürüme Geri Yükle ↺
@@ -672,8 +673,8 @@ export default function MemoryEditorModal({
                 flex: viewMode === 'split' ? 1 : '1 1 100%',
                 display: 'flex',
                 minHeight: 0,
-                background: 'rgba(7, 10, 15, 0.45)',
-                borderRight: viewMode === 'split' ? '1px solid rgba(255, 255, 255, 0.08)' : 'none',
+                background: fade(tones.inkBase, 0.45),
+                borderRight: viewMode === 'split' ? `1px solid ${white(0.08)}` : 'none',
                 position: 'relative',
               }}
             >
@@ -683,14 +684,14 @@ export default function MemoryEditorModal({
                 style={{
                   width: 50,
                   flexShrink: 0,
-                  background: 'rgba(0, 0, 0, 0.35)',
-                  borderRight: '1px solid rgba(255, 255, 255, 0.06)',
+                  background: black(0.35),
+                  borderRight: `1px solid ${white(0.06)}`,
                   padding: '14px 8px 14px 0',
                   textAlign: 'right',
-                  fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+                  fontFamily: 'var(--font-code)',
                   fontSize: '0.76rem',
                   lineHeight: '1.5rem',
-                  color: 'rgba(255, 255, 255, 0.2)',
+                  color: white(0.2),
                   userSelect: 'none',
                   overflow: 'hidden',
                 }}
@@ -700,9 +701,9 @@ export default function MemoryEditorModal({
                     key={i}
                     style={{
                       height: '1.5rem',
-                      color: cursorPos.line === i + 1 ? 'var(--hb-cyan-bright, #5fcce6)' : 'rgba(255, 255, 255, 0.22)',
+                      color: cursorPos.line === i + 1 ? 'var(--hb-cyan-bright)' : white(0.22),
                       fontWeight: cursorPos.line === i + 1 ? 700 : 400,
-                      textShadow: cursorPos.line === i + 1 ? '0 0 8px rgba(95, 204, 230, 0.6)' : 'none',
+                      textShadow: cursorPos.line === i + 1 ? `0 0 8px ${fade(tones.ice, 0.6)}` : 'none',
                     }}
                   >
                     {i + 1}
@@ -727,13 +728,13 @@ export default function MemoryEditorModal({
                   flex: 1,
                   height: '100%',
                   background: 'transparent',
-                  color: '#e6edf3',
-                  caretColor: 'var(--hb-cyan-bright, #5fcce6)',
+                  color: tones.textMist,
+                  caretColor: 'var(--hb-cyan-bright)',
                   border: 'none',
                   outline: 'none',
                   resize: 'none',
                   padding: '14px 18px',
-                  fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+                  fontFamily: 'var(--font-code)',
                   fontSize: '0.78rem',
                   lineHeight: '1.5rem',
                   whiteSpace: wordWrap ? 'pre-wrap' : 'pre',
@@ -752,9 +753,9 @@ export default function MemoryEditorModal({
                 flex: viewMode === 'split' ? 1 : '1 1 100%',
                 overflowY: 'auto',
                 padding: '18px 26px',
-                background: 'rgba(12, 16, 22, 0.55)',
-                backdropFilter: 'blur(16px)',
-                WebkitBackdropFilter: 'blur(16px)',
+                background: fade(tones.inkPanel, 0.55),
+                backdropFilter: 'blur(var(--blur-6))',
+                WebkitBackdropFilter: 'blur(var(--blur-6))',
               }}
             >
               <div
@@ -763,11 +764,11 @@ export default function MemoryEditorModal({
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  color: 'var(--hb-text-dim, #9aa0a6)',
+                  color: 'var(--hb-text-dim)',
                   fontSize: '0.72rem',
                   textTransform: 'uppercase',
                   letterSpacing: '0.08em',
-                  fontFamily: "'Rajdhani', sans-serif",
+                  fontFamily: 'var(--font-ui)',
                   fontWeight: 600,
                 }}
               >
@@ -775,9 +776,9 @@ export default function MemoryEditorModal({
                   style={{
                     width: 6,
                     height: 6,
-                    borderRadius: '50%',
-                    background: 'var(--hb-cyan-bright, #5fcce6)',
-                    boxShadow: '0 0 6px var(--hb-cyan-bright, #5fcce6)',
+                    borderRadius: 'var(--r-pill)',
+                    background: 'var(--hb-cyan-bright)',
+                    boxShadow: '0 0 6px var(--hb-cyan-bright)',
                   }}
                 />
                 <span>DOSSIER MARKDOWN CANLI ÖNİZLEME</span>
@@ -796,9 +797,9 @@ export default function MemoryEditorModal({
           style={{
             height: 30,
             flexShrink: 0,
-            background: 'linear-gradient(90deg, rgba(14, 18, 25, 0.95) 0%, rgba(20, 26, 36, 0.95) 100%)',
-            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
-            color: 'var(--hb-text-dim, #9aa0a6)',
+            background: `linear-gradient(90deg, ${fade(tones.inkPanel, 0.95)} 0%, ${fade(tones.inkRaised, 0.95)} 100%)`,
+            borderTop: `1px solid ${white(0.08)}`,
+            color: 'var(--hb-text-dim)',
             fontSize: '0.72rem',
             fontWeight: 500,
             display: 'flex',
@@ -822,11 +823,11 @@ export default function MemoryEditorModal({
             {isDirty ? (
               <span
                 style={{
-                  color: '#f2b75c',
-                  background: 'rgba(242, 183, 92, 0.15)',
-                  border: '1px solid rgba(242, 183, 92, 0.3)',
+                  color: tones.amberBright,
+                  background: fade(tones.amberBright, 0.15),
+                  border: `1px solid ${fade(tones.amberBright, 0.3)}`,
                   padding: '1px 7px',
-                  borderRadius: 4,
+                  borderRadius: 'var(--r-xs)',
                   fontWeight: 600,
                 }}
               >
@@ -835,11 +836,11 @@ export default function MemoryEditorModal({
             ) : (
               <span
                 style={{
-                  color: 'var(--hb-cyan-bright, #5fcce6)',
-                  background: 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.12)',
-                  border: '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.25)',
+                  color: 'var(--hb-cyan-bright)',
+                  background: 'rgba(var(--hb-cyan-bright-rgb), 0.12)',
+                  border: '1px solid rgba(var(--hb-cyan-bright-rgb), 0.25)',
                   padding: '1px 7px',
-                  borderRadius: 4,
+                  borderRadius: 'var(--r-xs)',
                   fontWeight: 600,
                 }}
               >
@@ -847,22 +848,22 @@ export default function MemoryEditorModal({
               </span>
             )}
             {saveStatus === 'saving' && (
-              <span style={{ color: 'var(--hb-cyan-bright, #5fcce6)', fontWeight: 600 }}>
+              <span style={{ color: 'var(--hb-cyan-bright)', fontWeight: 600 }}>
                 {statusMsg || 'Kaydediliyor...'}
               </span>
             )}
             {saveStatus === 'error' && (
-              <span style={{ color: '#f87171', fontWeight: 600 }}>
+              <span style={{ color: tones.dangerError, fontWeight: 600 }}>
                 {statusMsg || 'Kaydetme hatası!'}
               </span>
             )}
             {saveStatus === 'conflict' && (
-              <span style={{ color: '#fb923c', fontWeight: 600 }}>
+              <span style={{ color: tones.orangeEdit, fontWeight: 600 }}>
                 {statusMsg}
               </span>
             )}
             {saveStatus === 'saved' && statusMsg && (
-              <span style={{ color: '#4ade80', fontWeight: 600 }}>
+              <span style={{ color: tones.greenAdded, fontWeight: 600 }}>
                 {statusMsg}
               </span>
             )}
@@ -872,7 +873,7 @@ export default function MemoryEditorModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontFamily: 'var(--font-mono), monospace', fontSize: '0.66rem' }}>
             <span>UTF-8</span>
             <span>MARKDOWN</span>
-            <span style={{ color: 'var(--hb-cyan-bright, #5fcce6)' }}>SPEDA // FLUID_VAULT</span>
+            <span style={{ color: 'var(--hb-cyan-bright)' }}>SPEDA // FLUID_VAULT</span>
           </div>
         </div>
       </div>

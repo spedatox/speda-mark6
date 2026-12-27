@@ -169,7 +169,7 @@ function WelcomeView({
         {clock}
       </p>
       <p style={{
-        fontFamily: "'Rajdhani', sans-serif",
+        fontFamily: 'var(--font-ui)',
         fontSize: '0.84rem', fontWeight: 600, letterSpacing: '0.32em',
         color: 'var(--hb-text-faint)',
         marginBottom: '1.4rem',
@@ -206,7 +206,7 @@ function WelcomeView({
             owner called it, and they are right: this screen is the one place
             the colour should be unmissable.) */}
         <span style={{
-          fontFamily: "'Rajdhani', sans-serif",
+          fontFamily: 'var(--font-ui)',
           fontSize: 'clamp(2.4rem, 10vw, 6rem)', fontWeight: 700,
           letterSpacing: '0.14em', textTransform: 'uppercase',
           color: 'var(--hb-cyan)',
@@ -222,7 +222,7 @@ function WelcomeView({
           </span>
         </span>
         <span style={{
-          fontFamily: "'Rajdhani', sans-serif",
+          fontFamily: 'var(--font-ui)',
           fontSize: 'clamp(1.2rem, 4.5vw, 2.75rem)', fontWeight: 500,
           letterSpacing: '0.1em', textTransform: 'uppercase',
           color: 'var(--hb-cyan-dim)',
@@ -249,7 +249,7 @@ function WelcomeView({
 
       {/* Greeting typewriter — below the agent identity */}
       <h1 style={{
-        fontFamily: "'Rajdhani', sans-serif",
+        fontFamily: 'var(--font-ui)',
         fontSize: 'clamp(1.3rem, 4.5vw, 2.4rem)', fontWeight: 600, color: 'var(--hb-text)',
         textAlign: 'center', letterSpacing: '0.12em',
         minHeight: '3.1rem',
@@ -306,7 +306,7 @@ function WelcomeView({
           }}
         >
           <span style={{
-            width: 10, height: 10, borderRadius: '50%',
+            width: 10, height: 10, borderRadius: 'var(--r-pill)',
             border: '2px solid rgba(var(--hb-accent-rgb),0.5)',
             borderTopColor: 'var(--hb-cyan-bright)',
             animation: 'spin 0.7s linear infinite',

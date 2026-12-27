@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.speda.heartbreaker.designsystem.theme.HbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -76,7 +77,7 @@ fun Modifier.hbHazeBlur(state: HazeState, palette: HbPalette? = null, fill: Colo
         // material's own milky tint carries most of the frosted body. A slab
         // with no material of its own (the composer's frosted band) passes its
         // CSS fill instead.
-        backgroundColor = palette?.void ?: Color(0xFF04080A)
-        tints = listOf(HazeTint(fill ?: Color.White.copy(alpha = 0.02f)))
+        backgroundColor = palette?.void ?: Tone.inkNight
+        tints = listOf(HazeTint(fill ?: Tone.white.copy(alpha = 0.02f)))
         noiseFactor = 0f
     }

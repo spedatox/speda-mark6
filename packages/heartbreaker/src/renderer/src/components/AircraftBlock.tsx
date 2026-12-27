@@ -32,6 +32,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { looksIncomplete } from '../lib/partialJson'
 import { Skeleton, SkeletonText } from './Skeleton'
 import { STARK_STYLE, cssVar, useIgor, webglAvailable } from './MapBlock'
+import { fade, tones, white } from '../profile/theme'
 
 /* ── Spec type ───────────────────────────────────────────────────────────── */
 
@@ -166,10 +167,10 @@ function AircraftPanel({ spec, stale, emergency, paused, onToggle, children }: {
   spec: AircraftSpec; stale: boolean; emergency: boolean; paused: boolean; onToggle: () => void
   children: React.ReactNode
 }): React.ReactElement {
-  const borderColor = emergency ? 'rgba(224,83,61,0.55)' : 'var(--hb-edge)'
+  const borderColor = emergency ? fade(tones.emergency, 0.55) : 'var(--hb-edge)'
   return (
     <div className="hb-glass-sm hb-widget" style={{
-      position: 'relative', background: 'rgba(6, 14, 22, 0.6)',
+      position: 'relative', background: fade(tones.mapPanel, 0.6),
       backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
       border: `1px solid ${borderColor}`, boxShadow: 'var(--hb-holo-shadow)',
       margin: '0.75rem 0', overflow: 'hidden', animation: 'widgetEntrance 0.35s ease both',
@@ -177,19 +178,19 @@ function AircraftPanel({ spec, stale, emergency, paused, onToggle, children }: {
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         height: 28, padding: '0 0.4rem 0 0.75rem',
-        background: emergency ? 'rgba(224,83,61,0.14)' : 'rgba(var(--hb-accent-rgb),0.1)',
-        boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.14)',
-        borderBottom: `1px solid ${emergency ? 'rgba(224,83,61,0.35)' : 'rgba(var(--hb-accent-rgb),0.22)'}`,
-        fontFamily: "'Rajdhani', sans-serif", fontSize: '0.82rem', fontWeight: 700,
+        background: emergency ? fade(tones.emergency, 0.14) : 'rgba(var(--hb-accent-rgb),0.1)',
+        boxShadow: `inset 0 1px 0 0 ${white(0.14)}`,
+        borderBottom: `1px solid ${emergency ? fade(tones.emergency, 0.35) : 'rgba(var(--hb-accent-rgb),0.22)'}`,
+        fontFamily: 'var(--font-ui)', fontSize: '0.82rem', fontWeight: 700,
         letterSpacing: '0.2em', textTransform: 'uppercase', userSelect: 'none',
       }}>
         <span>
-          <span style={{ color: '#fff' }}>{spec.tail}</span>
+          <span style={{ color: tones.white }}>{spec.tail}</span>
           {spec.callsign && <span style={{ color: 'var(--hb-cyan)' }}> · {spec.callsign}</span>}
         </span>
         <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <span style={{
-            color: emergency ? '#e0533d' : stale ? 'var(--hb-amber)' : 'var(--hb-cyan-bright)',
+            color: emergency ? tones.emergency : stale ? 'var(--hb-amber)' : 'var(--hb-cyan-bright)',
             fontSize: '0.72rem', letterSpacing: '0.1em',
           }}>
             {emergency ? 'EMERGENCY' : stale ? 'SIGNAL LOST' : spec.onGround ? 'ON GROUND' : 'AIRBORNE'}
@@ -214,17 +215,17 @@ function LiveToggle({ paused, onToggle }: { paused: boolean; onToggle: () => voi
       title={paused ? 'Resume live tracking' : 'Pause live tracking'}
       style={{
         display: 'flex', alignItems: 'center', gap: '0.3rem',
-        padding: '0.15rem 0.45rem', borderRadius: 999,
-        background: paused ? 'rgba(255,255,255,0.06)' : 'rgba(var(--hb-accent-rgb),0.16)',
+        padding: '0.15rem 0.45rem', borderRadius: 'var(--r-pill)',
+        background: paused ? white(0.06) : 'rgba(var(--hb-accent-rgb),0.16)',
         border: `1px solid ${paused ? 'var(--hb-edge)' : 'rgba(var(--hb-accent-rgb),0.4)'}`,
         color: paused ? 'var(--hb-text-faint)' : 'var(--hb-cyan-bright)',
-        fontFamily: "'Rajdhani', sans-serif", fontSize: '0.68rem', fontWeight: 700,
+        fontFamily: 'var(--font-ui)', fontSize: '0.68rem', fontWeight: 700,
         letterSpacing: '0.08em', textTransform: 'uppercase', cursor: 'pointer',
         lineHeight: 1,
       }}
     >
       <span style={{
-        width: 6, height: 6, borderRadius: '50%',
+        width: 6, height: 6, borderRadius: 'var(--r-pill)',
         background: paused ? 'var(--hb-text-faint)' : 'var(--hb-cyan-bright)',
         boxShadow: paused ? 'none' : '0 0 5px var(--hb-cyan-bright)',
       }} />
@@ -249,7 +250,7 @@ function AircraftCanvas({ spec }: { spec: AircraftSpec }): React.ReactElement {
       setFailed('WebGL unavailable — too many live maps, or no GPU acceleration.')
       return
     }
-    const accentBright = cssVar('--hb-cyan-bright', '#5fcce6')
+    const accentBright = cssVar('--hb-cyan-bright', tones.ice)
 
     let map: maplibregl.Map
     try {
@@ -313,12 +314,12 @@ function AircraftCanvas({ spec }: { spec: AircraftSpec }): React.ReactElement {
         position: 'absolute', inset: 0, pointerEvents: 'none',
         background: 'linear-gradient(160deg, var(--hb-petrol), var(--hb-void))',
       }} />
-      <div ref={containerRef} style={{ position: 'absolute', inset: 0, borderRadius: 4, overflow: 'hidden' }} />
+      <div ref={containerRef} style={{ position: 'absolute', inset: 0, borderRadius: 'var(--r-xs)', overflow: 'hidden' }} />
       {failed && (
         <div style={{
           position: 'absolute', inset: 0, display: 'flex',
           alignItems: 'center', justifyContent: 'center', textAlign: 'center',
-          padding: '0 1rem', fontFamily: "'Rajdhani', sans-serif",
+          padding: '0 1rem', fontFamily: 'var(--font-ui)',
           fontSize: '0.875rem', letterSpacing: '0.1em', color: 'var(--hb-text-faint)',
         }}>
           Map canvas unavailable<br />{failed.slice(0, 90)}
@@ -345,7 +346,7 @@ function StatusReadout({ spec, stale, paused, autoPaused, emergency }: {
   return (
     <div style={{
       display: 'flex', flexWrap: 'wrap', gap: '0.4rem 1rem',
-      margin: '0.6rem 0.75rem 0', fontFamily: "'Rajdhani', sans-serif",
+      margin: '0.6rem 0.75rem 0', fontFamily: 'var(--font-ui)',
     }}>
       {rows.map(([label, value]) => (
         <div key={label} style={{ lineHeight: 1.3 }}>
@@ -355,9 +356,9 @@ function StatusReadout({ spec, stale, paused, autoPaused, emergency }: {
       ))}
       {emergency && (
         <div style={{
-          flexBasis: '100%', marginTop: 4, padding: '0.4rem 0.55rem', borderRadius: 6,
-          background: 'rgba(224,83,61,0.12)', border: '1px solid rgba(224,83,61,0.4)',
-          color: '#e0533d', fontSize: '0.8125rem', letterSpacing: '0.04em',
+          flexBasis: '100%', marginTop: 4, padding: '0.4rem 0.55rem', borderRadius: 'var(--r-xs)',
+          background: fade(tones.emergency, 0.12), border: `1px solid ${fade(tones.emergency, 0.4)}`,
+          color: tones.emergency, fontSize: '0.8125rem', letterSpacing: '0.04em',
         }}>
           ⚠ Emergency squawk{spec.squawk ? ` ${spec.squawk}` : ''}{spec.emergency && spec.emergency !== 'none' ? ` — ${spec.emergency}` : ''}
         </div>
@@ -385,8 +386,8 @@ function ParseError({ raw }: { raw: string }): React.ReactElement {
   return (
     <div style={{
       margin: '0.75rem 0', padding: '0.6rem 0.75rem',
-      background: 'rgba(200,74,58,0.09)', border: '1px solid rgba(200,74,58,0.35)',
-      fontFamily: "'Rajdhani', sans-serif", fontSize: '0.72rem', letterSpacing: '0.05em', color: '#c84a3a',
+      background: fade(tones.red, 0.09), border: `1px solid ${fade(tones.red, 0.35)}`,
+      fontFamily: 'var(--font-ui)', fontSize: '0.72rem', letterSpacing: '0.05em', color: tones.red,
     }}>Aircraft — could not parse<div style={{ color: 'var(--hb-text-faint)', marginTop: 4 }}>{raw.slice(0, 120)}</div></div>
   )
 }
@@ -395,7 +396,7 @@ function Materializing(): React.ReactElement {
   return (
     <div className="hb-glass-sm" style={{
       margin: '0.75rem 0', padding: '0.75rem', border: '1px solid var(--hb-edge)',
-      background: 'rgba(6,14,22,0.55)',
+      background: fade(tones.mapPanel, 0.55),
     }}>
       <Skeleton height={200} radius={8} />
       <div style={{ marginTop: 10 }}>

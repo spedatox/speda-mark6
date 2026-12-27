@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -95,7 +96,7 @@ internal fun LockdownAuthorization(config: AppConfig, api: IgorApi, reason: Stri
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xF2060709))
+            .background(Tone.inkNight.copy(alpha = 0.949f))
             // Swallows touches so nothing behind the window can be pressed through it.
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
             .imePadding()

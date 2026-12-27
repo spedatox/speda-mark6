@@ -16,6 +16,7 @@ import { Skeleton, SkeletonList } from './Skeleton'
 import MemoryExplorerModal from './MemoryExplorerModal'
 import MemoryEditorModal from './MemoryEditorModal'
 import GlassFolderIcon from './GlassFolderIcon'
+import { black, fade, tones, white } from '../profile/theme'
 
 /**
  * SYSTEMS BOARD — the deep view of the deck's instrumentation.
@@ -36,7 +37,7 @@ import GlassFolderIcon from './GlassFolderIcon'
 
 
 const MONO = "var(--font-mono)"
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 interface MemoryCategoryDef {
   id: string
@@ -53,7 +54,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'DOSSIER',
     path: '',
     badge: 'dossier',
-    color: '#5fcce6',
+    color: tones.ice,
     match: p => {
       const rel = p.replace(/^\/memories\//, '')
       return !rel.includes('/') || rel.includes('dossier') || rel.includes('owner') || rel.includes('current') || rel.includes('patterns')
@@ -64,7 +65,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'FİNANS',
     path: 'finance',
     badge: 'finance',
-    color: '#f2b75c',
+    color: tones.amberBright,
     match: p => p.startsWith('/memories/finance'),
   },
   {
@@ -72,7 +73,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'SAĞLIK',
     path: 'wellness',
     badge: 'wellness',
-    color: '#51cf66',
+    color: tones.tagGreen,
     match: p => p.startsWith('/memories/wellness'),
   },
   {
@@ -80,7 +81,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'PROJELER',
     path: 'projects',
     badge: 'projects',
-    color: '#4dabf7',
+    color: tones.tagBlue,
     match: p => p.startsWith('/memories/projects'),
   },
   {
@@ -88,7 +89,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'SOSYAL',
     path: 'social',
     badge: 'social',
-    color: '#e599f7',
+    color: tones.tagPink,
     match: p => p.startsWith('/memories/social'),
   },
   {
@@ -96,7 +97,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'AKADEMİK',
     path: 'academic',
     badge: 'academic',
-    color: '#ffd43b',
+    color: tones.tagYellow,
     match: p => p.startsWith('/memories/academic'),
   },
   {
@@ -104,7 +105,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'SİBER',
     path: 'cybersec',
     badge: 'cybersec',
-    color: '#ff6b6b',
+    color: tones.dangerDelete,
     match: p => p.startsWith('/memories/cybersec'),
   },
   {
@@ -112,7 +113,7 @@ const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
     name: 'SİSTEM',
     path: 'ops',
     badge: 'ops',
-    color: '#20c997',
+    color: tones.tagTeal,
     match: p => p.startsWith('/memories/ops') || p.includes('.audit') || p.includes('log.md'),
   },
 ]
@@ -221,14 +222,14 @@ function ModelTile({ m, active, onSelect }: {
         backdropFilter: 'var(--hb-holo-blur)',
         WebkitBackdropFilter: 'var(--hb-holo-blur)',
         boxShadow: active
-          ? 'inset 0 1px 0 0 rgba(255,255,255,0.2), 0 0 20px rgba(var(--hb-accent-rgb),0.2)'
-          : 'inset 0 1px 0 0 rgba(255,255,255,0.14)',
+          ? `inset 0 1px 0 0 ${white(0.2)}, 0 0 20px rgba(var(--hb-accent-rgb),0.2)`
+          : `inset 0 1px 0 0 ${white(0.14)}`,
         transition: 'border-color 0.12s, background 0.12s, box-shadow 0.12s',
       }}
     >
       <span style={{
         fontFamily: UI, fontWeight: 700, fontSize: '1rem', lineHeight: 1,
-        color: active ? '#eaf3f7' : 'var(--hb-text)',
+        color: active ? tones.textActive : 'var(--hb-text)',
       }}>
         {symbolOf(m.name)}
       </span>
@@ -262,37 +263,37 @@ function ToolTile({ c, idx, onToggle }: { c: ConnectionInfo; idx: number; onTogg
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
         cursor: offline ? 'not-allowed' : 'pointer',
         border: `1px solid ${
-          offline ? 'rgba(200,74,58,0.45)' :
+          offline ? fade(tones.red, 0.45) :
           engaged ? (hover ? 'rgba(var(--hb-accent-rgb),0.75)' : 'rgba(var(--hb-accent-rgb),0.5)') :
           'rgba(var(--hb-accent-rgb),0.2)'
         }`,
         background: offline
-          ? 'rgba(86, 34, 30, 0.25)'
+          ? fade(tones.dangerOfflineFill, 0.25)
           : engaged
           ? (hover ? 'rgba(var(--hb-accent-rgb), 0.28)' : 'rgba(var(--hb-cyan-dim-rgb), 0.18)')
-          : 'rgba(20, 42, 52, 0.15)',
+          : fade(tones.inkDot, 0.15),
         backdropFilter: 'var(--hb-holo-blur)',
         WebkitBackdropFilter: 'var(--hb-holo-blur)',
         opacity: !offline && !engaged ? 0.65 : 1,
-        boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.12)',
+        boxShadow: `inset 0 1px 0 0 ${white(0.12)}`,
         transition: 'border-color 0.12s, background 0.12s, opacity 0.12s',
       }}
     >
       <span style={{
         position: 'absolute', top: 2, left: 4,
-        fontFamily: MONO, fontSize: '0.48rem', color: 'rgba(154,219,232,0.55)',
+        fontFamily: MONO, fontSize: '0.48rem', color: fade(tones.iceLabel, 0.55),
       }}>
         {String(idx + 1).padStart(2, '0')}
       </span>
       <span style={{
         fontFamily: UI, fontWeight: 600, fontSize: '1.18rem', lineHeight: 1,
-        color: offline ? '#d98a7a' : engaged ? '#bfe6f2' : 'var(--hb-icon-bright)',
+        color: offline ? tones.dangerOffline : engaged ? tones.iceLive : 'var(--hb-icon-bright)',
       }}>
         {symbolOf(c.label)}
       </span>
       <span style={{
         marginTop: 3, fontFamily: MONO, fontSize: '0.42rem', letterSpacing: '0.04em',
-        color: offline ? 'rgba(217,138,122,0.8)' : 'rgba(154,200,215,0.6)',
+        color: offline ? fade(tones.dangerOffline, 0.8) : fade(tones.iceNote, 0.6),
       }}>
         {offline ? 'OFFLINE' : `${c.tools} TOOLS · ${(c.tokens / 1000).toFixed(1)}K`}
       </span>
@@ -336,7 +337,7 @@ function Spark({ samples }: { samples: number[] }) {
         style={{ filter: 'drop-shadow(0 0 3px rgba(var(--hb-cyan-bright-rgb),0.5))' }} />
       <circle
         cx={W} cy={H - 4 - (samples[samples.length - 1] / max) * (H - 10)} r={2}
-        fill="#f2b75c" />
+        fill={tones.amberBright} />
     </svg>
   )
 }
@@ -428,7 +429,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
     return next
   })
   const pct = Math.round((budgetTokens.used / Math.max(budgetTokens.limit, 1)) * 100)
-  const gaugeColor = pct > 100 ? '#c84a3a' : pct > 70 ? '#f2b75c' : 'var(--hb-cyan-bright)'
+  const gaugeColor = pct > 100 ? tones.red : pct > 70 ? tones.amberBright : 'var(--hb-cyan-bright)'
   const maxServerTokens = Math.max(...servers.map(s => s.tokens), 1)
   const ollamaUp = models.some(m => m.provider === 'ollama')
 
@@ -452,9 +453,9 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
       transition: 'grid-template-rows 0.5s cubic-bezier(0.22, 0.9, 0.3, 1)',
       overflowY: isMobile ? 'auto' : undefined,
       gap: 16, padding: '10px 24px 24px',
-      background: 'rgba(5, 7, 10, 0.55)',
-      backdropFilter: 'blur(8px)',
-      WebkitBackdropFilter: 'blur(8px)',
+      background: fade(tones.inkNight, 0.55),
+      backdropFilter: 'blur(var(--blur-3))',
+      WebkitBackdropFilter: 'blur(var(--blur-3))',
       animation: 'fadeIn 0.18s ease',
     }}>
 
@@ -492,12 +493,12 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
           <span className="glass-round" style={{
             display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
             height: 30, padding: '0 14px',
-            background: 'rgba(79, 163, 119, 0.1)',
-            border: '1px solid rgba(79, 163, 119, 0.3)',
-            fontSize: '0.8125rem', color: '#8fdcb3',
+            background: fade(tones.green, 0.1),
+            border: `1px solid ${fade(tones.green, 0.3)}`,
+            fontSize: '0.8125rem', color: tones.greenText,
           }}>
             <span style={{
-              width: 6, height: 6, borderRadius: '50%',
+              width: 6, height: 6, borderRadius: 'var(--r-pill)',
               background: 'var(--hb-green)', boxShadow: '0 0 6px var(--hb-green)',
             }} />
             {health.tools} tools registered
@@ -546,12 +547,12 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
               display: 'flex', flexDirection: 'column', gap: 1,
               padding: '0.26rem 0.35rem',
               background: i % 2 ? 'rgba(var(--hb-accent-rgb),0.04)' : 'transparent',
-              borderLeft: `2px solid ${!c.connected ? 'rgba(200,74,58,0.55)' : c.active ? 'rgba(var(--hb-accent-rgb),0.55)' : 'rgba(var(--hb-accent-rgb),0.18)'}`,
+              borderLeft: `2px solid ${!c.connected ? fade(tones.red, 0.55) : c.active ? 'rgba(var(--hb-accent-rgb),0.55)' : 'rgba(var(--hb-accent-rgb),0.18)'}`,
             }}>
               <span style={{
                 fontFamily: UI, fontSize: '0.66rem', fontWeight: 700,
                 letterSpacing: '0.1em', textTransform: 'uppercase',
-                color: c.connected ? 'var(--hb-text-dim)' : '#7d6660',
+                color: c.connected ? 'var(--hb-text-dim)' : tones.dangerOfflineText,
                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
               }}>
                 {c.label}
@@ -667,7 +668,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
                   }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{
-                        width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
+                        width: 6, height: 6, borderRadius: 'var(--r-pill)', flexShrink: 0,
                         background: agentColor(info.agent_id),
                         boxShadow: `0 0 6px ${agentColor(info.agent_id)}`,
                       }} />
@@ -791,7 +792,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
               {budgetTokens.limit ? `/ ${(budgetTokens.limit / 1000).toFixed(0)}k ITPM` : 'On demand'}
             </span>
           </div>
-          <div style={{ height: 5, borderRadius: 3, background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
+          <div style={{ height: 5, borderRadius: 'var(--r-xs)', background: white(0.07), overflow: 'hidden' }}>
             <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: gaugeColor }} />
           </div>
           <p style={{ fontSize: '0.8125rem', color: 'var(--hb-text-faint)', margin: '10px 0 14px' }}>
@@ -811,7 +812,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
                   {s.active ? (budgetTokens.limit ? `${(s.tokens / 1000).toFixed(1)}k tok` : `${s.tools} tools`) : 'standby'}
                 </span>
               </div>
-              <div style={{ height: 5, borderRadius: 3, background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+              <div style={{ height: 5, borderRadius: 'var(--r-xs)', background: white(0.06), overflow: 'hidden' }}>
                 <span style={{
                   display: 'block', height: '100%',
                   width: s.active ? `${Math.round((s.tokens / maxServerTokens) * 100)}%` : '0%',
@@ -856,7 +857,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
                 cursor: 'pointer',
               }}
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="#d29922" stroke="none">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill={tones.amberFolder} stroke="none">
                 <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
               </svg>
               <span>Dosya Gezgini</span>
@@ -893,12 +894,12 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
             padding: '2px 4px 10px', flexWrap: 'wrap', gap: 8,
-            borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+            borderBottom: `1px solid ${white(0.06)}`,
             marginBottom: 10,
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{
-                width: 7, height: 7, borderRadius: '50%',
+                width: 7, height: 7, borderRadius: 'var(--r-pill)',
                 background: 'var(--hb-cyan-bright)',
                 boxShadow: '0 0 8px var(--hb-cyan-bright)',
               }} />
@@ -918,12 +919,12 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
               className="glass glass-interactive"
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 8,
-                padding: '4px 14px', borderRadius: 20,
+                padding: '4px 14px', borderRadius: 'var(--r-card)',
                 fontFamily: UI, fontSize: '0.78rem', fontWeight: 700, letterSpacing: '0.08em',
                 color: 'var(--hb-cyan-bright)', cursor: 'pointer',
                 border: '1px solid rgba(var(--hb-cyan-bright-rgb), 0.38)',
                 background: 'linear-gradient(180deg, rgba(var(--hb-cyan-bright-rgb), 0.14) 0%, rgba(var(--hb-accent-rgb), 0.04) 100%), var(--glass-fill)',
-                boxShadow: '0 2px 12px rgba(0,0,0,0.35)',
+                boxShadow: `0 2px 12px ${black(0.35)}`,
               }}
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -965,22 +966,22 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
                       justifyContent: 'center',
                       gap: 10,
                       padding: '12px 6px',
-                      borderRadius: 14,
+                      borderRadius: 'var(--r-tile)',
                       cursor: 'pointer',
                       position: 'relative',
                       overflow: 'hidden',
-                      border: '1px solid rgba(255, 255, 255, 0.1)',
-                      background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.04) 0%, rgba(12, 16, 22, 0.72) 100%), var(--glass-fill)',
+                      border: `1px solid ${white(0.1)}`,
+                      background: `linear-gradient(145deg, ${white(0.04)} 0%, ${fade(tones.inkPanel, 0.72)} 100%), var(--glass-fill)`,
                       boxShadow: 'var(--glass-shadow)',
                       transition: 'all 0.22s cubic-bezier(0.2, 0.9, 0.3, 1)',
                     }}
                     onMouseEnter={e => {
                       e.currentTarget.style.borderColor = cat.color
-                      e.currentTarget.style.boxShadow = `0 8px 24px ${cat.color}28, inset 0 1px 0 rgba(255,255,255,0.25)`
+                      e.currentTarget.style.boxShadow = `0 8px 24px ${cat.color}28, inset 0 1px 0 ${white(0.25)}`
                       e.currentTarget.style.transform = 'translateY(-3px)'
                     }}
                     onMouseLeave={e => {
-                      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)'
+                      e.currentTarget.style.borderColor = white(0.1)
                       e.currentTarget.style.boxShadow = 'var(--glass-shadow)'
                       e.currentTarget.style.transform = 'translateY(0)'
                     }}
@@ -991,7 +992,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
                       fontSize: '0.80rem',
                       fontWeight: 700,
                       letterSpacing: '0.08em',
-                      color: '#fff',
+                      color: tones.white,
                       textAlign: 'center',
                       textTransform: 'uppercase',
                       whiteSpace: 'nowrap',

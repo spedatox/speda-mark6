@@ -8,7 +8,7 @@ const ts = require('typescript')
 function load(name, client = 'heartbreaker') {
   const exports = {}
   const source = fs.readFileSync(path.join(__dirname, '../..', client, 'src/renderer/src/lib', name + '.ts'), 'utf8')
-  const requireRaw = specifier => ({
+  const requireRaw = specifier => specifier === '../profile/theme' ? load('../profile/theme') : ({
     default: fs.readFileSync(path.resolve(__dirname, '../src/renderer/src/lib', specifier.replace(/\?raw$/, '')), 'utf8'),
   })
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, require: requireRaw })
@@ -16,6 +16,7 @@ function load(name, client = 'heartbreaker') {
 }
 const { normalizeCodeFences, parseTable, parseTimeline, recoverRichBlock, remarkRichBlocks } = load('richBlocks')
 const { buildWidgetDocument } = load('widgetDocument')
+const theme = load('../profile/theme')
 const plain = value => JSON.parse(JSON.stringify(value))
 
 test('repairs attached fences without changing template literals or longer fences', () => {
@@ -74,7 +75,7 @@ test('widgets get theme defaults, responsive forms and resize reporting', () => 
   const doc = buildWidgetDocument(source, { '--hb-cyan': '#d99c44' })
   assert.ok(doc.includes(source))
   assert.match(doc, /--hb-cyan:#d99c44/)
-  assert.match(doc, /--hb-text:#dbe6ec/)
+  assert.match(doc, new RegExp(`--hb-text:${theme.buildThemeVars(theme.AGENTS.speda)['--hb-text']};`))
   assert.match(doc, /meta name="viewport"/)
   assert.match(doc, /ResizeObserver/)
   assert.match(doc, /setTimeout\(report,0\)/)

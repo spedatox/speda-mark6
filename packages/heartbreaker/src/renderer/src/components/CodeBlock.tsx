@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import { black, white } from '../profile/theme'
 
 interface Props {
   language: string
@@ -35,12 +36,12 @@ export default function CodeBlock({ language, children }: Props) {
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '10px 16px',
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
+        borderBottom: `1px solid ${white(0.06)}`,
       }}>
         {/* The language, and nothing else. It used to append a fabricated
             ".PYT document" line — an invented file designation. */}
         <span style={{
-          fontFamily: "'Rajdhani', sans-serif", fontSize: '0.8125rem', fontWeight: 600,
+          fontFamily: 'var(--font-ui)', fontSize: '0.8125rem', fontWeight: 600,
           letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--hb-text-dim)',
         }}>
           {lang}
@@ -72,12 +73,12 @@ export default function CodeBlock({ language, children }: Props) {
         customStyle={{
           margin: 0,
           padding: '14px 16px',
-          background: 'rgba(0, 0, 0, 0.28)',
+          background: black(0.28),
           fontSize: '0.875rem',
           lineHeight: 1.65,
           borderRadius: 0,
         }}
-        codeTagProps={{ style: { fontFamily: "'JetBrains Mono','Fira Code','SF Mono',Consolas,monospace" } }}
+        codeTagProps={{ style: { fontFamily: 'var(--font-code)' } }}
       >
         {children}
       </SyntaxHighlighter>

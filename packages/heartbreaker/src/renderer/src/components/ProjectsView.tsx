@@ -26,21 +26,22 @@ import { useProfile } from './Sidebar'
 import { SkeletonList } from './Skeleton'
 import ProjectWorkspace, { ProjectFolderPicker } from './ProjectWorkspace'
 import { CloudProjectForm } from './CloudProjects'
+import { tones } from '../profile/theme'
 
 /* ── Shared micro-styles ──────────────────────────────────────────────────── */
 const label: React.CSSProperties = {
-  fontFamily: "'Rajdhani',sans-serif",
+  fontFamily: 'var(--font-ui)',
   fontSize: '0.72rem', fontWeight: 700,
   letterSpacing: '0.16em', textTransform: 'uppercase',
   color: 'var(--hb-icon-dim)',
 }
 const body: React.CSSProperties = {
-  fontFamily: "'SamsungOne','Inter',sans-serif",
+  fontFamily: 'var(--font-chat)',
   fontSize: '0.855rem', lineHeight: 1.5, color: 'var(--hb-text-dim)',
 }
 const fieldBox: React.CSSProperties = {
   width: '100%', padding: '0.55rem 0.7rem',
-  fontFamily: "'SamsungOne','Inter',sans-serif",
+  fontFamily: 'var(--font-chat)',
   fontSize: '0.87rem', lineHeight: 1.5,
   userSelect: 'text', resize: 'vertical',
 }
@@ -100,7 +101,7 @@ function Btn({ children, onClick, tint, disabled, title }: {
       className={`hb-btn hb-glass-sm${tint ? ' hb-btn-tint' : ''}`}
       style={{
         height: 32, padding: '0 0.85rem',
-        fontFamily: "'Rajdhani',sans-serif",
+        fontFamily: 'var(--font-ui)',
         fontSize: '0.74rem', fontWeight: 700,
         letterSpacing: '0.12em', textTransform: 'uppercase',
         ...(tint ? { color: tint } : {}),
@@ -124,7 +125,7 @@ function IconBtn({ children, onClick, title, danger }: {
       className="hb-btn-ghost"
       style={{
         width: 26, height: 26,
-        color: hover ? (danger ? '#c84a3a' : 'var(--hb-cyan-bright)') : 'var(--hb-icon-dim)',
+        color: hover ? (danger ? tones.red : 'var(--hb-cyan-bright)') : 'var(--hb-icon-dim)',
       }}
     >
       {children}
@@ -179,7 +180,7 @@ function ProjectCard({ project, accent, locale, onOpen, onPin, onArchive }: {
         )}
         <h3 style={{
           flex: 1, minWidth: 0,
-          fontFamily: "'SamsungOne','Inter',sans-serif",
+          fontFamily: 'var(--font-chat)',
           fontSize: '1rem', fontWeight: 600, lineHeight: 1.3,
           color: 'var(--hb-text)',
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -401,7 +402,7 @@ function ProjectDetail({ config, project, accent, locale, onBack, onChanged, onO
           style={{
             flex: 1, minWidth: 0,
             background: 'transparent', border: 'none', outline: 'none',
-            fontFamily: "'SamsungOne','Inter',sans-serif",
+            fontFamily: 'var(--font-chat)',
             fontSize: '1.4rem', fontWeight: 600, color: 'var(--hb-text)',
             userSelect: 'text',
           }}
@@ -466,7 +467,7 @@ function ProjectDetail({ config, project, accent, locale, onBack, onChanged, onO
           {t.projects.knowledgeBlurb}
         </p>
         {uploadError && (
-          <p style={{ ...body, fontSize: '0.78rem', color: '#c84a3a', marginBottom: '0.5rem' }}>
+          <p style={{ ...body, fontSize: '0.78rem', color: tones.red, marginBottom: '0.5rem' }}>
             {uploadError}
           </p>
         )}
@@ -526,7 +527,7 @@ function ProjectDetail({ config, project, accent, locale, onBack, onChanged, onO
                 display: 'flex', alignItems: 'center', gap: '0.6rem',
                 cursor: 'pointer', textAlign: 'left',
                 color: 'var(--hb-text-dim)',
-                fontFamily: "'SamsungOne','Inter',sans-serif", fontSize: '0.885rem',
+                fontFamily: 'var(--font-chat)', fontSize: '0.885rem',
               }}
             >
               <span style={{ color: tint, display: 'flex' }}>
@@ -679,7 +680,7 @@ export default function ProjectsView({
             display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1.25rem',
           }}>
             <h2 style={{
-              fontFamily: "'SamsungOne','Inter',sans-serif",
+              fontFamily: 'var(--font-chat)',
               fontSize: '1.5rem', fontWeight: 600, color: 'var(--hb-text)',
               marginRight: 'auto',
             }}>

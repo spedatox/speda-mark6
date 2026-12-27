@@ -10,6 +10,7 @@ import type { SkyfallProject } from '../lib/api'
 import type { AppConfig } from '../lib/types'
 import { PillBtn } from './settingsUI'
 import { useT } from '../lib/i18n'
+import { fade, tones, white } from '../profile/theme'
 
 /**
  * SKYFALL — the project list and its editor, inside the Protocols pane.
@@ -88,7 +89,7 @@ export default function SkyfallProjects({ config }: { config: AppConfig }) {
       ) : projects.length === 0 ? (
         <div style={{
           padding: '18px 16px', textAlign: 'center',
-          background: 'rgba(255,255,255,0.03)', border: '1px dashed rgba(255,255,255,0.12)',
+          background: white(0.03), border: `1px dashed ${white(0.12)}`,
           fontSize: '0.8125rem', color: 'var(--hb-text-faint)', lineHeight: 1.7,
         }}>
           {t.skyfall.emptyState}
@@ -100,13 +101,13 @@ export default function SkyfallProjects({ config }: { config: AppConfig }) {
             className="hb-tile"
             style={{
               display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px',
-              background: 'linear-gradient(90deg, rgba(216,72,60,0.07) 0%, rgba(255,255,255,0.03) 46%)',
-              border: '1px solid rgba(216,72,60,0.22)',
+              background: `linear-gradient(90deg, ${fade(tones.alarm, 0.07)} 0%, ${white(0.03)} 46%)`,
+              border: `1px solid ${fade(tones.alarm, 0.22)}`,
             }}
           >
             <div style={{
-              width: 3, alignSelf: 'stretch', background: '#d8483c',
-              boxShadow: '0 0 12px rgba(216,72,60,0.7)', flexShrink: 0,
+              width: 3, alignSelf: 'stretch', background: tones.alarm,
+              boxShadow: `0 0 12px ${fade(tones.alarm, 0.7)}`, flexShrink: 0,
             }} />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontSize: '0.9375rem', color: 'var(--hb-text)' }}>{p.name}</div>
@@ -142,8 +143,8 @@ export default function SkyfallProjects({ config }: { config: AppConfig }) {
 
       {error && (
         <div style={{
-          padding: '10px 14px', background: 'rgba(216,72,60,0.08)',
-          border: '1px solid rgba(216,72,60,0.3)', color: '#e5897c',
+          padding: '10px 14px', background: fade(tones.alarm, 0.08),
+          border: `1px solid ${fade(tones.alarm, 0.3)}`, color: tones.dangerText,
           fontFamily: 'var(--font-mono)', fontSize: '0.68rem',
         }}>
           {error}
@@ -161,7 +162,7 @@ export default function SkyfallProjects({ config }: { config: AppConfig }) {
 
 const INPUT: React.CSSProperties = {
   width: '100%', padding: '9px 11px',
-  background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)',
+  background: white(0.04), border: `1px solid ${white(0.1)}`,
   color: 'var(--hb-text)', fontFamily: 'var(--font-read)', fontSize: '0.875rem',
   outline: 'none',
 }
@@ -263,8 +264,8 @@ function ProjectForm({ draft, error, onChange, onCancel, onSave }: {
 
       {error && (
         <div style={{
-          padding: '10px 14px', background: 'rgba(216,72,60,0.08)',
-          border: '1px solid rgba(216,72,60,0.3)', color: '#e5897c',
+          padding: '10px 14px', background: fade(tones.alarm, 0.08),
+          border: `1px solid ${fade(tones.alarm, 0.3)}`, color: tones.dangerText,
           fontFamily: 'var(--font-mono)', fontSize: '0.68rem', lineHeight: 1.6,
         }}>
           {error}

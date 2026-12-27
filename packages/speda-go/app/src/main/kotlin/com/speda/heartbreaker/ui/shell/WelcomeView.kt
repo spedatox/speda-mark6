@@ -45,6 +45,7 @@ import com.speda.heartbreaker.designsystem.brand.AgentMark
 import com.speda.heartbreaker.designsystem.brand.AgentMarks
 import com.speda.heartbreaker.designsystem.brand.Brand
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbFonts
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
@@ -191,7 +192,7 @@ fun WelcomeView(
                 letterSpacing = 0.22.em,
                 lineHeight = 1.45.em,
                 textAlign = TextAlign.Center,
-                color = Color(0xFFECF6F9),
+                color = Tone.textIce,
             ),
             modifier = Modifier.fillMaxWidth(),
         )

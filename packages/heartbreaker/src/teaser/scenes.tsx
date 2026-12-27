@@ -12,9 +12,10 @@ import CalendarBlock from '@renderer/components/CalendarBlock'
 import { clamp01, easeOut, envelope, rise } from './anim'
 import { SIX_ORDER, SIX_NAME, SIX_DOMAIN, sixTiming, type TeaserParams } from './script'
 import { MCP_LOGOS } from './logos'
+import { tones } from '@renderer/profile/theme'
 
 const MONO = "'Share Tech Mono', monospace"
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 export interface SceneProps {
   now: number
@@ -116,7 +117,7 @@ function TelemetryStrip({ reveal }: { reveal: number }) {
       {cells.map(([k, v], i) => (
         <span key={i} style={{ display: 'inline-flex', gap: 5 }}>
           <span style={{ color: 'var(--hb-text-faint)' }}>{k}</span>
-          <span style={{ color: k === 'LINK' ? '#4fa377' : 'var(--hb-text-dim)' }}>{v}</span>
+          <span style={{ color: k === 'LINK' ? tones.green : 'var(--hb-text-dim)' }}>{v}</span>
         </span>
       ))}
     </div>
@@ -134,7 +135,7 @@ const CAL_SPEC = JSON.stringify({
   title: 'THIS WEEK', range: '30 JUN – 6 JUL',
   days: [
     { date: '2026-06-30', events: [{ time: '09:00', title: 'Standup' }, { time: '14:00', title: 'Dentist' }] },
-    { date: '2026-07-01', events: [{ time: '11:00', title: '1:1', color: '#d99c44' }] },
+    { date: '2026-07-01', events: [{ time: '11:00', title: '1:1', color: tones.amber }] },
     { date: '2026-07-02', events: [] },
     { date: '2026-07-03', events: [{ time: '16:00', title: 'Review' }] },
     { date: '2026-07-04', events: [] },
@@ -183,7 +184,7 @@ export function Capabilities({ local, dur }: SceneProps) {
       {/* progress pips */}
       <div style={{ display: 'flex', gap: 8, marginTop: 26, opacity: o }}>
         {FOCUS.map((f, i) => (
-          <span key={f.key} style={{ width: i === idx ? 22 : 7, height: 7, borderRadius: 4,
+          <span key={f.key} style={{ width: i === idx ? 22 : 7, height: 7, borderRadius: 'var(--r-xs)',
             background: i === idx ? 'var(--hb-cyan)' : 'var(--hb-line)', transition: 'all .35s' }} />
         ))}
       </div>
@@ -202,7 +203,7 @@ function FocusFiles({ t }: { t: number }) {
   return (
     <div className="hb-holo" style={{ width: 'min(440px,78vw)', padding: '1.3rem 1.4rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-        <div style={{ position: 'relative', width: 56, height: 70, borderRadius: 6,
+        <div style={{ position: 'relative', width: 56, height: 70, borderRadius: 'var(--r-xs)',
           border: '1px solid var(--hb-edge-bright)', background: 'rgba(var(--hb-accent-rgb),0.10)',
           display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <span style={{ fontFamily: MONO, fontSize: 11, letterSpacing: '0.08em',
@@ -217,19 +218,19 @@ function FocusFiles({ t }: { t: number }) {
           <div style={{ fontFamily: MONO, fontSize: 11, color: 'var(--hb-text-dim)', marginTop: 2 }}>
             {done ? '1.8 MB · ready to download' : 'generating…'}
           </div>
-          <div style={{ height: 4, marginTop: 10, borderRadius: 2, background: 'rgba(var(--hb-accent-rgb),0.14)' }}>
-            <div style={{ height: '100%', width: `${prog * 100}%`, borderRadius: 2,
+          <div style={{ height: 4, marginTop: 10, borderRadius: 'var(--r-xs)', background: 'rgba(var(--hb-accent-rgb),0.14)' }}>
+            <div style={{ height: '100%', width: `${prog * 100}%`, borderRadius: 'var(--r-xs)',
               background: 'var(--hb-cyan)', boxShadow: '0 0 8px var(--hb-cyan)' }} />
           </div>
         </div>
       </div>
       <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         opacity: done ? 1 : 0.3, transition: 'opacity .3s' }}>
-        <span style={{ fontFamily: MONO, fontSize: 11, color: '#4fa377', letterSpacing: '0.1em' }}>
+        <span style={{ fontFamily: MONO, fontSize: 11, color: tones.green, letterSpacing: '0.1em' }}>
           {done ? '✓ DELIVERED' : '· · ·'}
         </span>
         <span style={{ fontFamily: MONO, fontSize: 11, letterSpacing: '0.12em',
-          padding: '4px 12px', borderRadius: 6, border: '1px solid var(--hb-edge-bright)',
+          padding: '4px 12px', borderRadius: 'var(--r-xs)', border: '1px solid var(--hb-edge-bright)',
           color: 'var(--hb-cyan-bright)' }}>▾ DOWNLOAD</span>
       </div>
     </div>
@@ -245,7 +246,7 @@ function FocusMcp({ t }: { t: number }) {
           const on = t > 0.5 + i * 0.18
           return (
             <div key={l.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9,
-              padding: '0.9rem 0.5rem', borderRadius: 10,
+              padding: '0.9rem 0.5rem', borderRadius: 'var(--r-xs)',
               border: `1px solid ${on ? 'var(--hb-edge-bright)' : 'var(--hb-line)'}`,
               background: on ? 'rgba(var(--hb-accent-rgb),0.08)' : 'transparent',
               boxShadow: on ? '0 0 22px rgba(var(--hb-accent-rgb),0.16) inset' : 'none',
@@ -255,9 +256,9 @@ function FocusMcp({ t }: { t: number }) {
                 dangerouslySetInnerHTML={{ __html: l.svg }} />
               <span style={{ fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.06em',
                 color: on ? 'var(--hb-text-dim)' : 'var(--hb-text-faint)' }}>{l.name}</span>
-              <span style={{ width: 6, height: 6, borderRadius: '50%',
-                background: on ? '#4fa377' : 'var(--hb-line)',
-                boxShadow: on ? '0 0 7px #4fa377' : 'none' }} />
+              <span style={{ width: 6, height: 6, borderRadius: 'var(--r-pill)',
+                background: on ? tones.green : 'var(--hb-line)',
+                boxShadow: on ? `0 0 7px ${tones.green}` : 'none' }} />
             </div>
           )
         })}
@@ -350,7 +351,7 @@ function FocusVoice({ t }: { t: number }) {
         const env = Math.sin((i / bars) * Math.PI)
         const h = 6 + (Math.sin(t * 7 + i * 0.5) * 0.5 + 0.5) * 78 * (0.35 + env)
         return <span key={i} style={{ width: 4, height: h, background: 'var(--hb-cyan)',
-          opacity: 0.4 + (Math.sin(t * 7 + i * 0.5) * 0.5 + 0.5) * 0.6, borderRadius: 2 }} />
+          opacity: 0.4 + (Math.sin(t * 7 + i * 0.5) * 0.5 + 0.5) * 0.6, borderRadius: 'var(--r-xs)' }} />
       })}
     </div>
   )
@@ -373,7 +374,7 @@ export function Owner({ local, dur }: SceneProps) {
           const dim = clamp01((local - 1.4) / 1.2)   // others fade as the one rises
           return (
             <div key={i} style={{ position: 'relative', width: 'clamp(8px,0.9vw,12px)', height: 'clamp(8px,0.9vw,12px)',
-              borderRadius: '50%', justifySelf: 'center',
+              borderRadius: 'var(--r-pill)', justifySelf: 'center',
               background: isOne ? 'var(--hb-cyan-bright)' : 'var(--hb-text-faint)',
               opacity: isOne ? appear : appear * (1 - dim * 0.8),
               boxShadow: isOne ? `0 0 ${10 + dim * 16}px var(--hb-cyan-bright)` : 'none',
@@ -409,7 +410,7 @@ export function Six({ local, dur }: SceneProps) {
         </div>
         <div style={{ display: 'flex', gap: 12, marginTop: 30, opacity: clamp01((local - 1.0) / 1.2) }}>
           {SIX_ORDER.map((id) => (
-            <span key={id} style={{ width: 12, height: 12, borderRadius: '50%',
+            <span key={id} style={{ width: 12, height: 12, borderRadius: 'var(--r-pill)',
               background: BRANDS[id].accent, boxShadow: `0 0 12px ${BRANDS[id].accent}` }} />
           ))}
         </div>
@@ -429,7 +430,7 @@ export function Six({ local, dur }: SceneProps) {
         opacity: card, transform: `translateY(${(1 - easeOut(ip)) * 22}px)` }}>
         <div style={{ position: 'relative', width: 'clamp(90px,11vw,150px)', height: 'clamp(90px,11vw,150px)',
           display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ position: 'absolute', inset: 0, borderRadius: '50%',
+          <div style={{ position: 'absolute', inset: 0, borderRadius: 'var(--r-pill)',
             border: '1px solid var(--hb-edge-bright)',
             boxShadow: `0 0 40px rgba(var(--hb-accent-rgb),0.4), inset 0 0 24px rgba(var(--hb-accent-rgb),0.18)` }} />
           <span style={{ fontFamily: UI, fontWeight: 700, fontSize: 'clamp(40px,6vw,76px)',
@@ -448,7 +449,7 @@ export function Six({ local, dur }: SceneProps) {
       </div>
       <div style={{ display: 'flex', gap: 9, marginTop: 44 }}>
         {SIX_ORDER.map((sid, i) => (
-          <span key={sid} style={{ width: i === idx ? 26 : 8, height: 8, borderRadius: 4,
+          <span key={sid} style={{ width: i === idx ? 26 : 8, height: 8, borderRadius: 'var(--r-xs)',
             background: i === idx ? 'var(--hb-cyan)' : 'var(--hb-line)', transition: 'all .4s' }} />
         ))}
       </div>
@@ -480,8 +481,8 @@ export function Proactivity({ local, dur }: SceneProps) {
                 color: 'var(--hb-cyan)', minWidth: 78 }}>{w[0]}</span>
               <span style={{ fontFamily: MONO, fontSize: 12.5, color: 'var(--hb-text)', flex: 1 }}>{w[1]}</span>
               <span style={{ fontFamily: MONO, fontSize: 10.5, color: 'var(--hb-text-dim)' }}>{w[2]}</span>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#4fa377',
-                boxShadow: '0 0 8px #4fa377' }} />
+              <span style={{ width: 7, height: 7, borderRadius: 'var(--r-pill)', background: tones.green,
+                boxShadow: `0 0 8px ${tones.green}` }} />
             </div>
           )
         })}

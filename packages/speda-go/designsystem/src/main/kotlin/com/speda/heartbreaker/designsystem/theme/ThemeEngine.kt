@@ -21,7 +21,7 @@ object ThemeEngine {
     /** Derive the bright (active) and dim shades from a single accent hex. */
     fun deriveAccents(accent: String): Accents {
         val s = ColorMath.rgbToHsl(ColorMath.hexToRgb(accent)).s
-        val voidColor = if (s == 0.0) "#050505" else "#05070a"
+        val voidColor = if (s == 0.0) ThemeTokens.VOID_GREY else ThemeTokens.BASE_HEX.getValue("--hb-void")
         return Accents(
             accent = accent,
             bright = ColorMath.mixWhite(accent, 0.32),
@@ -44,10 +44,10 @@ object ThemeEngine {
         val dm = ColorMath.hexToRgb(dim)
         val out = LinkedHashMap<String, String>()
 
-        for ((k, hex) in BaseTokens.BASE_HEX) {
+        for ((k, hex) in ThemeTokens.BASE_HEX) {
             out[k] = ColorMath.rgbToHex(ColorMath.rehue(hex, h, sat))
         }
-        for ((k, spec) in BaseTokens.BASE_RGBA) {
+        for ((k, spec) in ThemeTokens.BASE_RGBA) {
             val (hex, alpha) = spec
             val c = ColorMath.rehue(hex, h, sat)
             out[k] = "rgba(${ColorMath.clamp(c.r)}, ${ColorMath.clamp(c.g)}, ${ColorMath.clamp(c.b)}, $alpha)"
@@ -91,8 +91,8 @@ object ThemeEngine {
             line = rgba("--hb-line"),
             lineBright = rgba("--hb-line-bright"),
             // The resting rim is a fixed neutral white, never re-hued — it is
-            // not in the token map at all (see BaseTokens.EDGE).
-            edge = parseRgba(BaseTokens.EDGE),
+            // not in the token map at all (see ThemeTokens.EDGE).
+            edge = parseRgba(ThemeTokens.EDGE),
             edgeBright = rgba("--hb-edge-bright"),
             bgSidebar = rgba("--bg-sidebar"),
             bgHover = rgba("--bg-hover"),
@@ -111,11 +111,11 @@ object ThemeEngine {
             accentMuted = rgba("--accent-muted"),
             bgActive = rgba("--bg-active"),
             // Semantic — fixed on every agent (theme.ts never re-hues these).
-            amber = parseHex(BaseTokens.AMBER),
-            amberBright = parseHex(BaseTokens.AMBER_BRIGHT),
+            amber = Tone.amber,
+            amberBright = Tone.amberBright,
             amberDim = Color(red = 217, green = 156, blue = 68, alpha = 36), // rgba(217,156,68,0.14) → 0.14*255≈36
-            red = parseHex(BaseTokens.RED),
-            green = parseHex(BaseTokens.GREEN),
+            red = Tone.red,
+            green = Tone.green,
         )
     }
 

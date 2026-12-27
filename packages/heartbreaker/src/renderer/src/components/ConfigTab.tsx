@@ -11,6 +11,7 @@ import { Skeleton, SkeletonText, SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
 import { useSettings } from '../store/settings'
 import ConfigPolicies from './ConfigPolicies'
+import { black, fade, tones, white } from '../profile/theme'
 
 /**
  * ConfigTab — the full backend configuration surface: every API key, token,
@@ -125,7 +126,7 @@ export default function ConfigTab({ config, onNavigate }: { config: AppConfig; o
         <Skeleton height={44} />
         <div className="hb-skeleton-group" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {[220, 160, 190].map((w, i) => (
-            <div key={i} style={{ border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', padding: '0.85rem' }}>
+            <div key={i} style={{ border: '1px solid var(--border)', background: white(0.02), padding: '0.85rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', ['--hb-skeleton-delay' as string]: `${i * 0.07}s` }}>
                 <Skeleton width={11} height={11} radius={3} />
                 <Skeleton width={w} height={13} />
@@ -159,7 +160,7 @@ export default function ConfigTab({ config, onNavigate }: { config: AppConfig; o
         placeholder={t.configTab.searchPlaceholder}
         style={{
           width: '100%', background: 'var(--glass-fill)',
-          boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.35)',
+          boxShadow: `inset 0 1px 2px ${black(0.35)}`,
           border: '1px solid var(--hb-edge)', padding: '0.55rem 0.7rem',
           color: 'var(--text-primary)', fontSize: '0.84rem', fontFamily: 'inherit',
           outline: 'none',
@@ -171,7 +172,7 @@ export default function ConfigTab({ config, onNavigate }: { config: AppConfig; o
         const isOpen = !!open[g.id] || !!query
         const groupDirty = g.fields.filter(f => dirtyKeys.includes(f.key)).length
         return (
-          <div key={g.id} style={{ border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)' }}>
+          <div key={g.id} style={{ border: '1px solid var(--border)', background: white(0.02) }}>
             <button
               onClick={() => setOpen(o => ({ ...o, [g.id]: !o[g.id] }))}
               style={{
@@ -195,8 +196,8 @@ export default function ConfigTab({ config, onNavigate }: { config: AppConfig; o
               {groupDirty > 0 && (
                 <span className="glass-round" style={{
                   flexShrink: 0, fontSize: '0.78rem', color: 'var(--hb-amber-bright)',
-                  background: 'rgba(217,156,68,0.1)',
-                  border: '1px solid rgba(217,156,68,0.32)', padding: '2px 10px',
+                  background: fade(tones.amber, 0.1),
+                  border: `1px solid ${fade(tones.amber, 0.32)}`, padding: '2px 10px',
                 }}>
                   {t.configTab.groupEdited(groupDirty)}
                 </span>
@@ -233,9 +234,9 @@ export default function ConfigTab({ config, onNavigate }: { config: AppConfig; o
         position: 'sticky', bottom: '-1.5rem',
         margin: '0 -1.25rem -1.5rem', padding: '0.7rem 1.25rem',
         borderTop: '1px solid var(--hb-line)',
-        background: 'linear-gradient(180deg, transparent, rgba(6,14,20,0.92) 45%)',
+        background: `linear-gradient(180deg, transparent, ${fade(tones.inkWell, 0.92)} 45%)`,
         display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.85rem',
-        backdropFilter: 'blur(4px)',
+        backdropFilter: 'blur(var(--blur-1))',
       }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           {result ? (
@@ -302,7 +303,7 @@ function Field({ f, edit, dirty, revealed, onReveal, onChange, onReset }: {
           className="glass-round"
           style={{
             fontSize: '0.72rem', color: 'var(--hb-amber-bright)',
-            background: 'rgba(217,156,68,0.1)', border: '1px solid rgba(217,156,68,0.28)',
+            background: fade(tones.amber, 0.1), border: `1px solid ${fade(tones.amber, 0.28)}`,
             padding: '1px 9px',
           }}
         >
@@ -324,8 +325,8 @@ function Field({ f, edit, dirty, revealed, onReveal, onChange, onReset }: {
   // the `.hb-settings` scope, which outranks the theme's blanket reset.
   const inputStyle: React.CSSProperties = {
     width: '100%', height: 44,
-    background: 'rgba(255,255,255,0.03)',
-    border: `1px solid ${dirty ? 'rgba(var(--hb-accent-rgb),0.45)' : 'rgba(255,255,255,0.09)'}`,
+    background: white(0.03),
+    border: `1px solid ${dirty ? 'rgba(var(--hb-accent-rgb),0.45)' : white(0.09)}`,
     padding: '0 16px', color: 'var(--hb-text)',
     fontSize: '0.9375rem', fontFamily: f.secret ? MONO : 'var(--font-read)',
     outline: 'none', transition: 'border-color 0.15s',
@@ -367,8 +368,8 @@ function Field({ f, edit, dirty, revealed, onReveal, onChange, onReset }: {
           style={{
             padding: '0 14px', height: 44, flexShrink: 0, cursor: 'pointer',
             fontFamily: 'var(--font-read)', fontSize: '0.845rem',
-            border: '1px solid rgba(255,255,255,0.09)',
-            background: 'rgba(255,255,255,0.03)', color: 'var(--hb-text-dim)',
+            border: `1px solid ${white(0.09)}`,
+            background: white(0.03), color: 'var(--hb-text-dim)',
           }}>
           {revealed ? t.configTab.hide : t.common.show}
         </button>
@@ -400,7 +401,7 @@ function Field({ f, edit, dirty, revealed, onReveal, onChange, onReset }: {
       )}
       {f.secret && f.is_set && !dirty && (
         <button onClick={() => onChange('')} title={t.configTab.clearSecretTitle}
-          style={{ marginTop: 6, border: 'none', background: 'transparent', color: '#e5897c', cursor: 'pointer', fontSize: '0.8125rem' }}>
+          style={{ marginTop: 6, border: 'none', background: 'transparent', color: tones.dangerText, cursor: 'pointer', fontSize: '0.8125rem' }}>
           {t.configTab.clearStored}
         </button>
       )}
@@ -439,7 +440,7 @@ function SourceOfTruthPanel({ config }: { config: AppConfig }) {
 
   if (!loaded) {
     return (
-      <div style={{ border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', padding: '0.85rem' }}>
+      <div style={{ border: '1px solid var(--border)', background: white(0.02), padding: '0.85rem' }}>
         <SkeletonList rows={2} mark={false} />
       </div>
     )
@@ -448,7 +449,7 @@ function SourceOfTruthPanel({ config }: { config: AppConfig }) {
   const fileName = (p: string) => p.replace('/memories/', '')
 
   return (
-    <div style={{ border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)' }}>
+    <div style={{ border: '1px solid var(--border)', background: white(0.02) }}>
       <div style={{ padding: '0.7rem 0.85rem 0.2rem' }}>
         <span style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '0.02em' }}>
           {data.assignable === false ? 'Iacon Catalogue' : 'Agent Source of Truth'}

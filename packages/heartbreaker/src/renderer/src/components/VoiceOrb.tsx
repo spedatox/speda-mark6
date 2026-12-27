@@ -4,6 +4,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { orbBufferSize } from '../lib/orbInteraction'
+import { white } from '../profile/theme'
 
 /**
  * The orb — a real 3D assembly, rebuilt from the reference.
@@ -135,9 +136,9 @@ function dotTexture(): THREE.Texture {
   c.width = c.height = s
   const ctx = c.getContext('2d')!
   const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2)
-  g.addColorStop(0, 'rgba(255,255,255,1)')
-  g.addColorStop(0.35, 'rgba(255,255,255,0.55)')
-  g.addColorStop(1, 'rgba(255,255,255,0)')
+  g.addColorStop(0, white(1))
+  g.addColorStop(0.35, white(0.55))
+  g.addColorStop(1, white(0))
   ctx.fillStyle = g
   ctx.fillRect(0, 0, s, s)
   const tex = new THREE.CanvasTexture(c)

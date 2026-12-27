@@ -4,9 +4,10 @@
 import { useEffect } from 'react'
 import { PARTY_ROSTER, agentColor } from '../lib/agents'
 import AgentMark from './AgentMark'
+import { fade, tones } from '../profile/theme'
 
 const MONO = "var(--font-mono)"
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 /** Roster mark size in the cinematic. This is the hero moment — the marks carry
  *  it, so they're sized off the viewport rather than pinned to a chat-chip px. */
@@ -119,9 +120,9 @@ export default function PartyActivation({ mode, onIgnite, onDone }: {
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       gap: engage ? '2.4rem' : '1.6rem',
       padding: '2rem',
-      background: 'rgba(3, 7, 10, 0.9)',
-      backdropFilter: 'blur(24px) saturate(130%)',
-      WebkitBackdropFilter: 'blur(24px) saturate(130%)',
+      background: fade(tones.inkNight, 0.9),
+      backdropFilter: 'blur(var(--blur-9)) saturate(130%)',
+      WebkitBackdropFilter: 'blur(var(--blur-9)) saturate(130%)',
       overflow: 'hidden',
       animation: engage
         ? 'hbHppIn 0.22s ease both, hbHppOut 0.6s ease 2.95s both'
@@ -135,7 +136,7 @@ export default function PartyActivation({ mode, onIgnite, onDone }: {
           <div className="hb-round" style={{
             position: 'absolute', width: 280, height: 280,
             border: '1px solid var(--hb-amber-bright)',
-            boxShadow: '0 0 40px rgba(242, 183, 92, 0.35), inset 0 0 24px rgba(242, 183, 92, 0.15)',
+            boxShadow: `0 0 40px ${fade(tones.amberBright, 0.35)}, inset 0 0 24px ${fade(tones.amberBright, 0.15)}`,
             animation: 'hbHppWave 1s ease-out 2.55s both',
             pointerEvents: 'none',
           }} />
@@ -176,9 +177,9 @@ export default function PartyActivation({ mode, onIgnite, onDone }: {
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
               padding: '0.28rem 0.8rem',
-              border: '1px solid rgba(242, 183, 92, 0.5)',
-              background: 'rgba(242, 183, 92, 0.08)',
-              borderRadius: 999,
+              border: `1px solid ${fade(tones.amberBright, 0.5)}`,
+              background: fade(tones.amberBright, 0.08),
+              borderRadius: 'var(--r-pill)',
               fontFamily: MONO, fontSize: '0.56rem', letterSpacing: '0.24em',
               color: 'var(--hb-amber-bright)', textTransform: 'uppercase',
               animation: 'hbHppSub 0.4s ease 0.95s both',
@@ -243,7 +244,7 @@ export default function PartyActivation({ mode, onIgnite, onDone }: {
           </span>
           <p style={{
             fontFamily: MONO, fontSize: '0.64rem', letterSpacing: '0.26em',
-            color: '#e8a196', textTransform: 'uppercase',
+            color: tones.dangerParty, textTransform: 'uppercase',
             animation: 'hbHppSub 0.3s ease 0.25s both',
           }}>
             {'// STAND DOWN — ALL UNITS RETURNING TO STATION'}

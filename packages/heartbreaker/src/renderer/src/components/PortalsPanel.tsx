@@ -40,6 +40,7 @@ import { PillBtn, ServiceRow, Switch, fieldStyle } from './settingsUI'
 import { Skeleton, SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
 import type { Dict } from '../lib/i18n/en'
+import { tones, white } from '../profile/theme'
 
 const EMPTY = {
   name: '', label: '', login_url: '', home_url: '', username: '', password: '',
@@ -186,7 +187,7 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
       ) : (
         <p style={{
           fontSize: '0.8125rem', lineHeight: 1.55, margin: '0 0 14px',
-          color: browser.status === 'ok' ? 'var(--hb-text-faint)' : '#e5b07c',
+          color: browser.status === 'ok' ? 'var(--hb-text-faint)' : tones.amberSoft,
         }}>
           {browser.status === 'ok'
             ? t.portalsPanel.browserOnline
@@ -233,7 +234,7 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
       )}
 
       {msg && !open && (
-        <p style={{ fontSize: '0.845rem', color: msg.ok ? '#8fdcb3' : '#e5897c', margin: '12px 0 0', lineHeight: 1.5 }}>
+        <p style={{ fontSize: '0.845rem', color: msg.ok ? tones.greenText : tones.dangerText, margin: '12px 0 0', lineHeight: 1.5 }}>
           {msg.text}
         </p>
       )}
@@ -241,7 +242,7 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
       {open && (
         <div className="hb-tile" style={{
           marginTop: 14, padding: 18, display: 'flex', flexDirection: 'column', gap: 14,
-          background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.09)',
+          background: white(0.03), border: `1px solid ${white(0.09)}`,
         }}>
           <div style={{ fontSize: '0.9375rem', color: 'var(--hb-text)' }}>
             {editing ? t.portalsPanel.editPortal(editing) : t.portalsPanel.newPortal}
@@ -379,7 +380,7 @@ export default function PortalsPanel({ config }: { config: AppConfig }) {
           )}
 
           {msg && (
-            <p style={{ fontSize: '0.845rem', color: msg.ok ? '#8fdcb3' : '#e5897c', margin: 0, lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.845rem', color: msg.ok ? tones.greenText : tones.dangerText, margin: 0, lineHeight: 1.5 }}>
               {msg.text}
             </p>
           )}

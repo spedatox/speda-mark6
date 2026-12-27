@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AppConfig } from '../lib/types'
 import { authHeaders } from '../lib/api'
 import { SkeletonList } from './Skeleton'
+import { black, tones, white } from '../profile/theme'
 
 interface Props {
   config: AppConfig
@@ -126,23 +127,23 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
     <div style={{
       position: 'fixed', inset: 0, zIndex: 1000,
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: 'rgba(0,0,0,0.55)',
-      backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)',
+      background: black(0.55),
+      backdropFilter: 'blur(var(--blur-2))', WebkitBackdropFilter: 'blur(var(--blur-2))',
     }}>
       <div style={{
         width: 420, maxWidth: '92vw', maxHeight: '70vh',
-        background: 'var(--hb-surface, #0d1117)',
-        border: '1px solid var(--hb-border, rgba(255,255,255,0.08))',
-        borderRadius: 10,
+        background: tones.inkPanel,
+        border: `1px solid ${white(0.08)}`,
+        borderRadius: 'var(--r-xs)',
         display: 'flex', flexDirection: 'column',
-        boxShadow: '0 0 40px rgba(0,0,0,0.5)',
+        boxShadow: `0 0 40px ${black(0.5)}`,
       }}>
         {/* Title bar */}
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '0.7rem 0.9rem',
-          borderBottom: '1px solid var(--hb-border, rgba(255,255,255,0.06))',
-          fontFamily: "'Rajdhani', sans-serif",
+          borderBottom: `1px solid ${white(0.06)}`,
+          fontFamily: 'var(--font-ui)',
           fontSize: '0.78rem', fontWeight: 700, letterSpacing: '0.16em',
           textTransform: 'uppercase',
         }}>
@@ -157,7 +158,7 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
         <div style={{
           display: 'flex', alignItems: 'center', gap: '0.25rem',
           padding: '0.4rem 0.9rem', overflow: 'hidden',
-          borderBottom: '1px solid var(--hb-border, rgba(255,255,255,0.04))',
+          borderBottom: `1px solid ${white(0.04)}`,
         }}>
           {crumbs.map((c, i) => (
             <span key={c.target} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
@@ -167,8 +168,8 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
               <button
                 onClick={() => setPath(c.target)}
                 style={{
-                  border: 'none', background: i === crumbs.length - 1 ? 'rgba(255,255,255,0.06)' : 'transparent',
-                  cursor: 'pointer', padding: '0.15rem 0.35rem', borderRadius: 4,
+                  border: 'none', background: i === crumbs.length - 1 ? white(0.06) : 'transparent',
+                  cursor: 'pointer', padding: '0.15rem 0.35rem', borderRadius: 'var(--r-xs)',
                   fontFamily: 'var(--font-mono)', fontSize: '0.62rem', letterSpacing: '0.04em',
                   color: i === crumbs.length - 1 ? 'var(--hb-text)' : 'var(--hb-text-dim)',
                   whiteSpace: 'nowrap',
@@ -201,9 +202,9 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
               <button
                 onClick={() => fetchDirs(path)}
                 style={{
-                  marginTop: '0.6rem', border: '1px solid var(--hb-border)',
+                  marginTop: '0.6rem', border: '1px solid var(--hb-edge)',
                   background: 'transparent', cursor: 'pointer',
-                  padding: '0.2rem 0.6rem', borderRadius: 4,
+                  padding: '0.2rem 0.6rem', borderRadius: 'var(--r-xs)',
                   fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
                   color: 'var(--hb-text-dim)',
                 }}
@@ -251,7 +252,7 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
                     color: 'var(--hb-text)',
                     textAlign: 'left',
                   }}
-                  onMouseEnter={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.04)')}
+                  onMouseEnter={e => (e.currentTarget.style.background = white(0.04))}
                   onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -272,7 +273,7 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
           <div style={{
             display: 'flex', flexDirection: 'column', gap: '0.4rem',
             padding: '0.55rem 0.9rem',
-            borderTop: '1px solid var(--hb-border, rgba(255,255,255,0.06))',
+            borderTop: `1px solid ${white(0.06)}`,
           }}>
             <div style={{ display: 'flex', gap: '0.4rem' }}>
               <input
@@ -283,9 +284,9 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
                 placeholder="New workspace folder"
                 maxLength={100}
                 style={{
-                  flex: 1, minWidth: 0, borderRadius: 5,
-                  border: '1px solid var(--hb-border)',
-                  background: 'rgba(255,255,255,0.04)',
+                  flex: 1, minWidth: 0, borderRadius: 'var(--r-xs)',
+                  border: '1px solid var(--hb-edge)',
+                  background: white(0.04),
                   color: 'var(--hb-text)', padding: '0.3rem 0.5rem',
                   fontFamily: 'var(--font-mono)', fontSize: '0.64rem',
                 }}
@@ -294,10 +295,10 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
                 onClick={() => void createAndSelect()}
                 disabled={!folderName.trim() || creating}
                 style={{
-                  border: 'none', borderRadius: 5, padding: '0.3rem 0.65rem',
-                  background: 'var(--hb-cyan)', color: '#000',
+                  border: 'none', borderRadius: 'var(--r-xs)', padding: '0.3rem 0.65rem',
+                  background: 'var(--hb-cyan)', color: tones.black,
                   cursor: creating ? 'wait' : 'pointer',
-                  fontFamily: "'Rajdhani', sans-serif", fontSize: '0.62rem',
+                  fontFamily: 'var(--font-ui)', fontSize: '0.62rem',
                   fontWeight: 700, letterSpacing: '0.06em',
                   opacity: !folderName.trim() || creating ? 0.5 : 1,
                 }}
@@ -320,7 +321,7 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '0.55rem 0.9rem',
-          borderTop: '1px solid var(--hb-border, rgba(255,255,255,0.06))',
+          borderTop: `1px solid ${white(0.06)}`,
         }}>
           <span style={{
             fontFamily: 'var(--font-mono)', fontSize: '0.58rem',
@@ -338,9 +339,9 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
                   setCreateError(null)
                 }}
                 style={{
-                  border: '1px solid var(--hb-border)', background: 'transparent',
-                  cursor: 'pointer', padding: '0.25rem 0.7rem', borderRadius: 5,
-                  fontFamily: "'Rajdhani', sans-serif", fontSize: '0.64rem',
+                  border: '1px solid var(--hb-edge)', background: 'transparent',
+                  cursor: 'pointer', padding: '0.25rem 0.7rem', borderRadius: 'var(--r-xs)',
+                  fontFamily: 'var(--font-ui)', fontSize: '0.64rem',
                   fontWeight: 600, letterSpacing: '0.08em',
                   color: 'var(--hb-cyan)',
                 }}
@@ -351,9 +352,9 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
             <button
               onClick={onClose}
               style={{
-                border: '1px solid var(--hb-border)', background: 'transparent',
-                cursor: 'pointer', padding: '0.25rem 0.7rem', borderRadius: 5,
-                fontFamily: "'Rajdhani', sans-serif", fontSize: '0.64rem',
+                border: '1px solid var(--hb-edge)', background: 'transparent',
+                cursor: 'pointer', padding: '0.25rem 0.7rem', borderRadius: 'var(--r-xs)',
+                fontFamily: 'var(--font-ui)', fontSize: '0.64rem',
                 fontWeight: 600, letterSpacing: '0.08em',
                 color: 'var(--hb-text-dim)',
               }}
@@ -364,10 +365,10 @@ export default function HisarBrowser({ config, current, onSelect, onClose }: Pro
               onClick={selectThis}
               style={{
                 border: 'none', background: 'var(--hb-cyan)',
-                cursor: 'pointer', padding: '0.25rem 0.9rem', borderRadius: 5,
-                fontFamily: "'Rajdhani', sans-serif", fontSize: '0.64rem',
+                cursor: 'pointer', padding: '0.25rem 0.9rem', borderRadius: 'var(--r-xs)',
+                fontFamily: 'var(--font-ui)', fontSize: '0.64rem',
                 fontWeight: 700, letterSpacing: '0.08em',
-                color: '#000',
+                color: tones.black,
               }}
             >
               Select {path === '/' ? 'Vault' : path.split('/').pop()}

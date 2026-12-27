@@ -17,7 +17,8 @@ function compile(file, modules = {}) {
   return exports
 }
 const fields = compile('lib/policyFields.ts')
-const PolicyField = compile('components/PolicyField.tsx', { '../lib/policyFields': fields, './settingsUI': compile('components/settingsUI.tsx') }).default
+const theme = compile('profile/theme.ts')
+const PolicyField = compile('components/PolicyField.tsx', { '../profile/theme': theme, '../lib/policyFields': fields, './settingsUI': compile('components/settingsUI.tsx', { '../profile/theme': theme }) }).default
 const schema = { type: 'object', properties: {
   paused: { type: 'boolean' },
   run: { $ref: '#/$defs/Run' },
@@ -31,7 +32,7 @@ async function mount(locale = 'en', initialPolicy = base) {
   let policies = [copy(initialPolicy)], failure = false, loadFailure = false
   const saves = []
   const component = compile('components/ConfigPolicies.tsx', {
-    '../lib/policyFields': fields, './PolicyField': { default: PolicyField }, './settingsUI': compile('components/settingsUI.tsx'),
+    '../lib/policyFields': fields, './PolicyField': { default: PolicyField }, './settingsUI': compile('components/settingsUI.tsx', { '../profile/theme': theme }),
     '../store/settings': { useSettings: () => ({ settings: { locale } }) },
     '../lib/api': {
       getConfigPolicies: async () => { if (loadFailure) throw Error('offline'); return copy(policies) },

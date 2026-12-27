@@ -8,10 +8,7 @@ import { SettingsContext, useSettingsProvider, useSettings } from './store/setti
 import { ProfileContext } from './components/Sidebar'
 import DEFAULT_PROFILE from './profile'
 import { BRANDS } from './profile/brands'
-import {
-  applyTheme, morphTheme, deriveAccents,
-  startPartyCycle, stopPartyCycle, isPartyCycling,
-} from './profile/theme'
+import { applyTheme, morphTheme, deriveAccents, startPartyCycle, stopPartyCycle, isPartyCycling, black, fade, tones } from './profile/theme'
 import { WARROOM_PROFILE } from './profile/warroom'
 import type { AppProfile } from './profile/types'
 import Layout from './components/Layout'
@@ -40,11 +37,11 @@ function LockdownStrip({ until }: { until: number | null }) {
       position: 'fixed', top: 0, left: 0, right: 0, zIndex: 9500,
       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
       height: 26, pointerEvents: 'none',
-      background: 'linear-gradient(180deg, rgba(232,86,74,0.9), rgba(232,86,74,0.55))',
-      borderBottom: '1px solid rgba(232,86,74,0.9)',
+      background: `linear-gradient(180deg, ${fade(tones.lockdown, 0.9)}, ${fade(tones.lockdown, 0.55)})`,
+      borderBottom: `1px solid ${fade(tones.lockdown, 0.9)}`,
       fontFamily: 'var(--font-mono)', fontSize: '0.58rem',
-      letterSpacing: '0.28em', textTransform: 'uppercase', color: '#fff',
-      textShadow: '0 1px 2px rgba(0,0,0,0.5)',
+      letterSpacing: '0.28em', textTransform: 'uppercase', color: tones.white,
+      textShadow: `0 1px 2px ${black(0.5)}`,
     }}>
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
         <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />

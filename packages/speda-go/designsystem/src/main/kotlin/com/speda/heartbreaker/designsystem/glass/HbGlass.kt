@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.composed
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -199,9 +200,9 @@ private fun Modifier.hbGlassInternal(
 
             val stroke = Stroke(width = one)
             val rimLight = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = topSpecular),
-                0.5f to Color.White.copy(alpha = topSpecular * 0.18f),
-                1f to Color.White.copy(alpha = bottomRim),
+                0f to Tone.white.copy(alpha = topSpecular),
+                0.5f to Tone.white.copy(alpha = topSpecular * 0.18f),
+                1f to Tone.white.copy(alpha = bottomRim),
             )
             onDrawWithContent {
                 drawContent()
@@ -209,7 +210,7 @@ private fun Modifier.hbGlassInternal(
                 drawRoundRect(brush = rimLight, cornerRadius = CornerRadius(r, r), style = stroke)
             // Inner glass glow — a faint inset white stroke (`inset 0 0 2px white .05`).
             drawRoundRect(
-                color = Color.White.copy(alpha = GlassLight.INNER_GLOW),
+                color = Tone.white.copy(alpha = GlassLight.INNER_GLOW),
                 topLeft = Offset(one, one),
                 size = Size(size.width - one * 2, size.height - one * 2),
                 cornerRadius = CornerRadius((r - one).coerceAtLeast(0f), (r - one).coerceAtLeast(0f)),

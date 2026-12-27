@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AircraftSpec
 import com.speda.heartbreaker.domain.looksIncomplete
@@ -71,7 +72,7 @@ import org.maplibre.android.geometry.LatLng as MlLatLng
  */
 val LocalAircraftResolver = compositionLocalOf<suspend (String) -> AircraftSpec?> { { null } }
 
-private val EmergencyRed = Color(0xFFE0533D)
+private val EmergencyRed = Tone.emergency
 
 private val EMERGENCY_SQUAWKS = setOf("7500", "7600", "7700")
 
@@ -164,7 +165,7 @@ private fun AircraftCard(
             .fillMaxWidth()
             .padding(vertical = 12.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF060E16).copy(alpha = 0.6f))
+            .background(Tone.mapPanel.copy(alpha = 0.6f))
             .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
     ) {
         AircraftHeader(spec, stale, emergency, paused, onToggle, palette)
@@ -210,7 +211,7 @@ private fun AircraftHeader(
         val title = spec.tail + (spec.callsign?.let { " · $it" } ?: "")
         BasicText(
             AnnotatedString(title),
-            style = HbType.readout.copy(fontSize = 12.5.sp, letterSpacing = 0.16.em, color = Color.White),
+            style = HbType.readout.copy(fontSize = 12.5.sp, letterSpacing = 0.16.em, color = Tone.white),
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BasicText(
@@ -232,7 +233,7 @@ private fun LiveToggle(paused: Boolean, onToggle: () -> Unit, palette: HbPalette
     Row(
         Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (paused) Color.White.copy(alpha = 0.06f) else palette.accent.copy(alpha = 0.16f))
+            .background(if (paused) Tone.white.copy(alpha = 0.06f) else palette.accent.copy(alpha = 0.16f))
             .border(
                 1.dp,
                 if (paused) palette.edge else palette.accent.copy(alpha = 0.4f),

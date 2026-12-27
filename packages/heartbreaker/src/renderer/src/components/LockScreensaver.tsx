@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import AgentMark from './AgentMark'
+import { fade, tones } from '../profile/theme'
 
 /**
  * The lock screen's screensaver — the roster, one agent at a time.
@@ -120,10 +121,10 @@ export function AgentCard({ agent, animate = true }: {
             dotless-i casing rules would render ATOMİX / SENTİNEL. */}
         <span lang="en" style={{
           display: 'flex', alignItems: 'baseline', gap: '0.7rem',
-          fontFamily: "'Rajdhani', sans-serif", fontWeight: 700, lineHeight: 1,
+          fontFamily: 'var(--font-ui)', fontWeight: 700, lineHeight: 1,
           fontSize: 'clamp(2.6rem, 7.6vw, 6.2rem)',
           letterSpacing: '0.14em', textTransform: 'uppercase',
-          color: '#fff', textShadow: `0 0 34px ${accent}aa`,
+          color: tones.white, textShadow: `0 0 34px ${accent}aa`,
           whiteSpace: 'nowrap',
         }}>
           {/* Every letter is in the DOM from the first frame and arrives
@@ -212,7 +213,7 @@ export default function LockScreensaver({ agents, dwellMs, lockedLabel }: {
   return (
     <div style={{
       position: 'absolute', inset: 0, overflow: 'hidden',
-      background: '#04070a',
+      background: tones.inkNight,
       display: 'flex', flexDirection: 'column',
       alignItems: 'center', justifyContent: 'center',
     }}>
@@ -253,10 +254,10 @@ export default function LockScreensaver({ agents, dwellMs, lockedLabel }: {
           display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem',
         }}>
           <span style={{
-            fontFamily: "'Rajdhani', sans-serif", fontWeight: 300, lineHeight: 1,
+            fontFamily: 'var(--font-ui)', fontWeight: 300, lineHeight: 1,
             fontSize: 'clamp(2.8rem, 7.4vw, 5.4rem)',
             letterSpacing: '0.16em', paddingLeft: '0.16em',
-            color: 'rgba(219, 230, 236, 0.82)',
+            color: fade(tones.clock, 0.82),
           }}>
             {two(clock.getHours())}:{two(clock.getMinutes())}
           </span>

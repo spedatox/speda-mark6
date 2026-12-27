@@ -77,7 +77,7 @@ export default function ThinkingLevelSlider({
         style={{
           height: 30, padding: '0 0.55rem', display: 'flex', alignItems: 'center', gap: '0.35rem',
           color: supported ? tint : 'var(--hb-icon-dim)', cursor: supported ? 'pointer' : 'not-allowed',
-          fontFamily: "'Rajdhani',sans-serif", fontSize: '0.65rem', fontWeight: 700,
+          fontFamily: 'var(--font-ui)', fontSize: '0.65rem', fontWeight: 700,
           letterSpacing: '0.1em', textTransform: 'uppercase', whiteSpace: 'nowrap',
         }}
       >
@@ -121,7 +121,7 @@ export default function ThinkingLevelSlider({
         </div>
       </div>
       <span style={{
-        fontFamily: "'Rajdhani',sans-serif", fontSize: compact ? '0.62rem' : '0.68rem',
+        fontFamily: 'var(--font-ui)', fontSize: compact ? '0.62rem' : '0.68rem',
         fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase',
         color: supported ? tint : 'var(--hb-icon-dim)',
         minWidth: compact ? 30 : 38, userSelect: 'none',

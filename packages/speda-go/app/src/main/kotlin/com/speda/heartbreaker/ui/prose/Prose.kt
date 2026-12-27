@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.domain.boardKindOf
 import com.speda.heartbreaker.domain.boardTitle
 import com.speda.heartbreaker.domain.markdownImage
@@ -375,10 +376,10 @@ private data class HeadSpec(
 @Composable
 private fun HeadingPlate(node: Heading, palette: HbPalette) {
     val s = when (node.level) {
-        1 -> HeadSpec(32.dp, 10.dp, 0.12f, 2.dp, 1f, 24.sp, FontWeight.ExtraBold, 0.14.em, Color.White, 26.dp, 10.dp, 0.90f)
-        2 -> HeadSpec(30.dp, 9.dp, 0.10f, 3.dp, 1f, 21.sp, FontWeight.ExtraBold, 0.04.em, Color.White, 24.dp, 8.dp, 0.88f)
-        3 -> HeadSpec(26.dp, 8.dp, 0.07f, 2.dp, 0.6f, 18.sp, FontWeight.ExtraBold, 0.04.em, Color(0xFFDCEDF3), 19.dp, 6.dp, 0.88f)
-        else -> HeadSpec(24.dp, 7.dp, 0.05f, 2.dp, 0.4f, 16.sp, FontWeight.Bold, 0.04.em, Color(0xFF9BBAC5), 16.dp, 5.dp, 0.88f)
+        1 -> HeadSpec(32.dp, 10.dp, 0.12f, 2.dp, 1f, 24.sp, FontWeight.ExtraBold, 0.14.em, Tone.white, 26.dp, 10.dp, 0.90f)
+        2 -> HeadSpec(30.dp, 9.dp, 0.10f, 3.dp, 1f, 21.sp, FontWeight.ExtraBold, 0.04.em, Tone.white, 24.dp, 8.dp, 0.88f)
+        3 -> HeadSpec(26.dp, 8.dp, 0.07f, 2.dp, 0.6f, 18.sp, FontWeight.ExtraBold, 0.04.em, Tone.textFrost, 19.dp, 6.dp, 0.88f)
+        else -> HeadSpec(24.dp, 7.dp, 0.05f, 2.dp, 0.4f, 16.sp, FontWeight.Bold, 0.04.em, Tone.textMinor, 16.dp, 5.dp, 0.88f)
     }
 
     // "MAIN_SUB" → main in white, _SUB in the accent. Only when the heading is a
@@ -537,9 +538,9 @@ private fun Hr() {
                         1f to Color.Transparent,
                     )
                 }
-                drawRect(fade(Color.White.copy(alpha = 0.16f)), Offset.Zero, Size(size.width, 1.dp.toPx()))
+                drawRect(fade(Tone.white.copy(alpha = 0.16f)), Offset.Zero, Size(size.width, 1.dp.toPx()))
                 drawRect(
-                    fade(Color.Black.copy(alpha = 0.35f)),
+                    fade(Tone.black.copy(alpha = 0.35f)),
                     Offset(0f, 1.dp.toPx()),
                     Size(size.width, 1.dp.toPx()),
                 )
@@ -722,7 +723,7 @@ private fun CellPlate(
                 if (!lastRow) drawRect(rule, Offset(0f, size.height - px), Size(size.width, px))
                 // th — box-shadow: inset 0 1px 0 0 rgba(255,255,255,0.12)
                 if (headLight) {
-                    drawRect(Color.White.copy(alpha = 0.12f), Offset.Zero, Size(size.width, px))
+                    drawRect(Tone.white.copy(alpha = 0.12f), Offset.Zero, Size(size.width, px))
                 }
             },
     )
@@ -733,7 +734,7 @@ private fun CellText(cell: TableCell?, palette: HbPalette, header: Boolean) {
     Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
         if (cell != null) {
             val base = if (header) {
-                HbType.headerBar.copy(fontSize = 10.sp, letterSpacing = 0.14.em, color = Color(0xFFCFE7EE))
+                HbType.headerBar.copy(fontSize = 10.sp, letterSpacing = 0.14.em, color = Tone.textCode)
             } else {
                 ProseBase.merge(TextStyle(color = palette.textDim, fontSize = 13.sp))
             }
@@ -773,7 +774,7 @@ private fun AnnotatedString.Builder.appendInlineRun(first: Node?, end: Node?, pa
             // private-use glyph.
             is MdText -> append(MathExtract.restore(n.literal, math))
             // strong → white
-            is StrongEmphasis -> withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+            is StrongEmphasis -> withStyle(SpanStyle(color = Tone.white, fontWeight = FontWeight.Bold)) {
                 appendInlines(n, palette, math)
             }
             // em → amber, and NOT italic (the CSS kills font-style)

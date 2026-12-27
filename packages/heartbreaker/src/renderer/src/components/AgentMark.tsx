@@ -19,6 +19,7 @@
 import { useId } from 'react'
 import { AGENT_MARKS } from '../lib/agentMarks'
 import { agentColor, monogram } from '../lib/agents'
+import { tones } from '../profile/theme'
 
 type Finish = 'flat' | 'glass' | 'etched'
 
@@ -93,17 +94,17 @@ export default function AgentMark({
       <defs>
         <clipPath id={`${uid}-clip`}><path d={d} fillRule={fillRule} /></clipPath>
         <linearGradient id={`${uid}-sheen`} x1="0.08" y1="0" x2="0.62" y2="1">
-          <stop offset="0" stopColor="#fff" stopOpacity={0.62} />
-          <stop offset="0.42" stopColor="#fff" stopOpacity={0.1} />
-          <stop offset="1" stopColor="#fff" stopOpacity={0} />
+          <stop offset="0" stopColor={tones.white} stopOpacity={0.62} />
+          <stop offset="0.42" stopColor={tones.white} stopOpacity={0.1} />
+          <stop offset="1" stopColor={tones.white} stopOpacity={0} />
         </linearGradient>
         <radialGradient id={`${uid}-bloom`} cx="0.28" cy="0.2" r="0.8">
-          <stop offset="0" stopColor="#fff" stopOpacity={0.42} />
-          <stop offset="1" stopColor="#fff" stopOpacity={0} />
+          <stop offset="0" stopColor={tones.white} stopOpacity={0.42} />
+          <stop offset="1" stopColor={tones.white} stopOpacity={0} />
         </radialGradient>
         <filter id={`${uid}-lift`} x="-35%" y="-35%" width="170%" height="170%">
           <feDropShadow dx="0" dy="1.6" stdDeviation="2.4"
-                        floodColor="#000" floodOpacity={0.36} />
+                        floodColor={tones.black} floodOpacity={0.36} />
           <feDropShadow dx="0" dy="0" stdDeviation="4"
                         floodColor={accent} floodOpacity={0.45} />
         </filter>
@@ -117,7 +118,7 @@ export default function AgentMark({
         {/* Optimus's trace carries far more subpaths than the abstract marks —
             stroking every one of them turns the lit rim into contour clutter. */}
         {agentId !== 'optimus' && (
-          <path d={d} fill="none" stroke="#fff" strokeOpacity={0.38}
+          <path d={d} fill="none" stroke={tones.white} strokeOpacity={0.38}
                 strokeWidth={0.9} strokeLinejoin="round" />
         )}
       </g>

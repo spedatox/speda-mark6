@@ -30,6 +30,7 @@ import type { AppConfig } from '../lib/types'
 import { PillBtn, ServiceRow, Switch, fieldStyle } from './settingsUI'
 import { SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
+import { tones, white } from '../profile/theme'
 
 /** One key/value pair as the editor holds it — an array, not an object, so a
  *  half-typed key doesn't collapse two rows into one while you type. */
@@ -170,7 +171,7 @@ export default function McpServersPanel({ config }: { config: AppConfig }) {
         {loaded && servers.map(s => (
           <ServiceRow
             key={s.name}
-            tint={s.connected ? '#5cc98f' : undefined}
+            tint={s.connected ? tones.greenOn : undefined}
             icon={<ServerIcon />}
             name={s.name}
             desc={
@@ -204,7 +205,7 @@ export default function McpServersPanel({ config }: { config: AppConfig }) {
       {open && (
         <div className="hb-tile" style={{
           marginTop: 14, padding: 18, display: 'flex', flexDirection: 'column', gap: 14,
-          background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.09)',
+          background: white(0.03), border: `1px solid ${white(0.09)}`,
         }}>
           <div style={{ fontSize: '0.9375rem', color: 'var(--hb-text)' }}>
             {editing ? t.mcpServersPanel.editServer(editing) : t.mcpServersPanel.newServer}
@@ -234,7 +235,7 @@ export default function McpServersPanel({ config }: { config: AppConfig }) {
             </div>
           </div>
           {nameTaken && (
-            <p style={{ fontSize: '0.8125rem', color: '#e5897c', margin: 0 }}>
+            <p style={{ fontSize: '0.8125rem', color: tones.dangerText, margin: 0 }}>
               {t.mcpServersPanel.nameTaken(draft.name)}
             </p>
           )}
@@ -296,7 +297,7 @@ export default function McpServersPanel({ config }: { config: AppConfig }) {
           </div>
 
           {msg && (
-            <p style={{ fontSize: '0.845rem', color: msg.ok ? '#8fdcb3' : '#e5897c', margin: 0, lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.845rem', color: msg.ok ? tones.greenText : tones.dangerText, margin: 0, lineHeight: 1.5 }}>
               {msg.text}
             </p>
           )}

@@ -20,7 +20,7 @@ export function TurnError({ error, onRetry, retryLabel = 'Try again', style }: {
         minWidth: 0, userSelect: 'text',
       }}>
         <span aria-hidden="true" style={{
-          width: 6, height: 6, flex: '0 0 6px', borderRadius: '50%', background: 'var(--hb-red)',
+          width: 6, height: 6, flex: '0 0 6px', borderRadius: 'var(--r-pill)', background: 'var(--hb-red)',
           alignSelf: 'flex-start', marginTop: '0.47em',
         }} />
         <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{error}</span>

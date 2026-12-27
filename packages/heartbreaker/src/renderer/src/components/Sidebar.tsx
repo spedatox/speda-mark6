@@ -13,6 +13,7 @@ import { hasMark } from '../lib/agentMarks'
 import AgentMark from './AgentMark'
 import { SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
+import { black, fade, tones, white } from '../profile/theme'
 
 const ProfileContext = createContext<AppProfile | null>(null)
 export const useProfile = () => useContext(ProfileContext)!
@@ -143,7 +144,7 @@ function SessionItem({ session, active, onSelect, config, running }: {
             borderLeft: '2px solid var(--hb-cyan)',
             color: 'var(--hb-text)',
             fontSize: '0.855rem',
-            fontFamily: "'SamsungOne','Inter',sans-serif",
+            fontFamily: 'var(--font-chat)',
             outline: 'none',
             userSelect: 'text',
           }}
@@ -161,7 +162,7 @@ function SessionItem({ session, active, onSelect, config, running }: {
             color: active ? 'var(--hb-text)' : hover ? 'var(--hb-text)' : 'var(--hb-text-dim)',
             cursor: 'pointer',
             fontSize: '0.905rem',
-            fontFamily: "'SamsungOne','Inter',sans-serif",
+            fontFamily: 'var(--font-chat)',
             fontWeight: active ? 500 : 400,
             lineHeight: 1.45,
             textAlign: 'left',
@@ -202,7 +203,7 @@ function SessionItem({ session, active, onSelect, config, running }: {
           title={t.sidebar.turnRunning}
           style={{
             position: 'absolute', right: '0.7rem', top: '50%', transform: 'translateY(-50%)',
-            width: 7, height: 7, borderRadius: '50%',
+            width: 7, height: 7, borderRadius: 'var(--r-pill)',
             background: 'var(--hb-cyan-bright)',
             boxShadow: '0 0 6px var(--hb-cyan-bright)',
             animation: 'hbBlink 1.4s ease-in-out infinite',
@@ -228,7 +229,7 @@ function SessionItem({ session, active, onSelect, config, running }: {
               <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
             </svg>
           </ActionIcon>
-          <ActionIcon title={t.sidebar.delete} onClick={handleDelete} hoverColor="#c84a3a">
+          <ActionIcon title={t.sidebar.delete} onClick={handleDelete} hoverColor={tones.red}>
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <polyline points="3 6 5 6 21 6"/>
               <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -275,7 +276,7 @@ function GroupLabel({ label }: { label: string }) {
   // The deck's labels are plain caps and get out of the way.
   return (
     <div style={{
-      fontFamily: "'Rajdhani', sans-serif",
+      fontFamily: 'var(--font-ui)',
       fontSize: '0.75rem',
       fontWeight: 600,
       letterSpacing: '0.18em',
@@ -330,7 +331,7 @@ function ProjectsNav({ config, active, onOpen }: {
           display: 'flex', alignItems: 'center', gap: '0.6rem',
           cursor: 'pointer', textAlign: 'left',
           color: active || hover ? 'var(--hb-text)' : 'var(--hb-text-dim)',
-          fontFamily: "'SamsungOne','Inter',sans-serif",
+          fontFamily: 'var(--font-chat)',
           fontSize: '0.885rem', fontWeight: active ? 500 : 400,
         }}
       >
@@ -352,7 +353,7 @@ function ProjectsNav({ config, active, onOpen }: {
             display: 'flex', alignItems: 'center', gap: '0.45rem',
             cursor: 'pointer', textAlign: 'left',
             color: 'var(--hb-text-dim)',
-            fontFamily: "'SamsungOne','Inter',sans-serif", fontSize: '0.82rem',
+            fontFamily: 'var(--font-chat)', fontSize: '0.82rem',
           }}
         >
           <span style={{ flexShrink: 0, fontSize: '0.8rem', lineHeight: 1 }}>{p.icon || '·'}</span>
@@ -386,7 +387,7 @@ function NewChatBtn({ onClick }: { onClick: () => void }) {
         display: 'flex', alignItems: 'center', gap: '0.65rem',
         border: `1px solid rgba(var(--hb-accent-rgb), ${hover ? 0.44 : 0.28})`,
         background: `linear-gradient(160deg, rgba(var(--hb-accent-rgb),${hover ? 0.24 : 0.16}), rgba(var(--hb-accent-rgb),0.05))`,
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+        boxShadow: `inset 0 1px 0 ${white(0.14)}`,
         color: 'var(--hb-text)',
         cursor: 'pointer',
         transition: 'background 0.15s, border-color 0.15s',
@@ -463,7 +464,7 @@ function SettingsPopup({ onSettings, onClose }: { onSettings: () => void; onClos
       backdropFilter: 'var(--hb-holo-blur)',
       WebkitBackdropFilter: 'var(--hb-holo-blur)',
       border: '1px solid var(--hb-edge)',
-      boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.15)',
+      boxShadow: `inset 0 1px 0 0 ${white(0.15)}`,
       animation: 'dropDown 0.12s ease',
       zIndex: 50,
       overflow: 'hidden',
@@ -492,7 +493,7 @@ function PopupItem({ icon, label, onClick }: { icon: React.ReactNode; label: str
         borderLeft: hover ? '2px solid var(--hb-cyan)' : '2px solid transparent',
         color: hover ? 'var(--hb-text)' : 'var(--hb-icon-bright)',
         cursor: 'pointer',
-        fontFamily: "'Rajdhani',sans-serif",
+        fontFamily: 'var(--font-ui)',
         fontSize: '0.76rem', fontWeight: 600,
         letterSpacing: '0.12em', textTransform: 'uppercase',
         textAlign: 'left',
@@ -573,15 +574,15 @@ function AgentRow({ brand, active, onClick }: {
           rules, which would otherwise print ATOMİX / SENTİNEL. */}
       <div lang="en" style={{ minWidth: 0, flex: 1 }}>
         <span style={{
-          fontFamily: "'Rajdhani',sans-serif",
+          fontFamily: 'var(--font-ui)',
           fontSize: '0.72rem', fontWeight: 700,
           letterSpacing: '0.1em', textTransform: 'uppercase',
-          color: active ? '#fff' : hover ? 'var(--hb-text)' : 'var(--hb-text-dim)',
+          color: active ? tones.white : hover ? 'var(--hb-text)' : 'var(--hb-text-dim)',
         }}>
           {brand.name}
         </span>
         <span style={{
-          fontFamily: "'Rajdhani',sans-serif",
+          fontFamily: 'var(--font-ui)',
           fontSize: '0.62rem', fontWeight: 600,
           letterSpacing: '0.08em', textTransform: 'uppercase',
           color: active ? brand.accent : 'var(--hb-text-faint)',
@@ -651,17 +652,17 @@ function SidebarHeader({ profile, onToggle, onSearch, searchActive, switchAgent 
           minWidth: 0,
         }}>
           <span data-brand-text style={{
-            fontFamily: "'Rajdhani',sans-serif",
+            fontFamily: 'var(--font-ui)',
             fontSize: nameSize, fontWeight: 800,
             letterSpacing: tracking, textTransform: 'uppercase',
-            color: '#ffffff',
+            color: tones.white,
             lineHeight: 1.1, whiteSpace: 'nowrap',
             minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
           }}>
             {profile.name}
           </span>
           <span data-brand-text style={{
-            fontFamily: "'Rajdhani',sans-serif",
+            fontFamily: 'var(--font-ui)',
             fontSize: markSize, fontWeight: 800,
             letterSpacing: tracking, textTransform: 'uppercase',
             color: 'var(--hb-cyan)',
@@ -783,10 +784,10 @@ function SidebarFooter({ profile, onOpenSettings }: { profile: AppProfile; onOpe
             width: 28, height: 28,
             flexShrink: 0,
             background: 'rgba(var(--hb-accent-rgb),0.12)',
-            boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.15)',
+            boxShadow: `inset 0 1px 0 0 ${white(0.15)}`,
             border: `1px solid ${menuOpen || hover ? 'var(--hb-edge-bright)' : 'var(--hb-edge)'}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontFamily: "'Rajdhani',sans-serif",
+            fontFamily: 'var(--font-ui)',
             fontSize: '0.8rem', fontWeight: 700,
             color: menuOpen || hover ? 'var(--hb-cyan-bright)' : 'var(--hb-cyan)',
             letterSpacing: '0.05em',
@@ -800,7 +801,7 @@ function SidebarFooter({ profile, onOpenSettings }: { profile: AppProfile; onOpe
         {/* Name + tagline */}
         <div style={{ overflow: 'hidden', flex: 1, minWidth: 0 }}>
           <p style={{
-            fontFamily: "'SamsungOne','Inter',sans-serif",
+            fontFamily: 'var(--font-chat)',
             fontSize: '0.83rem', fontWeight: 500,
             color: menuOpen || hover ? 'var(--hb-text)' : 'var(--hb-text-dim)',
             lineHeight: 1.2,
@@ -810,9 +811,9 @@ function SidebarFooter({ profile, onOpenSettings }: { profile: AppProfile; onOpe
             {displayName}
           </p>
           <p data-brand-text style={{
-            fontFamily: "'SamsungOne','Inter',sans-serif",
+            fontFamily: 'var(--font-chat)',
             fontSize: '0.68rem',
-            color: 'rgba(160,200,215,0.45)',
+            color: fade(tones.washPill, 0.45),
             letterSpacing: '0.01em',
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
             marginTop: '2px',
@@ -942,10 +943,10 @@ export default function Sidebar({ profile, config, isOpen, mobile, onSelectSessi
       // animates both ways.
       position: 'fixed', top: 0, bottom: 0, left: 0, zIndex: 9001,
       width: 'min(84vw, 330px)', minWidth: 0, height: 'auto',
-      background: 'rgba(8, 14, 20, 0.55)',
+      background: fade(tones.inkWell, 0.55),
       backdropFilter: 'var(--hb-holo-blur)',
       WebkitBackdropFilter: 'var(--hb-holo-blur)',
-      boxShadow: '8px 0 40px rgba(0, 0, 0, 0.5), inset 0 1px 0 0 rgba(255,255,255,0.12)',
+      boxShadow: `8px 0 40px ${black(0.5)}, inset 0 1px 0 0 ${white(0.12)}`,
       display: 'flex', flexDirection: 'column', overflow: 'hidden',
       transform: isOpen ? 'translateX(0)' : 'translateX(-105%)',
       transition: 'transform 0.28s cubic-bezier(0.32, 0.72, 0.33, 1)',

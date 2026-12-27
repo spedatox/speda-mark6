@@ -7,6 +7,7 @@ import GlassSelect from './GlassSelect'
 import { useSettings } from '../store/settings'
 import { useT } from '../lib/i18n'
 import { hashPasscode } from '../lib/lock'
+import { tones } from '../profile/theme'
 
 /** Idle-before-lock choices, in minutes. 0 is "never". */
 const IDLE_MINUTES = [0, 1, 5, 10, 15, 30, 60]
@@ -97,7 +98,7 @@ export default function ScreenLockSettings() {
             style={fieldStyle}
           />
           {err && (
-            <div style={{ fontSize: '0.8125rem', color: '#e5897c' }}>{err}</div>
+            <div style={{ fontSize: '0.8125rem', color: tones.dangerText }}>{err}</div>
           )}
           <div style={{ display: 'flex', gap: 8 }}>
             <PillBtn tone="accent" onClick={() => void save()}>

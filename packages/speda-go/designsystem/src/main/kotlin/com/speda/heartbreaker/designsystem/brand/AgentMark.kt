@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.speda.heartbreaker.designsystem.theme.Tone
 
 /**
  * AgentMark — the agent wordmarks in the fluid-glass material. The Android
@@ -96,8 +97,8 @@ private fun DrawScope.drawGlass(path: Path, color: Color, k: Float, agentId: Str
         // Sheen: white falling away from the top-left, same stops as the SVG.
         drawRect(
             Brush.linearGradient(
-                0f to Color.White.copy(alpha = 0.62f),
-                0.42f to Color.White.copy(alpha = 0.10f),
+                0f to Tone.white.copy(alpha = 0.62f),
+                0.42f to Tone.white.copy(alpha = 0.10f),
                 1f to Color.Transparent,
                 start = Offset(0.08f * w, 0f),
                 end = Offset(0.62f * w, h),
@@ -106,7 +107,7 @@ private fun DrawScope.drawGlass(path: Path, color: Color, k: Float, agentId: Str
         // Specular bloom off the upper-left shoulder.
         drawRect(
             Brush.radialGradient(
-                0f to Color.White.copy(alpha = 0.42f),
+                0f to Tone.white.copy(alpha = 0.42f),
                 1f to Color.Transparent,
                 center = Offset(0.28f * w, 0.20f * h),
                 radius = 0.8f * maxOf(w, h),
@@ -118,7 +119,7 @@ private fun DrawScope.drawGlass(path: Path, color: Color, k: Float, agentId: Str
     // stroking every one of them turns the lit rim into contour clutter.
     if (agentId != "optimus") {
         drawPath(
-            path, Color.White.copy(alpha = 0.38f),
+            path, Tone.white.copy(alpha = 0.38f),
             style = Stroke(width = 0.9f * k, join = StrokeJoin.Round),
         )
     }

@@ -26,6 +26,7 @@ import type { AppConfig } from '../lib/types'
 import { SkeletonList } from './Skeleton'
 import { useT } from '../lib/i18n'
 import type { Dict } from '../lib/i18n/en'
+import { tones, white } from '../profile/theme'
 
 const AGENTS = ['speda', 'atomix', 'ultron', 'sentinel', 'nightcrawler', 'scourge', 'orion']
 
@@ -39,7 +40,7 @@ const blank = (t: Dict): ReminderDefinition => ({
    is one of its eight panes, not a separate form. Radii come from classes:
    the theme's blanket reset outranks any inline borderRadius. */
 const input: React.CSSProperties = {
-  background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.09)',
+  background: white(0.03), border: `1px solid ${white(0.09)}`,
   color: 'var(--hb-text)', padding: '0 14px', height: 44,
   fontSize: '0.9375rem', fontFamily: 'var(--font-read)', width: '100%',
   outline: 'none',
@@ -51,7 +52,7 @@ const label: React.CSSProperties = {
 const chip = (active: boolean): React.CSSProperties => ({
   padding: '0 13px', height: 30, display: 'inline-flex', alignItems: 'center',
   cursor: 'pointer', fontSize: '0.845rem',
-  border: `1px solid ${active ? 'rgba(var(--hb-accent-rgb),0.32)' : 'rgba(255,255,255,0.08)'}`,
+  border: `1px solid ${active ? 'rgba(var(--hb-accent-rgb),0.32)' : white(0.08)}`,
   background: active ? 'rgba(var(--hb-accent-rgb),0.12)' : 'var(--glass-sheen)',
   color: active ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
 })
@@ -131,13 +132,13 @@ export default function RemindersTab({ config }: { config: AppConfig }): React.R
             key={d.id}
             style={{
               display: 'flex', alignItems: 'center', gap: '0.75rem',
-              padding: '0.6rem 0.75rem', borderRadius: 8,
+              padding: '0.6rem 0.75rem', borderRadius: 'var(--r-xs)',
               border: '1px solid var(--hb-edge)',
-              background: 'rgba(255,255,255,0.02)',
+              background: white(0.02),
               opacity: d.enabled ? 1 : 0.5,
             }}
           >
-            <div style={{ minWidth: 52, fontSize: '0.9rem', color: 'var(--hb-accent-bright)' }}>
+            <div style={{ minWidth: 52, fontSize: '0.9rem', color: 'var(--hb-cyan-bright)' }}>
               {d.at || '—'}
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -153,14 +154,14 @@ export default function RemindersTab({ config }: { config: AppConfig }): React.R
               {d.enabled ? t.remindersTab.on : t.remindersTab.off}
             </button>
             <button onClick={() => { setDraft({ ...d }); setError(null) }} style={chip(false)}>{t.remindersTab.edit}</button>
-            <button onClick={() => remove(d.id)} style={{ ...chip(false), color: 'var(--hb-danger, #c84a3a)' }}>{t.remindersTab.delete}</button>
+            <button onClick={() => remove(d.id)} style={{ ...chip(false), color: tones.red }}>{t.remindersTab.delete}</button>
           </div>
         ))}
       </div>
 
       {/* ── Editor ────────────────────────────────────────────────────────── */}
       {draft ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.9rem', border: '1px solid var(--hb-accent)', borderRadius: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.9rem', border: '1px solid var(--hb-cyan)', borderRadius: 'var(--r-xs)' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
             <div>
               <span style={label}>{t.remindersTab.idPermanent}</span>
@@ -267,7 +268,7 @@ export default function RemindersTab({ config }: { config: AppConfig }): React.R
             </div>
           </div>
 
-          {error && <div style={{ fontSize: '0.78rem', color: 'var(--hb-danger, #c84a3a)' }}>{error}</div>}
+          {error && <div style={{ fontSize: '0.78rem', color: tones.red }}>{error}</div>}
 
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <button style={{ ...chip(true), padding: '0.5rem 1rem' }} onClick={save} disabled={busy}>
@@ -294,7 +295,7 @@ export default function RemindersTab({ config }: { config: AppConfig }): React.R
               <div key={i} style={{ display: 'flex', gap: '0.6rem', fontSize: '0.75rem', color: 'var(--hb-text-dim)' }}>
                 <span style={{ minWidth: 82, color: 'var(--hb-text-faint)' }}>{h.day}</span>
                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.reminder_id}</span>
-                <span style={{ color: h.status === 'answered' ? 'var(--hb-accent-bright)' : 'var(--hb-amber, #c8a13a)' }}>
+                <span style={{ color: h.status === 'answered' ? 'var(--hb-cyan-bright)' : 'var(--hb-amber)' }}>
                   {h.status === 'answered' ? h.answer : t.remindersTab.noAnswer}
                 </span>
                 <span style={{ minWidth: 52, textAlign: 'right', color: 'var(--hb-text-faint)' }}>{h.asks}×</span>

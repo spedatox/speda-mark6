@@ -4,9 +4,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { persistConnection, pingHealth } from '../lib/connection'
 import { useT } from '../lib/i18n'
+import { black, fade, tones, white } from '../profile/theme'
 
 const MONO = 'var(--font-mono)'
-const UI = "'Rajdhani', sans-serif"
+const UI = 'var(--font-ui)'
 
 const KEYFRAMES = `
 @keyframes csBg { from { opacity: 0; } to { opacity: 1; } }
@@ -94,7 +95,7 @@ export default function ConnectionSetupModal({
       style={{
         position: 'fixed', inset: 0, zIndex: 10050,
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem',
-        background: 'radial-gradient(ellipse 70% 60% at 50% 45%, rgba(127,164,196,0.14), rgba(3,7,10,0.82) 55%, rgba(2,4,6,0.94))',
+        background: `radial-gradient(ellipse 70% 60% at 50% 45%, ${fade(tones.steel, 0.14)}, ${fade(tones.inkNight, 0.82)} 55%, ${fade(tones.inkVoid, 0.94)})`,
         backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
         animation: 'csBg 0.35s ease both',
       }}
@@ -107,7 +108,7 @@ export default function ConnectionSetupModal({
           position: 'relative', width: 'min(480px, 92vw)', overflow: 'hidden',
           padding: '1.4rem 1.5rem 1.5rem',
           border: `1px solid ${CYAN}55`,
-          boxShadow: 'inset 0 1px 0 0 rgba(255,255,255,0.16), 0 0 40px rgba(127,164,196,0.20), 0 20px 60px rgba(0,0,0,0.6)',
+          boxShadow: `inset 0 1px 0 0 ${white(0.16)}, 0 0 40px ${fade(tones.steel, 0.2)}, 0 20px 60px ${black(0.6)}`,
           animation: 'csCard 0.55s cubic-bezier(0.16,1,0.3,1) both',
         }}
       >
@@ -128,7 +129,7 @@ export default function ConnectionSetupModal({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{
               fontFamily: UI, fontSize: '1.15rem', fontWeight: 800, letterSpacing: '0.14em',
-              textTransform: 'uppercase', color: '#fff', lineHeight: 1.05,
+              textTransform: 'uppercase', color: tones.white, lineHeight: 1.05,
             }}>
               {t.connectionSetup.title}
             </div>
@@ -160,7 +161,7 @@ export default function ConnectionSetupModal({
             display: 'flex', alignItems: 'center', gap: '0.6rem',
             padding: '0.15rem 0.7rem',
             border: `1px solid ${unreachable ? 'var(--hb-red)' : `${CYAN}44`}`,
-            background: 'rgba(6,14,20,0.55)',
+            background: fade(tones.inkWell, 0.55),
             animation: unreachable ? 'csShake 0.4s ease' : 'none',
             transition: 'border-color 0.2s',
           }}>
@@ -199,7 +200,7 @@ export default function ConnectionSetupModal({
             display: 'flex', alignItems: 'center', gap: '0.5rem',
             padding: '0.15rem 0.15rem 0.15rem 0.7rem',
             border: `1px solid ${CYAN}44`,
-            background: 'rgba(6,14,20,0.55)',
+            background: fade(tones.inkWell, 0.55),
           }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={CYAN} strokeWidth="2" style={{ flexShrink: 0 }}>
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
@@ -259,8 +260,8 @@ export default function ConnectionSetupModal({
               disabled={busy}
               style={{
                 flex: 1, padding: '0.6rem 1.1rem', cursor: busy ? 'default' : 'pointer',
-                background: 'linear-gradient(180deg, rgba(217,156,68,0.30), rgba(217,156,68,0.12))',
-                border: '1px solid var(--hb-amber)', color: '#fff',
+                background: `linear-gradient(180deg, ${fade(tones.amber, 0.3)}, ${fade(tones.amber, 0.12)})`,
+                border: '1px solid var(--hb-amber)', color: tones.white,
                 fontFamily: UI, fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.2em', textTransform: 'uppercase',
               }}
             >
@@ -275,9 +276,9 @@ export default function ConnectionSetupModal({
                 cursor: busy || !canSubmit ? 'default' : 'pointer',
                 opacity: !canSubmit ? 0.5 : 1,
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                background: 'linear-gradient(180deg, rgba(127,164,196,0.30), rgba(127,164,196,0.12))',
-                border: `1px solid ${CYAN}`, color: '#fff',
-                boxShadow: canSubmit && !busy ? '0 0 18px rgba(127,164,196,0.38)' : 'none',
+                background: `linear-gradient(180deg, ${fade(tones.steel, 0.3)}, ${fade(tones.steel, 0.12)})`,
+                border: `1px solid ${CYAN}`, color: tones.white,
+                boxShadow: canSubmit && !busy ? `0 0 18px ${fade(tones.steel, 0.38)}` : 'none',
                 fontFamily: UI, fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.2em', textTransform: 'uppercase',
                 transition: 'opacity 0.2s, box-shadow 0.2s',
               }}

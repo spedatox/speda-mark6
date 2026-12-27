@@ -39,6 +39,7 @@ import com.speda.heartbreaker.data.Downloader
 import com.speda.heartbreaker.designsystem.glass.HbGlassShape
 import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.domain.FileMeta
@@ -129,19 +130,19 @@ fun FileCard(
         Row(
             Modifier
                 .clip(RoundedCornerShape(9.dp))
-                .background(Color(0xFFD99C44).copy(alpha = if (busy) 0.10f else 0.16f))
-                .border(1.dp, Color(0xFFF2B75C).copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                .background(Tone.amber.copy(alpha = if (busy) 0.10f else 0.16f))
+                .border(1.dp, Tone.amberBright.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
                 .clickable(enabled = !busy, onClickLabel = t.fileCard.download, role = Role.Button) { download() }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            DownloadGlyph(Color(0xFFF6D9A8))
+            DownloadGlyph(Tone.goAmberText)
             BasicText(
                 AnnotatedString(downloadLabel),
                 style = HbType.headerBar.copy(
                     fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.1.em,
-                    color = if (done) palette.green else Color(0xFFF6D9A8),
+                    color = if (done) palette.green else Tone.goAmberText,
                 ),
             )
         }

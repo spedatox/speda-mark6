@@ -33,6 +33,7 @@ import com.speda.heartbreaker.data.LegionModelInfo
 import com.speda.heartbreaker.data.ModelInfo
 import com.speda.heartbreaker.designsystem.brand.Brands
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.designsystem.icons.HbGlyphs
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -230,7 +231,7 @@ private fun ModelRow(m: ModelInfo, active: Boolean, onClick: () -> Unit) {
             Modifier.size(7.dp).clip(CircleShape).background(if (active) palette.amber else palette.accent.copy(alpha = 0.18f)),
         )
         Column(Modifier.weight(1f)) {
-            HbText(m.name.ifEmpty { m.id }, style = HbType.readout.copy(fontSize = 12.sp), color = if (active) Color.White else palette.textDim, caps = true, maxLines = 1)
+            HbText(m.name.ifEmpty { m.id }, style = HbType.readout.copy(fontSize = 12.sp), color = if (active) Tone.white else palette.textDim, caps = true, maxLines = 1)
             if (m.description.isNotEmpty()) {
                 HbText(m.description, style = HbType.readout.copy(fontSize = 9.5.sp), color = palette.textFaint, maxLines = 1)
             }
@@ -405,4 +406,4 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 private fun hexColor(hex: String): Color =
-    runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF5D7F8A))
+    runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Tone.goUnknownAgent)

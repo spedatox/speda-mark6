@@ -48,6 +48,7 @@ import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.glass.toShape
 import com.speda.heartbreaker.designsystem.icons.HbGlyphs
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.domain.MemoryTree
@@ -272,8 +273,8 @@ private fun OwnerModelWindow(
                                     .fillMaxWidth()
                                     .padding(vertical = 2.dp)
                                     .clip(HbGlassShape.Tile.toShape())
-                                    .background(Color.White.copy(alpha = 0.03f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
+                                    .background(Tone.white.copy(alpha = 0.03f))
+                                    .border(1.dp, Tone.white.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
                                     .let { m -> if (source != null) m.clickable { onOpen(source) } else m }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
@@ -300,8 +301,8 @@ private fun OwnerModelWindow(
                                 .fillMaxWidth()
                                 .padding(vertical = 2.dp)
                                 .clip(HbGlassShape.Tile.toShape())
-                                .background(Color.White.copy(alpha = 0.03f))
-                                .border(1.dp, Color.White.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
+                                .background(Tone.white.copy(alpha = 0.03f))
+                                .border(1.dp, Tone.white.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
                                 .let { m -> if (source != null) m.clickable { onOpen(source) } else m }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         ) {
@@ -389,8 +390,8 @@ private fun FileRow(label: String, indented: Boolean, editable: Boolean, onClick
             .fillMaxWidth()
             .padding(start = if (indented) 14.dp else 0.dp, top = 2.dp, bottom = 2.dp)
             .clip(HbGlassShape.Tile.toShape())
-            .background(Color.White.copy(alpha = 0.03f))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
+            .background(Tone.white.copy(alpha = 0.03f))
+            .border(1.dp, Tone.white.copy(alpha = 0.06f), HbGlassShape.Tile.toShape())
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

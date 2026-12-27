@@ -12,6 +12,7 @@ import { foldLegionEvent } from '../lib/subagentFold'
 import { agentDisplayName, agentColor, fmtCommTime } from '../lib/agents'
 import { hasMark } from '../lib/agentMarks'
 import AgentMark from './AgentMark'
+import { fade, tones, white } from '../profile/theme'
 
 /** Live-updating elapsed seconds since a dispatch started — makes a running
  *  (background) dispatch visibly alive rather than a frozen "WORKING…". */
@@ -189,7 +190,7 @@ export function Working({ id, label }: { id: string; label: string }) {
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
       <span style={{
-        width: 13, height: 13, borderRadius: '50%', flexShrink: 0,
+        width: 13, height: 13, borderRadius: 'var(--r-pill)', flexShrink: 0,
         border: `1.5px solid ${c}4d`, borderTopColor: c,
         animation: 'spin 0.7s linear infinite',
       }} />
@@ -203,7 +204,7 @@ export function Divider({ text }: { text: string }) {
     <div style={{ display: 'flex', justifyContent: 'center' }}>
       <span className="glass-round" style={{
         padding: '5px 14px',
-        background: 'rgba(255,255,255,0.03)', border: 'none',
+        background: white(0.03), border: 'none',
         fontSize: '0.78rem', letterSpacing: '0.1em', textTransform: 'uppercase',
         color: 'var(--hb-text-faint)',
       }}>
@@ -219,9 +220,9 @@ export function OwnerSay({ text }: { text: string }) {
     <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
       <div className="hb-party-owner" style={{
         maxWidth: '64%', padding: '11px 17px',
-        background: 'rgba(198,218,235,0.07)',
-        border: '1px solid rgba(255,255,255,0.07)',
-        fontSize: '0.94rem', lineHeight: 1.55, color: '#e7f0f5',
+        background: fade(tones.wash, 0.07),
+        border: `1px solid ${white(0.07)}`,
+        fontSize: '0.94rem', lineHeight: 1.55, color: tones.textBubble,
         whiteSpace: 'pre-wrap',
       }}>
         {text}
@@ -279,8 +280,8 @@ export function AgentSay({ id, commander, compact = false, head = true, badge, f
           className={head ? 'hb-party-agent' : 'hb-party-agent-mid'}
           style={{
             maxWidth: compact ? '100%' : 560, padding: compact ? '9px 13px' : '11px 16px',
-            background: commander ? 'rgba(var(--hb-accent-rgb),0.09)' : 'rgba(255,255,255,0.03)',
-            border: `1px solid ${commander ? 'rgba(var(--hb-accent-rgb),0.22)' : 'rgba(255,255,255,0.06)'}`,
+            background: commander ? 'rgba(var(--hb-accent-rgb),0.09)' : white(0.03),
+            border: `1px solid ${commander ? 'rgba(var(--hb-accent-rgb),0.22)' : white(0.06)}`,
             fontSize: compact ? '0.875rem' : '0.94rem', lineHeight: 1.6,
             color: commander ? 'var(--hb-text)' : 'var(--hb-text-dim)',
           }}
@@ -441,24 +442,24 @@ export function LiveCommProgress({
               alignItems: 'center',
               gap: 6,
               padding: '2px 8px',
-              borderRadius: 999,
-              background: isToolRunning ? `${c}1f` : 'rgba(255,255,255,0.04)',
-              border: `1px solid ${isToolRunning ? `${c}55` : 'rgba(255,255,255,0.08)'}`,
+              borderRadius: 'var(--r-pill)',
+              background: isToolRunning ? `${c}1f` : white(0.04),
+              border: `1px solid ${isToolRunning ? `${c}55` : white(0.08)}`,
               fontSize: '0.75rem',
               color: isToolRunning ? c : 'var(--hb-text-dim)',
-              fontFamily: 'var(--font-mono, monospace)',
+              fontFamily: 'var(--font-mono)',
             }}
           >
             {isToolRunning ? (
               <span
                 style={{
-                  width: 8, height: 8, borderRadius: '50%',
+                  width: 8, height: 8, borderRadius: 'var(--r-pill)',
                   border: `1.5px solid ${c}4d`, borderTopColor: c,
                   animation: 'spin 0.7s linear infinite', flexShrink: 0,
                 }}
               />
             ) : (
-              <span style={{ color: 'var(--hb-green, #4ade80)' }}>✓</span>
+              <span style={{ color: 'var(--hb-green)' }}>✓</span>
             )}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: compact ? 130 : 200 }}>
               {lastTool.tool || 'tool'}
@@ -484,7 +485,7 @@ export function LiveCommProgress({
           gap: 8,
           marginTop: 4,
           paddingTop: 4,
-          borderTop: '1px solid rgba(255,255,255,0.05)',
+          borderTop: `1px solid ${white(0.05)}`,
           fontSize: '0.72rem',
           color: 'var(--hb-text-faint)',
         }}
@@ -497,9 +498,9 @@ export function LiveCommProgress({
             }}
             style={{
               border: 'none',
-              background: 'rgba(255,255,255,0.06)',
+              background: white(0.06),
               padding: '2px 7px',
-              borderRadius: 4,
+              borderRadius: 'var(--r-xs)',
               cursor: 'pointer',
               fontSize: '0.72rem',
               color: 'var(--hb-text-dim)',
@@ -519,7 +520,7 @@ export function LiveCommProgress({
             border: `1px solid ${c}3d`,
             background: `${c}14`,
             padding: '2px 8px',
-            borderRadius: 4,
+            borderRadius: 'var(--r-xs)',
             cursor: 'pointer',
             fontSize: '0.72rem',
             color: c,
@@ -607,7 +608,7 @@ function CommLine({
           onOpenDetail={onOpenDetail}
         />
       ) : m.failed ? (
-        <span style={{ color: '#e88a7c' }}>
+        <span style={{ color: tones.dangerSoft }}>
           {m.status}{m.text && m.text !== m.status ? `: ${body}` : ''}
         </span>
       ) : (

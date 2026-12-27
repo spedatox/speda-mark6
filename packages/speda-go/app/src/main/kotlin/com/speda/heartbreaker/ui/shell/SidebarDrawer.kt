@@ -65,6 +65,7 @@ import com.speda.heartbreaker.designsystem.glass.LocalHazeState
 import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.glass.hbSeamBottom
 import com.speda.heartbreaker.designsystem.glass.hbSeamTop
+import com.speda.heartbreaker.designsystem.theme.Tone
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import com.speda.heartbreaker.designsystem.motion.Motion
@@ -82,9 +83,9 @@ import com.speda.heartbreaker.ui.HbText
 import kotlinx.coroutines.delay
 
 /** The mobile drawer sheet fill — `rgba(8, 14, 20, 0.55)` over its own blur. */
-private val DRAWER_FILL = Color(0xFF080E14).copy(alpha = 0.55f)
+private val DRAWER_FILL = Tone.inkWell.copy(alpha = 0.55f)
 /** No backdrop available (previews): occlude instead, since nothing will frost. */
-private val DRAWER_FILL_OPAQUE = Color(0xFF080E14).copy(alpha = 0.94f)
+private val DRAWER_FILL_OPAQUE = Tone.inkWell.copy(alpha = 0.94f)
 
 /**
  * The off-canvas sidebar drawer — port of Sidebar.tsx in mobile mode:
@@ -169,7 +170,7 @@ fun SidebarDrawer(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = scrim))
+                    .background(Tone.black.copy(alpha = scrim))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -236,7 +237,7 @@ fun SidebarDrawer(
                         HbText(
                             brand.name,
                             style = HbType.headerBar.copy(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.14.em),
-                            color = Color.White,
+                            color = Tone.white,
                             caps = true,
                             maxLines = 1,
                             modifier = Modifier.weight(1f, fill = false),
@@ -447,7 +448,7 @@ private fun GroupLabel(label: String) {
         HbText(
             label,
             style = HbType.headerBar.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.18.em),
-            color = Color(0xFFA0C8D7).copy(alpha = 0.6f),
+            color = Tone.washPill.copy(alpha = 0.6f),
             caps = true,
         )
         Box(
@@ -555,7 +556,7 @@ private fun SessionRow(
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(if (active) Color(0xFFD99C44).copy(alpha = 0.12f) else Color.Transparent)
+                .background(if (active) Tone.amber.copy(alpha = 0.12f) else Color.Transparent)
                 .combinedClickable(
                     onClick = { if (!editing) onClick() },
                     onLongClick = { if (!editing) { menuOpen = true; confirmDelete = false } },
@@ -597,7 +598,7 @@ private fun SessionRow(
                     HbText(
                         session.title ?: t.sidebar.newConversation,
                         style = HbType.read.copy(fontSize = 13.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
-                        color = if (active) Color(0xFFF3E2C4) else palette.textDim,
+                        color = if (active) Tone.goSelectedText else palette.textDim,
                         maxLines = 1,
                     )
                 }
@@ -680,7 +681,7 @@ private fun AgentDropdown(current: String, onSelect: (String) -> Unit, onDismiss
                     HbText(
                         b.name,
                         style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.1.em),
-                        color = if (active) Color.White else palette.textDim,
+                        color = if (active) Tone.white else palette.textDim,
                         caps = true,
                         maxLines = 1,
                     )

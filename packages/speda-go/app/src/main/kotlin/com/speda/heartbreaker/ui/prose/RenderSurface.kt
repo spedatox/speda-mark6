@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.i18n.LocalStrings
 
@@ -55,7 +56,7 @@ val LocalRenderSurface = compositionLocalOf { RenderSurface() }
 fun mainSubTitle(title: String, palette: HbPalette): AnnotatedString {
     val i = title.indexOf('_')
     return buildAnnotatedString {
-        withStyle(SpanStyle(color = Color.White)) { append(if (i > -1) title.substring(0, i) else title) }
+        withStyle(SpanStyle(color = Tone.white)) { append(if (i > -1) title.substring(0, i) else title) }
         if (i > -1) withStyle(SpanStyle(color = palette.accent)) { append(title.substring(i)) }
     }
 }

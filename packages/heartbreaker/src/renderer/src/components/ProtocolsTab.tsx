@@ -14,6 +14,7 @@ import { SettingsSection, SettingsRow, PillBtn } from './settingsUI'
 import SkyfallProjects from './SkyfallProjects'
 import { SkeletonText } from './Skeleton'
 import { useT } from '../lib/i18n'
+import { fade, tones, white } from '../profile/theme'
 
 /**
  * PROTOCOLS — the standing operational modes, in one place.
@@ -322,12 +323,12 @@ export default function ProtocolsTab({ config, onEngageLockdown }: {
           <FormSelect aria-label={t.protocolsTab.restoreBackup} value={selected}
             disabled={restoring || backing || confirmRestore || archives.length === 0}
             onValueChange={value => setSelected(value)}
-            style={{ width: '100%', padding: 8, color: 'var(--hb-text)', background: 'var(--hb-bg)' }}>
+            style={{ width: '100%', padding: 8, color: 'var(--hb-text)', background: 'var(--bg-primary)' }}>
             {archives.map(f => <option key={f.id} value={f.id}>{f.name} · {f.mb} MB · {f.created}</option>)}
           </FormSelect>
           {confirmRestore ? (
             <>
-              <div style={{ color: '#e5897c', lineHeight: 1.6 }}>
+              <div style={{ color: tones.dangerText, lineHeight: 1.6 }}>
                 {t.protocolsTab.restoreConfirm(archives.find(f => f.id === selected)?.name || selected)}
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -505,8 +506,8 @@ export default function ProtocolsTab({ config, onEngageLockdown }: {
 
       {note && (
         <div style={{
-          padding: '10px 14px', background: 'rgba(255,255,255,0.03)',
-          border: '1px solid rgba(255,255,255,0.07)',
+          padding: '10px 14px', background: white(0.03),
+          border: `1px solid ${white(0.07)}`,
           fontFamily: 'var(--font-mono)', fontSize: '0.68rem', lineHeight: 1.6,
           color: 'var(--hb-text-dim)', whiteSpace: 'pre-wrap',
         }}>
@@ -553,14 +554,14 @@ function levelTone(level?: string): Tone {
 }
 
 const TONE_COLOR: Record<Tone, string> = {
-  alarm: '#e5897c', warn: '#d9a441', faint: 'var(--hb-text-faint)',
+  alarm: tones.dangerText, warn: tones.amberWatch, faint: 'var(--hb-text-faint)',
 }
 
 function Loading() {
   return (
     <div className="hb-tile" style={{
-      padding: '16px 18px', background: 'rgba(255,255,255,0.03)',
-      border: '1px solid rgba(255,255,255,0.07)',
+      padding: '16px 18px', background: white(0.03),
+      border: `1px solid ${white(0.07)}`,
     }}>
       <SkeletonText lines={2} lastWidth="60%" />
     </div>
@@ -577,13 +578,13 @@ function Readout({ title, alarm, children }: {
     <div style={{
       display: 'flex', flexDirection: 'column', gap: 6,
       padding: '12px 16px',
-      background: alarm ? 'rgba(216,72,60,0.08)' : 'rgba(255,255,255,0.03)',
-      border: `1px solid ${alarm ? 'rgba(216,72,60,0.35)' : 'rgba(255,255,255,0.07)'}`,
+      background: alarm ? fade(tones.alarm, 0.08) : white(0.03),
+      border: `1px solid ${alarm ? fade(tones.alarm, 0.35) : white(0.07)}`,
       fontFamily: 'var(--font-mono)',
     }}>
       <div style={{
         fontSize: '0.6rem', letterSpacing: '0.18em', textTransform: 'uppercase',
-        color: alarm ? '#e5897c' : 'var(--hb-text-faint)',
+        color: alarm ? tones.dangerText : 'var(--hb-text-faint)',
       }}>
         {title}
       </div>

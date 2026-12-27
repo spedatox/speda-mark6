@@ -51,6 +51,7 @@ import com.speda.heartbreaker.designsystem.glass.HbGlassState
 import com.speda.heartbreaker.designsystem.glass.hbGlass
 import com.speda.heartbreaker.designsystem.icons.HbGlyphs
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.i18n.AppStrings
@@ -419,7 +420,7 @@ private fun InlineSelect(value: String, options: List<String>, onChange: (String
                             .clickable { onChange(opt); expanded = false }
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                     ) {
-                        HbText(opt, style = HbType.read.copy(fontSize = 13.sp), color = if (active) Color.White else palette.textDim)
+                        HbText(opt, style = HbType.read.copy(fontSize = 13.sp), color = if (active) Tone.white else palette.textDim)
                     }
                 }
             }

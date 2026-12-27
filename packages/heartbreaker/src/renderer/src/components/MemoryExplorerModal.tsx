@@ -15,6 +15,7 @@ import MemoryEditorModal from './MemoryEditorModal'
 import StateEditorModal from './StateEditorModal'
 import OwnerModelPanel from './OwnerModelPanel'
 import GlassFolderIcon from './GlassFolderIcon'
+import { black, fade, tones, white } from '../profile/theme'
 
 export interface MemoryExplorerModalProps {
   config: AppConfig
@@ -52,30 +53,30 @@ function resolveFolderTheme(name: string): {
 } {
   const n = name.toLowerCase()
   if (n.includes('dossier') || n.includes('owner') || n.includes('kimlik') || n.includes('profile')) {
-    return { color: '#5fcce6', badge: 'dossier' }
+    return { color: tones.ice, badge: 'dossier' }
   }
   if (n.includes('finance') || n.includes('ledger') || n.includes('finans') || n.includes('bütçe')) {
-    return { color: '#f2b75c', badge: 'finance' }
+    return { color: tones.amberBright, badge: 'finance' }
   }
   if (n.includes('wellness') || n.includes('sağlık') || n.includes('health') || n.includes('spor') || n.includes('athlete')) {
-    return { color: '#51cf66', badge: 'wellness' }
+    return { color: tones.tagGreen, badge: 'wellness' }
   }
   if (n.includes('project') || n.includes('proje') || n.includes('code') || n.includes('dev')) {
-    return { color: '#4dabf7', badge: 'projects' }
+    return { color: tones.tagBlue, badge: 'projects' }
   }
   if (n.includes('social') || n.includes('sosyal') || n.includes('contact') || n.includes('network')) {
-    return { color: '#e599f7', badge: 'social' }
+    return { color: tones.tagPink, badge: 'social' }
   }
   if (n.includes('academic') || n.includes('kpss') || n.includes('study') || n.includes('akademi')) {
-    return { color: '#ffd43b', badge: 'academic' }
+    return { color: tones.tagYellow, badge: 'academic' }
   }
   if (n.includes('cyber') || n.includes('sec') || n.includes('güvenlik') || n.includes('audit')) {
-    return { color: '#ff6b6b', badge: 'cybersec' }
+    return { color: tones.dangerDelete, badge: 'cybersec' }
   }
   if (n.includes('ops') || n.includes('sistem') || n.includes('telemetri') || n.includes('log')) {
-    return { color: '#20c997', badge: 'ops' }
+    return { color: tones.tagTeal, badge: 'ops' }
   }
-  return { color: 'var(--hb-cyan-bright, #5fcce6)', badge: 'folder' }
+  return { color: 'var(--hb-cyan-bright)', badge: 'folder' }
 }
 
 export default function MemoryExplorerModal({
@@ -469,11 +470,11 @@ export default function MemoryExplorerModal({
             cursor: 'pointer',
             fontSize: '0.76rem',
             userSelect: 'none',
-            borderRadius: 6,
+            borderRadius: 'var(--r-xs)',
             marginBottom: 2,
             border: isSelected ? `1px solid ${theme.color}` : '1px solid transparent',
             background: isSelected ? `${theme.color}18` : 'transparent',
-            color: isSelected ? '#fff' : 'var(--hb-text-dim, #9aa0a6)',
+            color: isSelected ? tones.white : 'var(--hb-text-dim)',
             transition: 'all 0.15s ease',
           }}
         >
@@ -546,9 +547,9 @@ export default function MemoryExplorerModal({
         position: 'fixed',
         inset: 0,
         zIndex: 9999,
-        background: 'rgba(3, 6, 10, 0.78)',
-        backdropFilter: 'blur(20px)',
-        WebkitBackdropFilter: 'blur(20px)',
+        background: fade(tones.inkVoid, 0.78),
+        backdropFilter: 'blur(var(--blur-7))',
+        WebkitBackdropFilter: 'blur(var(--blur-7))',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -564,17 +565,17 @@ export default function MemoryExplorerModal({
           maxWidth: 1260,
           height: '90vh',
           maxHeight: 890,
-          borderRadius: 16,
-          background: 'linear-gradient(145deg, rgba(20, 24, 33, 0.75) 0%, rgba(10, 13, 19, 0.90) 100%), var(--glass-fill)',
-          backdropFilter: 'blur(28px) saturate(140%)',
-          WebkitBackdropFilter: 'blur(28px) saturate(140%)',
-          border: '1px solid rgba(255, 255, 255, 0.16)',
-          boxShadow: '0 28px 72px rgba(0, 0, 0, 0.8), inset 0 1px 0 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 0 rgba(255, 255, 255, 0.06), 0 0 40px rgba(95, 204, 230, 0.12)',
+          borderRadius: 'var(--r-ctl)',
+          background: `linear-gradient(145deg, ${fade(tones.inkRaised, 0.75)} 0%, ${fade(tones.inkWell, 0.9)} 100%), var(--glass-fill)`,
+          backdropFilter: 'blur(var(--blur-10)) saturate(140%)',
+          WebkitBackdropFilter: 'blur(var(--blur-10)) saturate(140%)',
+          border: `1px solid ${white(0.16)}`,
+          boxShadow: `0 28px 72px ${black(0.8)}, inset 0 1px 0 0 ${white(0.28)}, inset 0 -1px 0 0 ${white(0.06)}, 0 0 40px ${fade(tones.ice, 0.12)}`,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
           fontFamily: 'var(--font-read), -apple-system, sans-serif',
-          color: '#e6edf3',
+          color: tones.textMist,
           position: 'relative',
         }}
       >
@@ -583,8 +584,8 @@ export default function MemoryExplorerModal({
           style={{
             height: 42,
             flexShrink: 0,
-            background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(0, 0, 0, 0.2) 100%)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+            background: `linear-gradient(180deg, ${white(0.06)} 0%, ${black(0.2)} 100%)`,
+            borderBottom: `1px solid ${white(0.08)}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -597,18 +598,18 @@ export default function MemoryExplorerModal({
               style={{
                 width: 8,
                 height: 8,
-                borderRadius: '50%',
-                background: 'var(--hb-cyan-bright, #5fcce6)',
-                boxShadow: '0 0 10px var(--hb-cyan-bright, #5fcce6)',
+                borderRadius: 'var(--r-pill)',
+                background: 'var(--hb-cyan-bright)',
+                boxShadow: '0 0 10px var(--hb-cyan-bright)',
               }}
             />
             <span
               style={{
-                fontFamily: "'Rajdhani', sans-serif",
+                fontFamily: 'var(--font-ui)',
                 fontSize: '0.85rem',
                 fontWeight: 700,
                 letterSpacing: '0.12em',
-                color: '#fff',
+                color: tones.white,
                 textTransform: 'uppercase',
               }}
             >
@@ -618,11 +619,11 @@ export default function MemoryExplorerModal({
               style={{
                 fontFamily: 'var(--font-mono), monospace',
                 fontSize: '0.62rem',
-                color: 'var(--hb-cyan-bright, #5fcce6)',
-                background: 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.12)',
-                border: '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.3)',
+                color: 'var(--hb-cyan-bright)',
+                background: 'rgba(var(--hb-cyan-bright-rgb), 0.12)',
+                border: '1px solid rgba(var(--hb-cyan-bright-rgb), 0.3)',
                 padding: '1px 6px',
-                borderRadius: 4,
+                borderRadius: 'var(--r-xs)',
               }}
             >
               VIRTUAL_FS
@@ -634,7 +635,7 @@ export default function MemoryExplorerModal({
               style={{
                 fontFamily: 'var(--font-mono), monospace',
                 fontSize: '0.62rem',
-                color: 'var(--hb-text-faint, #5f6368)',
+                color: 'var(--hb-text-faint)',
                 letterSpacing: '0.08em',
               }}
             >
@@ -647,10 +648,10 @@ export default function MemoryExplorerModal({
               style={{
                 width: 28,
                 height: 28,
-                borderRadius: 6,
+                borderRadius: 'var(--r-xs)',
                 background: 'transparent',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                color: '#9aa0a6',
+                border: `1px solid ${white(0.12)}`,
+                color: tones.greyText,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -658,13 +659,13 @@ export default function MemoryExplorerModal({
                 transition: 'all 0.15s ease',
               }}
               onMouseEnter={e => {
-                e.currentTarget.style.borderColor = '#c84a3a'
-                e.currentTarget.style.color = '#fff'
-                e.currentTarget.style.background = 'rgba(200, 74, 58, 0.25)'
+                e.currentTarget.style.borderColor = tones.red
+                e.currentTarget.style.color = tones.white
+                e.currentTarget.style.background = fade(tones.red, 0.25)
               }}
               onMouseLeave={e => {
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.12)'
-                e.currentTarget.style.color = '#9aa0a6'
+                e.currentTarget.style.borderColor = white(0.12)
+                e.currentTarget.style.color = tones.greyText
                 e.currentTarget.style.background = 'transparent'
               }}
             >
@@ -678,8 +679,8 @@ export default function MemoryExplorerModal({
           style={{
             height: 48,
             flexShrink: 0,
-            background: 'rgba(12, 15, 22, 0.65)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+            background: fade(tones.inkPanel, 0.65),
+            borderBottom: `1px solid ${white(0.06)}`,
             display: 'flex',
             alignItems: 'center',
             gap: 10,
@@ -696,13 +697,13 @@ export default function MemoryExplorerModal({
               style={{
                 width: 30,
                 height: 30,
-                color: historyIdx > 0 ? '#fff' : '#4a4e52',
+                color: historyIdx > 0 ? tones.white : tones.greyOff,
                 cursor: historyIdx > 0 ? 'pointer' : 'default',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontSize: '0.85rem',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                border: `1px solid ${white(0.12)}`,
               }}
             >
               ←
@@ -715,13 +716,13 @@ export default function MemoryExplorerModal({
               style={{
                 width: 30,
                 height: 30,
-                color: historyIdx < history.length - 1 ? '#fff' : '#4a4e52',
+                color: historyIdx < history.length - 1 ? tones.white : tones.greyOff,
                 cursor: historyIdx < history.length - 1 ? 'pointer' : 'default',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontSize: '0.85rem',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                border: `1px solid ${white(0.12)}`,
               }}
             >
               →
@@ -734,13 +735,13 @@ export default function MemoryExplorerModal({
               style={{
                 width: 30,
                 height: 30,
-                color: currentDir ? '#fff' : '#4a4e52',
+                color: currentDir ? tones.white : tones.greyOff,
                 cursor: currentDir ? 'pointer' : 'default',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontSize: '0.85rem',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                border: `1px solid ${white(0.12)}`,
               }}
             >
               ↑
@@ -753,16 +754,16 @@ export default function MemoryExplorerModal({
             style={{
               flex: 1,
               height: 32,
-              borderRadius: 20,
-              background: 'rgba(8, 11, 16, 0.55)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: 'var(--r-card)',
+              background: fade(tones.inkBase, 0.55),
+              border: `1px solid ${white(0.12)}`,
               display: 'flex',
               alignItems: 'center',
               padding: '0 10px',
               overflow: 'hidden',
             }}
           >
-            <GlassFolderIcon size={20} color="#5fcce6" badgeIcon="folder" glow={false} />
+            <GlassFolderIcon size={20} color={tones.ice} badgeIcon="folder" glow={false} />
 
             <div
               style={{
@@ -778,22 +779,22 @@ export default function MemoryExplorerModal({
                 const isLast = idx === breadcrumbs.length - 1
                 return (
                   <React.Fragment key={b.path}>
-                    {idx > 0 && <span style={{ color: 'rgba(255,255,255,0.25)', fontSize: '0.7rem' }}>/</span>}
+                    {idx > 0 && <span style={{ color: white(0.25), fontSize: '0.7rem' }}>/</span>}
                     <span
                       onClick={() => navigateTo(b.path)}
                       style={{
-                        color: isLast ? 'var(--hb-cyan-bright, #5fcce6)' : 'var(--hb-text-dim, #9aa0a6)',
+                        color: isLast ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
                         cursor: 'pointer',
                         padding: '2px 8px',
-                        borderRadius: 12,
+                        borderRadius: 'var(--r-tile)',
                         fontWeight: isLast ? 600 : 400,
                         whiteSpace: 'nowrap',
-                        background: isLast ? 'rgba(95, 204, 230, 0.12)' : 'transparent',
-                        border: isLast ? '1px solid rgba(95, 204, 230, 0.25)' : '1px solid transparent',
+                        background: isLast ? fade(tones.ice, 0.12) : 'transparent',
+                        border: isLast ? `1px solid ${fade(tones.ice, 0.25)}` : '1px solid transparent',
                         transition: 'all 0.15s ease',
                       }}
                       onMouseEnter={e => {
-                        if (!isLast) e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)'
+                        if (!isLast) e.currentTarget.style.background = white(0.08)
                       }}
                       onMouseLeave={e => {
                         if (!isLast) e.currentTarget.style.background = 'transparent'
@@ -813,9 +814,9 @@ export default function MemoryExplorerModal({
             style={{
               width: 230,
               height: 32,
-              borderRadius: 20,
-              background: 'rgba(8, 11, 16, 0.55)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: 'var(--r-card)',
+              background: fade(tones.inkBase, 0.55),
+              border: `1px solid ${white(0.12)}`,
               display: 'flex',
               alignItems: 'center',
               padding: '0 10px',
@@ -823,7 +824,7 @@ export default function MemoryExplorerModal({
               transition: 'border-color 0.2s',
             }}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--hb-cyan-bright, #5fcce6)" strokeWidth="2.2">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--hb-cyan-bright)" strokeWidth="2.2">
               <circle cx="11" cy="11" r="8" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
@@ -837,7 +838,7 @@ export default function MemoryExplorerModal({
                 background: 'transparent',
                 border: 'none',
                 outline: 'none',
-                color: '#fff',
+                color: tones.white,
                 fontSize: '0.76rem',
               }}
             />
@@ -847,7 +848,7 @@ export default function MemoryExplorerModal({
                 style={{
                   background: 'transparent',
                   border: 'none',
-                  color: '#8b949e',
+                  color: tones.greyLabel,
                   cursor: 'pointer',
                   fontSize: '0.75rem',
                   padding: 0,
@@ -864,8 +865,8 @@ export default function MemoryExplorerModal({
           style={{
             height: 42,
             flexShrink: 0,
-            background: 'rgba(15, 18, 26, 0.5)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+            background: fade(tones.inkPanel, 0.5),
+            borderBottom: `1px solid ${white(0.06)}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -878,8 +879,8 @@ export default function MemoryExplorerModal({
               onClick={() => setNewFileDialog({ open: true, filename: '' })}
               className="glass glass-interactive"
               style={{
-                color: 'var(--hb-cyan-bright, #5fcce6)',
-                borderRadius: 8,
+                color: 'var(--hb-cyan-bright)',
+                borderRadius: 'var(--r-xs)',
                 padding: '4px 12px',
                 fontSize: '0.75rem',
                 fontWeight: 600,
@@ -887,8 +888,8 @@ export default function MemoryExplorerModal({
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
-                border: '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.35)',
-                background: 'linear-gradient(180deg, rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.16) 0%, rgba(var(--hb-accent-rgb, 54, 171, 202), 0.05) 100%), var(--glass-fill)',
+                border: '1px solid rgba(var(--hb-cyan-bright-rgb), 0.35)',
+                background: 'linear-gradient(180deg, rgba(var(--hb-cyan-bright-rgb), 0.16) 0%, rgba(var(--hb-accent-rgb), 0.05) 100%), var(--glass-fill)',
               }}
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -912,8 +913,8 @@ export default function MemoryExplorerModal({
               onClick={() => setNewFolderDialog({ open: true, foldername: '' })}
               className="glass glass-interactive"
               style={{
-                color: 'var(--hb-amber-bright, #f2b75c)',
-                borderRadius: 8,
+                color: 'var(--hb-amber-bright)',
+                borderRadius: 'var(--r-xs)',
                 padding: '4px 12px',
                 fontSize: '0.75rem',
                 fontWeight: 600,
@@ -921,8 +922,8 @@ export default function MemoryExplorerModal({
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
-                border: '1px solid rgba(242, 183, 92, 0.35)',
-                background: 'linear-gradient(180deg, rgba(242, 183, 92, 0.14) 0%, rgba(217, 156, 68, 0.04) 100%), var(--glass-fill)',
+                border: `1px solid ${fade(tones.amberBright, 0.35)}`,
+                background: `linear-gradient(180deg, ${fade(tones.amberBright, 0.14)} 0%, ${fade(tones.amber, 0.04)} 100%), var(--glass-fill)`,
               }}
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -931,7 +932,7 @@ export default function MemoryExplorerModal({
               <span>+ YENİ KLASÖR</span>
             </button>
 
-            <span style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.12)', margin: '0 4px' }} />
+            <span style={{ width: 1, height: 20, background: white(0.12), margin: '0 4px' }} />
 
             {/* Rename button */}
             <button
@@ -940,15 +941,15 @@ export default function MemoryExplorerModal({
               title="Yeniden Adlandır (F2)"
               className="glass glass-interactive"
               style={{
-                color: selectedItem ? '#fff' : '#4a4e52',
-                borderRadius: 8,
+                color: selectedItem ? tones.white : tones.greyOff,
+                borderRadius: 'var(--r-xs)',
                 padding: '4px 10px',
                 fontSize: '0.75rem',
                 cursor: selectedItem ? 'pointer' : 'default',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
-                border: '1px solid rgba(255, 255, 255, 0.1)',
+                border: `1px solid ${white(0.1)}`,
                 opacity: selectedItem ? 1 : 0.45,
               }}
             >
@@ -966,15 +967,15 @@ export default function MemoryExplorerModal({
               title="Sil (Del)"
               className="glass glass-interactive"
               style={{
-                color: selectedItem ? '#ff6b6b' : '#4a4e52',
-                borderRadius: 8,
+                color: selectedItem ? tones.dangerDelete : tones.greyOff,
+                borderRadius: 'var(--r-xs)',
                 padding: '4px 10px',
                 fontSize: '0.75rem',
                 cursor: selectedItem ? 'pointer' : 'default',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
-                border: '1px solid rgba(255, 107, 107, 0.25)',
+                border: `1px solid ${fade(tones.dangerDelete, 0.25)}`,
                 opacity: selectedItem ? 1 : 0.45,
               }}
             >
@@ -995,12 +996,12 @@ export default function MemoryExplorerModal({
               style={{
                 width: 30,
                 height: 30,
-                color: 'var(--hb-cyan-bright, #5fcce6)',
+                color: 'var(--hb-cyan-bright)',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                border: `1px solid ${white(0.12)}`,
               }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -1014,21 +1015,21 @@ export default function MemoryExplorerModal({
               className="glass"
               style={{
                 display: 'flex',
-                borderRadius: 20,
+                borderRadius: 'var(--r-card)',
                 padding: 2,
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                background: 'rgba(8, 11, 16, 0.65)',
+                border: `1px solid ${white(0.12)}`,
+                background: fade(tones.inkBase, 0.65),
               }}
             >
               <button
                 onClick={() => setViewMode('tiles')}
                 title="Büyük Karolar Görünümü"
                 style={{
-                  background: viewMode === 'tiles' ? 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.22)' : 'transparent',
-                  color: viewMode === 'tiles' ? 'var(--hb-cyan-bright, #5fcce6)' : 'var(--hb-text-dim, #9aa0a6)',
+                  background: viewMode === 'tiles' ? 'rgba(var(--hb-cyan-bright-rgb), 0.22)' : 'transparent',
+                  color: viewMode === 'tiles' ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
                   border: 'none',
                   padding: '3px 10px',
-                  borderRadius: 16,
+                  borderRadius: 'var(--r-ctl)',
                   cursor: 'pointer',
                   fontSize: '0.72rem',
                   fontWeight: 600,
@@ -1041,11 +1042,11 @@ export default function MemoryExplorerModal({
                 onClick={() => setViewMode('details')}
                 title="Liste Ayrıntıları Görünümü"
                 style={{
-                  background: viewMode === 'details' ? 'rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.22)' : 'transparent',
-                  color: viewMode === 'details' ? 'var(--hb-cyan-bright, #5fcce6)' : 'var(--hb-text-dim, #9aa0a6)',
+                  background: viewMode === 'details' ? 'rgba(var(--hb-cyan-bright-rgb), 0.22)' : 'transparent',
+                  color: viewMode === 'details' ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
                   border: 'none',
                   padding: '3px 10px',
-                  borderRadius: 16,
+                  borderRadius: 'var(--r-ctl)',
                   cursor: 'pointer',
                   fontSize: '0.72rem',
                   fontWeight: 600,
@@ -1065,8 +1066,8 @@ export default function MemoryExplorerModal({
             style={{
               width: 250,
               flexShrink: 0,
-              background: 'rgba(10, 13, 18, 0.55)',
-              borderRight: '1px solid rgba(255, 255, 255, 0.08)',
+              background: fade(tones.inkBase, 0.55),
+              borderRight: `1px solid ${white(0.08)}`,
               overflowY: 'auto',
               padding: '12px 8px',
             }}
@@ -1075,10 +1076,10 @@ export default function MemoryExplorerModal({
             <div
               style={{
                 padding: '4px 10px',
-                fontFamily: "'Rajdhani', sans-serif",
+                fontFamily: 'var(--font-ui)',
                 fontSize: '0.72rem',
                 fontWeight: 700,
-                color: 'var(--hb-cyan-bright, #5fcce6)',
+                color: 'var(--hb-cyan-bright)',
                 letterSpacing: '0.12em',
                 textTransform: 'uppercase',
                 display: 'flex',
@@ -1092,14 +1093,14 @@ export default function MemoryExplorerModal({
 
             <div style={{ marginBottom: 14 }}>
               {[
-                { label: 'Tüm Hafıza (Kök)', path: '', icon: 'folder', color: '#5fcce6' },
-                { label: 'Finans & Ledger', path: 'finance', icon: 'finance', color: '#f2b75c' },
-                { label: 'Sağlık & Athlete', path: 'wellness', icon: 'wellness', color: '#51cf66' },
-                { label: 'Projeler & Kod', path: 'projects', icon: 'projects', color: '#4dabf7' },
-                { label: 'Sosyal Ağ', path: 'social', icon: 'social', color: '#e599f7' },
-                { label: 'Akademik & KPSS', path: 'academic', icon: 'academic', color: '#ffd43b' },
-                { label: 'Siber Güvenlik', path: 'cybersec', icon: 'cybersec', color: '#ff6b6b' },
-                { label: 'Sistem & Ops', path: 'ops', icon: 'ops', color: '#20c997' },
+                { label: 'Tüm Hafıza (Kök)', path: '', icon: 'folder', color: tones.ice },
+                { label: 'Finans & Ledger', path: 'finance', icon: 'finance', color: tones.amberBright },
+                { label: 'Sağlık & Athlete', path: 'wellness', icon: 'wellness', color: tones.tagGreen },
+                { label: 'Projeler & Kod', path: 'projects', icon: 'projects', color: tones.tagBlue },
+                { label: 'Sosyal Ağ', path: 'social', icon: 'social', color: tones.tagPink },
+                { label: 'Akademik & KPSS', path: 'academic', icon: 'academic', color: tones.tagYellow },
+                { label: 'Siber Güvenlik', path: 'cybersec', icon: 'cybersec', color: tones.dangerDelete },
+                { label: 'Sistem & Ops', path: 'ops', icon: 'ops', color: tones.tagTeal },
               ].map(item => {
                 const isActive = currentDir === item.path
                 return (
@@ -1112,11 +1113,11 @@ export default function MemoryExplorerModal({
                       alignItems: 'center',
                       gap: 8,
                       padding: '6px 10px',
-                      borderRadius: 8,
+                      borderRadius: 'var(--r-xs)',
                       cursor: 'pointer',
                       fontSize: '0.78rem',
                       marginBottom: 2,
-                      color: isActive ? '#fff' : 'var(--hb-text-dim, #9aa0a6)',
+                      color: isActive ? tones.white : 'var(--hb-text-dim)',
                       background: isActive ? `${item.color}22` : 'transparent',
                       border: isActive ? `1px solid ${item.color}66` : '1px solid transparent',
                       transition: 'all 0.15s ease',
@@ -1138,13 +1139,13 @@ export default function MemoryExplorerModal({
             <div
               style={{
                 padding: '4px 10px',
-                fontFamily: "'Rajdhani', sans-serif",
+                fontFamily: 'var(--font-ui)',
                 fontSize: '0.72rem',
                 fontWeight: 700,
-                color: 'var(--hb-amber-bright, #f2b75c)',
+                color: 'var(--hb-amber-bright)',
                 letterSpacing: '0.12em',
                 textTransform: 'uppercase',
-                borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                borderTop: `1px solid ${white(0.08)}`,
                 paddingTop: 10,
                 marginBottom: 4,
               }}
@@ -1161,7 +1162,7 @@ export default function MemoryExplorerModal({
               flex: 1,
               display: 'flex',
               flexDirection: 'column',
-              background: 'rgba(10, 13, 19, 0.4)',
+              background: fade(tones.inkWell, 0.4),
               overflow: 'hidden',
             }}
             onClick={() => setSelectedItem(null)}
@@ -1175,16 +1176,16 @@ export default function MemoryExplorerModal({
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 12,
-                  color: 'var(--hb-cyan-bright, #5fcce6)',
+                  color: 'var(--hb-cyan-bright)',
                 }}
               >
                 <span
                   style={{
                     width: 28,
                     height: 28,
-                    border: '2px solid rgba(95, 204, 230, 0.2)',
-                    borderTopColor: 'var(--hb-cyan-bright, #5fcce6)',
-                    borderRadius: '50%',
+                    border: `2px solid ${fade(tones.ice, 0.2)}`,
+                    borderTopColor: 'var(--hb-cyan-bright)',
+                    borderRadius: 'var(--r-pill)',
                     animation: 'spin 0.8s linear infinite',
                   }}
                 />
@@ -1200,23 +1201,23 @@ export default function MemoryExplorerModal({
                   flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: '#6e7681',
+                  color: tones.greyFaint,
                 }}
               >
-                <GlassFolderIcon size={64} color="var(--hb-cyan-bright, #5fcce6)" badgeIcon="folder" glow={false} />
+                <GlassFolderIcon size={64} color="var(--hb-cyan-bright)" badgeIcon="folder" glow={false} />
                 <span
                   style={{
-                    fontFamily: "'Rajdhani', sans-serif",
+                    fontFamily: 'var(--font-ui)',
                     fontSize: '1.05rem',
                     fontWeight: 700,
-                    color: '#fff',
+                    color: tones.white,
                     marginTop: 14,
                     letterSpacing: '0.06em',
                   }}
                 >
                   BU DİZİN BOŞ
                 </span>
-                <span style={{ fontSize: '0.76rem', color: '#8b949e', marginTop: 4 }}>
+                <span style={{ fontSize: '0.76rem', color: tones.greyLabel, marginTop: 4 }}>
                   Yukarıdaki "+ Yeni Dosya" veya "+ Yeni Klasör" butonuyla yeni bir kayıt oluşturabilirsiniz.
                 </span>
               </div>
@@ -1231,17 +1232,17 @@ export default function MemoryExplorerModal({
                     gridTemplateColumns: 'minmax(220px, 3fr) 150px 100px 100px 90px',
                     alignItems: 'center',
                     padding: '0 16px',
-                    borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-                    fontFamily: "'Rajdhani', sans-serif",
+                    borderBottom: `1px solid ${white(0.1)}`,
+                    fontFamily: 'var(--font-ui)',
                     fontSize: '0.76rem',
                     fontWeight: 700,
                     letterSpacing: '0.08em',
-                    color: 'var(--hb-cyan-bright, #5fcce6)',
+                    color: 'var(--hb-cyan-bright)',
                     userSelect: 'none',
                     position: 'sticky',
                     top: 0,
-                    background: 'rgba(14, 18, 26, 0.95)',
-                    backdropFilter: 'blur(10px)',
+                    background: fade(tones.inkPanel, 0.95),
+                    backdropFilter: 'blur(var(--blur-4))',
                     zIndex: 5,
                   }}
                 >
@@ -1274,11 +1275,11 @@ export default function MemoryExplorerModal({
                         gridTemplateColumns: 'minmax(220px, 3fr) 150px 100px 100px 90px',
                         alignItems: 'center',
                         padding: '0 16px',
-                        borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
+                        borderBottom: `1px solid ${white(0.04)}`,
                         fontSize: '0.8rem',
                         cursor: 'pointer',
                         background: isSel ? `${theme.color}20` : 'transparent',
-                        color: isSel ? '#fff' : '#e6edf3',
+                        color: isSel ? tones.white : tones.textMist,
                         borderLeft: isSel ? `3px solid ${theme.color}` : '3px solid transparent',
                         userSelect: 'none',
                         transition: 'all 0.15s ease',
@@ -1291,9 +1292,9 @@ export default function MemoryExplorerModal({
                         </span>
                       </div>
 
-                      <span style={{ color: 'var(--hb-text-faint, #5f6368)', fontSize: '0.74rem' }}>--</span>
+                      <span style={{ color: 'var(--hb-text-faint)', fontSize: '0.74rem' }}>--</span>
                       <span style={{ color: theme.color, fontSize: '0.72rem', fontWeight: 600 }}>DİZİN</span>
-                      <span style={{ color: 'var(--hb-text-dim, #9aa0a6)', fontSize: '0.74rem' }}>{fo.count} dosya</span>
+                      <span style={{ color: 'var(--hb-text-dim)', fontSize: '0.74rem' }}>{fo.count} dosya</span>
 
                       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                         <button
@@ -1304,7 +1305,7 @@ export default function MemoryExplorerModal({
                           className="glass glass-interactive"
                           style={{
                             padding: '3px 8px',
-                            borderRadius: 4,
+                            borderRadius: 'var(--r-xs)',
                             fontSize: '0.68rem',
                             color: theme.color,
                             border: `1px solid ${theme.color}44`,
@@ -1341,18 +1342,18 @@ export default function MemoryExplorerModal({
                         gridTemplateColumns: 'minmax(220px, 3fr) 150px 100px 100px 90px',
                         alignItems: 'center',
                         padding: '0 16px',
-                        borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
+                        borderBottom: `1px solid ${white(0.04)}`,
                         fontSize: '0.8rem',
                         cursor: 'pointer',
-                        background: isSel ? 'rgba(95, 204, 230, 0.16)' : 'transparent',
-                        color: isSel ? '#fff' : '#e6edf3',
-                        borderLeft: isSel ? '3px solid var(--hb-cyan-bright, #5fcce6)' : '3px solid transparent',
+                        background: isSel ? fade(tones.ice, 0.16) : 'transparent',
+                        color: isSel ? tones.white : tones.textMist,
+                        borderLeft: isSel ? '3px solid var(--hb-cyan-bright)' : '3px solid transparent',
                         userSelect: 'none',
                         transition: 'all 0.15s ease',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, overflow: 'hidden' }}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--hb-cyan-bright, #5fcce6)" strokeWidth="1.8">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--hb-cyan-bright)" strokeWidth="1.8">
                           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                           <polyline points="14 2 14 8 20 8" />
                           <line x1="16" y1="13" x2="8" y2="13" />
@@ -1363,9 +1364,9 @@ export default function MemoryExplorerModal({
                         </span>
                       </div>
 
-                      <span style={{ color: 'var(--hb-text-dim, #9aa0a6)', fontSize: '0.74rem' }}>{formatDate(fi.updated_at)}</span>
-                      <span style={{ color: 'var(--hb-cyan-bright, #5fcce6)', fontSize: '0.72rem' }}>Markdown</span>
-                      <span style={{ color: 'var(--hb-text-dim, #9aa0a6)', fontSize: '0.74rem' }}>{formatBytes(fi.content.length)}</span>
+                      <span style={{ color: 'var(--hb-text-dim)', fontSize: '0.74rem' }}>{formatDate(fi.updated_at)}</span>
+                      <span style={{ color: 'var(--hb-cyan-bright)', fontSize: '0.72rem' }}>Markdown</span>
+                      <span style={{ color: 'var(--hb-text-dim)', fontSize: '0.74rem' }}>{formatBytes(fi.content.length)}</span>
 
                       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                         <button
@@ -1376,10 +1377,10 @@ export default function MemoryExplorerModal({
                           className="glass glass-interactive"
                           style={{
                             padding: '3px 8px',
-                            borderRadius: 4,
+                            borderRadius: 'var(--r-xs)',
                             fontSize: '0.68rem',
-                            color: 'var(--hb-cyan-bright, #5fcce6)',
-                            border: '1px solid rgba(var(--hb-cyan-bright-rgb, 95, 204, 230), 0.35)',
+                            color: 'var(--hb-cyan-bright)',
+                            border: '1px solid rgba(var(--hb-cyan-bright-rgb), 0.35)',
                             background: 'transparent',
                             cursor: 'pointer',
                           }}
@@ -1423,10 +1424,10 @@ export default function MemoryExplorerModal({
                       style={{
                         height: 140,
                         background: isSel
-                          ? `linear-gradient(135deg, ${theme.color}25 0%, rgba(12, 16, 24, 0.8) 100%), var(--glass-fill)`
-                          : 'linear-gradient(135deg, rgba(255, 255, 255, 0.04) 0%, rgba(12, 16, 24, 0.65) 100%), var(--glass-fill)',
-                        border: `1px solid ${isSel ? theme.color : 'rgba(255,255,255,0.12)'}`,
-                        borderRadius: 12,
+                          ? `linear-gradient(135deg, ${theme.color}25 0%, ${fade(tones.inkPanel, 0.8)} 100%), var(--glass-fill)`
+                          : `linear-gradient(135deg, ${white(0.04)} 0%, ${fade(tones.inkPanel, 0.65)} 100%), var(--glass-fill)`,
+                        border: `1px solid ${isSel ? theme.color : white(0.12)}`,
+                        borderRadius: 'var(--r-tile)',
                         padding: '12px 8px',
                         display: 'flex',
                         flexDirection: 'column',
@@ -1442,10 +1443,10 @@ export default function MemoryExplorerModal({
                       onMouseEnter={e => {
                         e.currentTarget.style.borderColor = theme.color
                         e.currentTarget.style.transform = 'translateY(-3px)'
-                        e.currentTarget.style.boxShadow = `0 10px 28px ${theme.color}28, inset 0 1px 0 rgba(255,255,255,0.22)`
+                        e.currentTarget.style.boxShadow = `0 10px 28px ${theme.color}28, inset 0 1px 0 ${white(0.22)}`
                       }}
                       onMouseLeave={e => {
-                        e.currentTarget.style.borderColor = isSel ? theme.color : 'rgba(255,255,255,0.12)'
+                        e.currentTarget.style.borderColor = isSel ? theme.color : white(0.12)
                         e.currentTarget.style.transform = 'translateY(0)'
                         e.currentTarget.style.boxShadow = isSel ? `0 8px 24px ${theme.color}33` : 'var(--glass-shadow)'
                       }}
@@ -1459,7 +1460,7 @@ export default function MemoryExplorerModal({
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           width: '100%',
-                          color: '#fff',
+                          color: tones.white,
                         }}
                       >
                         {fo.name}
@@ -1472,7 +1473,7 @@ export default function MemoryExplorerModal({
                           background: `${theme.color}18`,
                           border: `1px solid ${theme.color}33`,
                           padding: '1px 6px',
-                          borderRadius: 4,
+                          borderRadius: 'var(--r-xs)',
                         }}
                       >
                         {fo.count} dosya
@@ -1500,10 +1501,10 @@ export default function MemoryExplorerModal({
                       style={{
                         height: 140,
                         background: isSel
-                          ? 'linear-gradient(135deg, rgba(95, 204, 230, 0.2) 0%, rgba(12, 16, 24, 0.8) 100%), var(--glass-fill)'
-                          : 'linear-gradient(135deg, rgba(255, 255, 255, 0.04) 0%, rgba(12, 16, 24, 0.65) 100%), var(--glass-fill)',
-                        border: `1px solid ${isSel ? 'var(--hb-cyan-bright, #5fcce6)' : 'rgba(255,255,255,0.12)'}`,
-                        borderRadius: 12,
+                          ? `linear-gradient(135deg, ${fade(tones.ice, 0.2)} 0%, ${fade(tones.inkPanel, 0.8)} 100%), var(--glass-fill)`
+                          : `linear-gradient(135deg, ${white(0.04)} 0%, ${fade(tones.inkPanel, 0.65)} 100%), var(--glass-fill)`,
+                        border: `1px solid ${isSel ? 'var(--hb-cyan-bright)' : white(0.12)}`,
+                        borderRadius: 'var(--r-tile)',
                         padding: '12px 8px',
                         display: 'flex',
                         flexDirection: 'column',
@@ -1513,31 +1514,31 @@ export default function MemoryExplorerModal({
                         cursor: 'pointer',
                         textAlign: 'center',
                         userSelect: 'none',
-                        boxShadow: isSel ? '0 8px 24px rgba(95, 204, 230, 0.28)' : 'var(--glass-shadow)',
+                        boxShadow: isSel ? `0 8px 24px ${fade(tones.ice, 0.28)}` : 'var(--glass-shadow)',
                         transition: 'all 0.22s cubic-bezier(0.2, 0.9, 0.3, 1)',
                       }}
                       onMouseEnter={e => {
-                        e.currentTarget.style.borderColor = 'var(--hb-cyan-bright, #5fcce6)'
+                        e.currentTarget.style.borderColor = 'var(--hb-cyan-bright)'
                         e.currentTarget.style.transform = 'translateY(-3px)'
-                        e.currentTarget.style.boxShadow = '0 10px 28px rgba(95, 204, 230, 0.22), inset 0 1px 0 rgba(255,255,255,0.22)'
+                        e.currentTarget.style.boxShadow = `0 10px 28px ${fade(tones.ice, 0.22)}, inset 0 1px 0 ${white(0.22)}`
                       }}
                       onMouseLeave={e => {
-                        e.currentTarget.style.borderColor = isSel ? 'var(--hb-cyan-bright, #5fcce6)' : 'rgba(255,255,255,0.12)'
+                        e.currentTarget.style.borderColor = isSel ? 'var(--hb-cyan-bright)' : white(0.12)
                         e.currentTarget.style.transform = 'translateY(0)'
-                        e.currentTarget.style.boxShadow = isSel ? '0 8px 24px rgba(95, 204, 230, 0.28)' : 'var(--glass-shadow)'
+                        e.currentTarget.style.boxShadow = isSel ? `0 8px 24px ${fade(tones.ice, 0.28)}` : 'var(--glass-shadow)'
                       }}
                     >
                       {/* Fluid Glass Document Graphic */}
                       <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
                         <path
                           d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"
-                          fill="rgba(95, 204, 230, 0.12)"
-                          stroke="var(--hb-cyan-bright, #5fcce6)"
+                          fill={fade(tones.ice, 0.12)}
+                          stroke="var(--hb-cyan-bright)"
                           strokeWidth="1.5"
                         />
-                        <polyline points="14 2 14 8 20 8" stroke="var(--hb-cyan-bright, #5fcce6)" strokeWidth="1.5" />
-                        <line x1="8" y1="13" x2="16" y2="13" stroke="rgba(255,255,255,0.4)" strokeWidth="1.5" strokeLinecap="round" />
-                        <line x1="8" y1="17" x2="13" y2="17" stroke="rgba(255,255,255,0.3)" strokeWidth="1.5" strokeLinecap="round" />
+                        <polyline points="14 2 14 8 20 8" stroke="var(--hb-cyan-bright)" strokeWidth="1.5" />
+                        <line x1="8" y1="13" x2="16" y2="13" stroke={white(0.4)} strokeWidth="1.5" strokeLinecap="round" />
+                        <line x1="8" y1="17" x2="13" y2="17" stroke={white(0.3)} strokeWidth="1.5" strokeLinecap="round" />
                       </svg>
                       <span
                         title={filename}
@@ -1548,7 +1549,7 @@ export default function MemoryExplorerModal({
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           width: '100%',
-                          color: '#fff',
+                          color: tones.white,
                         }}
                       >
                         {filename}
@@ -1557,7 +1558,7 @@ export default function MemoryExplorerModal({
                         style={{
                           fontFamily: 'var(--font-mono), monospace',
                           fontSize: '0.64rem',
-                          color: 'var(--hb-text-dim, #9aa0a6)',
+                          color: 'var(--hb-text-dim)',
                         }}
                       >
                         {formatBytes(fi.content.length)}
@@ -1575,14 +1576,14 @@ export default function MemoryExplorerModal({
           style={{
             height: 32,
             flexShrink: 0,
-            background: 'rgba(8, 11, 16, 0.85)',
-            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+            background: fade(tones.inkBase, 0.85),
+            borderTop: `1px solid ${white(0.08)}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '0 16px',
             fontSize: '0.74rem',
-            color: 'var(--hb-text-dim, #9aa0a6)',
+            color: 'var(--hb-text-dim)',
             userSelect: 'none',
           }}
         >
@@ -1591,8 +1592,8 @@ export default function MemoryExplorerModal({
               {currentFolders.length} DİZİN · {currentFiles.length} DOSYA
             </span>
             {selectedItem && (
-              <span style={{ color: 'var(--hb-cyan-bright, #5fcce6)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--hb-cyan-bright, #5fcce6)' }} />
+              <span style={{ color: 'var(--hb-cyan-bright)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 5, height: 5, borderRadius: 'var(--r-pill)', background: 'var(--hb-cyan-bright)' }} />
                 SEÇİLİ: {selectedItem.name} ({selectedItem.type === 'folder' ? 'Dizin' : 'Dosya'})
               </span>
             )}
@@ -1603,7 +1604,7 @@ export default function MemoryExplorerModal({
               style={{
                 fontFamily: 'var(--font-mono), monospace',
                 fontSize: '0.64rem',
-                color: 'var(--hb-text-faint, #5f6368)',
+                color: 'var(--hb-text-faint)',
               }}
             >
               UTF-8 // MARKDOWN // SYSTEM_VAULT
@@ -1665,9 +1666,9 @@ export default function MemoryExplorerModal({
             position: 'fixed',
             inset: 0,
             zIndex: 10000,
-            background: 'rgba(2, 4, 8, 0.75)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
+            background: fade(tones.inkVoid, 0.75),
+            backdropFilter: 'blur(var(--blur-6))',
+            WebkitBackdropFilter: 'blur(var(--blur-6))',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1678,32 +1679,32 @@ export default function MemoryExplorerModal({
             className="glass"
             style={{
               width: 380,
-              borderRadius: 14,
+              borderRadius: 'var(--r-tile)',
               padding: '20px 22px',
-              border: '1px solid rgba(255, 255, 255, 0.16)',
-              background: 'linear-gradient(145deg, rgba(22, 26, 36, 0.88) 0%, rgba(12, 15, 22, 0.95) 100%), var(--glass-fill)',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.8), 0 0 30px rgba(95, 204, 230, 0.15)',
+              border: `1px solid ${white(0.16)}`,
+              background: `linear-gradient(145deg, ${fade(tones.inkRaised, 0.88)} 0%, ${fade(tones.inkPanel, 0.95)} 100%), var(--glass-fill)`,
+              boxShadow: `0 24px 60px ${black(0.8)}, 0 0 30px ${fade(tones.ice, 0.15)}`,
               display: 'flex',
               flexDirection: 'column',
               gap: 14,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <GlassFolderIcon size={28} color="#5fcce6" badgeIcon="folder" glow={false} />
+              <GlassFolderIcon size={28} color={tones.ice} badgeIcon="folder" glow={false} />
               <span
                 style={{
-                  fontFamily: "'Rajdhani', sans-serif",
+                  fontFamily: 'var(--font-ui)',
                   fontSize: '0.98rem',
                   fontWeight: 700,
                   letterSpacing: '0.08em',
-                  color: '#fff',
+                  color: tones.white,
                 }}
               >
                 YENİDEN ADLANDIR // RENAME
               </span>
             </div>
 
-            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim, #9aa0a6)' }}>
+            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim)' }}>
               {renameDialog.item.name} için yeni bir isim girin:
             </p>
 
@@ -1719,17 +1720,17 @@ export default function MemoryExplorerModal({
               style={{
                 width: '100%',
                 padding: '8px 12px',
-                borderRadius: 8,
-                background: 'rgba(8, 11, 16, 0.65)',
-                border: '1px solid rgba(95, 204, 230, 0.4)',
-                color: '#fff',
+                borderRadius: 'var(--r-xs)',
+                background: fade(tones.inkBase, 0.65),
+                border: `1px solid ${fade(tones.ice, 0.4)}`,
+                color: tones.white,
                 fontSize: '0.85rem',
                 outline: 'none',
               }}
             />
 
             {renameDialog.error && (
-              <span style={{ fontSize: '0.74rem', color: '#ff6b6b' }}>{renameDialog.error}</span>
+              <span style={{ fontSize: '0.74rem', color: tones.dangerDelete }}>{renameDialog.error}</span>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
@@ -1738,11 +1739,11 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 14px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
-                  color: 'var(--hb-text-dim, #9aa0a6)',
+                  color: 'var(--hb-text-dim)',
                   cursor: 'pointer',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  border: `1px solid ${white(0.12)}`,
                 }}
               >
                 İptal
@@ -1752,13 +1753,13 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 16px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
                   fontWeight: 600,
-                  color: '#fff',
+                  color: tones.white,
                   cursor: 'pointer',
-                  background: 'linear-gradient(180deg, rgba(95, 204, 230, 0.3) 0%, rgba(54, 171, 202, 0.15) 100%), var(--glass-fill)',
-                  border: '1px solid var(--hb-cyan-bright, #5fcce6)',
+                  background: `linear-gradient(180deg, ${fade(tones.ice, 0.3)} 0%, ${fade(tones.cyan, 0.15)} 100%), var(--glass-fill)`,
+                  border: '1px solid var(--hb-cyan-bright)',
                 }}
               >
                 Kaydet
@@ -1775,9 +1776,9 @@ export default function MemoryExplorerModal({
             position: 'fixed',
             inset: 0,
             zIndex: 10000,
-            background: 'rgba(2, 4, 8, 0.75)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
+            background: fade(tones.inkVoid, 0.75),
+            backdropFilter: 'blur(var(--blur-6))',
+            WebkitBackdropFilter: 'blur(var(--blur-6))',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1788,42 +1789,42 @@ export default function MemoryExplorerModal({
             className="glass"
             style={{
               width: 380,
-              borderRadius: 14,
+              borderRadius: 'var(--r-tile)',
               padding: '20px 22px',
-              border: '1px solid rgba(255, 107, 107, 0.35)',
-              background: 'linear-gradient(145deg, rgba(28, 20, 22, 0.9) 0%, rgba(14, 10, 12, 0.95) 100%), var(--glass-fill)',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.8), 0 0 30px rgba(255, 107, 107, 0.2)',
+              border: `1px solid ${fade(tones.dangerDelete, 0.35)}`,
+              background: `linear-gradient(145deg, ${fade(tones.inkBloodRaised, 0.9)} 0%, ${fade(tones.inkBlood, 0.95)} 100%), var(--glass-fill)`,
+              boxShadow: `0 24px 60px ${black(0.8)}, 0 0 30px ${fade(tones.dangerDelete, 0.2)}`,
               display: 'flex',
               flexDirection: 'column',
               gap: 14,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: '1.2rem', color: '#ff6b6b' }}>⚠</span>
+              <span style={{ fontSize: '1.2rem', color: tones.dangerDelete }}>⚠</span>
               <span
                 style={{
-                  fontFamily: "'Rajdhani', sans-serif",
+                  fontFamily: 'var(--font-ui)',
                   fontSize: '0.98rem',
                   fontWeight: 700,
                   letterSpacing: '0.08em',
-                  color: '#ff6b6b',
+                  color: tones.dangerDelete,
                 }}
               >
                 SİLME ONAYI // DELETE CONFIRM
               </span>
             </div>
 
-            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim, #9aa0a6)', lineHeight: 1.5 }}>
-              <strong style={{ color: '#fff' }}>"{deleteDialog.item.name}"</strong> öğesini silmek istediğinizden emin misiniz?
+            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim)', lineHeight: 1.5 }}>
+              <strong style={{ color: tones.white }}>"{deleteDialog.item.name}"</strong> öğesini silmek istediğinizden emin misiniz?
               {deleteDialog.item.type === 'folder' && (
-                <span style={{ display: 'block', marginTop: 4, color: '#f2b75c' }}>
+                <span style={{ display: 'block', marginTop: 4, color: tones.amberBright }}>
                   Klasörün içerisindeki tüm alt dosyalar da arşivden silinecektir.
                 </span>
               )}
             </p>
 
             {deleteDialog.error && (
-              <span style={{ fontSize: '0.74rem', color: '#ff6b6b' }}>{deleteDialog.error}</span>
+              <span style={{ fontSize: '0.74rem', color: tones.dangerDelete }}>{deleteDialog.error}</span>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
@@ -1833,11 +1834,11 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 14px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
-                  color: 'var(--hb-text-dim, #9aa0a6)',
+                  color: 'var(--hb-text-dim)',
                   cursor: 'pointer',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  border: `1px solid ${white(0.12)}`,
                 }}
               >
                 İptal
@@ -1848,13 +1849,13 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 16px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
                   fontWeight: 600,
-                  color: '#fff',
+                  color: tones.white,
                   cursor: 'pointer',
-                  background: 'linear-gradient(180deg, rgba(200, 74, 58, 0.35) 0%, rgba(160, 50, 40, 0.2) 100%), var(--glass-fill)',
-                  border: '1px solid #ff6b6b',
+                  background: `linear-gradient(180deg, ${fade(tones.red, 0.35)} 0%, ${fade(tones.dangerDeep, 0.2)} 100%), var(--glass-fill)`,
+                  border: `1px solid ${tones.dangerDelete}`,
                 }}
               >
                 {deleteDialog.loading ? 'Siliniyor...' : 'Evet, Sil'}
@@ -1871,9 +1872,9 @@ export default function MemoryExplorerModal({
             position: 'fixed',
             inset: 0,
             zIndex: 10000,
-            background: 'rgba(2, 4, 8, 0.75)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
+            background: fade(tones.inkVoid, 0.75),
+            backdropFilter: 'blur(var(--blur-6))',
+            WebkitBackdropFilter: 'blur(var(--blur-6))',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1884,32 +1885,32 @@ export default function MemoryExplorerModal({
             className="glass"
             style={{
               width: 380,
-              borderRadius: 14,
+              borderRadius: 'var(--r-tile)',
               padding: '20px 22px',
-              border: '1px solid rgba(255, 255, 255, 0.16)',
-              background: 'linear-gradient(145deg, rgba(22, 26, 36, 0.88) 0%, rgba(12, 15, 22, 0.95) 100%), var(--glass-fill)',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.8), 0 0 30px rgba(95, 204, 230, 0.15)',
+              border: `1px solid ${white(0.16)}`,
+              background: `linear-gradient(145deg, ${fade(tones.inkRaised, 0.88)} 0%, ${fade(tones.inkPanel, 0.95)} 100%), var(--glass-fill)`,
+              boxShadow: `0 24px 60px ${black(0.8)}, 0 0 30px ${fade(tones.ice, 0.15)}`,
               display: 'flex',
               flexDirection: 'column',
               gap: 14,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: '1.2rem', color: 'var(--hb-cyan-bright, #5fcce6)' }}>+</span>
+              <span style={{ fontSize: '1.2rem', color: 'var(--hb-cyan-bright)' }}>+</span>
               <span
                 style={{
-                  fontFamily: "'Rajdhani', sans-serif",
+                  fontFamily: 'var(--font-ui)',
                   fontSize: '0.98rem',
                   fontWeight: 700,
                   letterSpacing: '0.08em',
-                  color: '#fff',
+                  color: tones.white,
                 }}
               >
                 YENİ HAFIZA DOSYASI // NEW FILE
               </span>
             </div>
 
-            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim, #9aa0a6)' }}>
+            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim)' }}>
               Hedef: <code>{currentDir ? `/memories/${currentDir}/` : '/memories/'}</code>
             </p>
 
@@ -1926,17 +1927,17 @@ export default function MemoryExplorerModal({
               style={{
                 width: '100%',
                 padding: '8px 12px',
-                borderRadius: 8,
-                background: 'rgba(8, 11, 16, 0.65)',
-                border: '1px solid rgba(95, 204, 230, 0.4)',
-                color: '#fff',
+                borderRadius: 'var(--r-xs)',
+                background: fade(tones.inkBase, 0.65),
+                border: `1px solid ${fade(tones.ice, 0.4)}`,
+                color: tones.white,
                 fontSize: '0.85rem',
                 outline: 'none',
               }}
             />
 
             {newFileDialog.error && (
-              <span style={{ fontSize: '0.74rem', color: '#ff6b6b' }}>{newFileDialog.error}</span>
+              <span style={{ fontSize: '0.74rem', color: tones.dangerDelete }}>{newFileDialog.error}</span>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
@@ -1945,11 +1946,11 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 14px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
-                  color: 'var(--hb-text-dim, #9aa0a6)',
+                  color: 'var(--hb-text-dim)',
                   cursor: 'pointer',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  border: `1px solid ${white(0.12)}`,
                 }}
               >
                 İptal
@@ -1959,13 +1960,13 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 16px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
                   fontWeight: 600,
-                  color: '#fff',
+                  color: tones.white,
                   cursor: 'pointer',
-                  background: 'linear-gradient(180deg, rgba(95, 204, 230, 0.3) 0%, rgba(54, 171, 202, 0.15) 100%), var(--glass-fill)',
-                  border: '1px solid var(--hb-cyan-bright, #5fcce6)',
+                  background: `linear-gradient(180deg, ${fade(tones.ice, 0.3)} 0%, ${fade(tones.cyan, 0.15)} 100%), var(--glass-fill)`,
+                  border: '1px solid var(--hb-cyan-bright)',
                 }}
               >
                 Oluştur
@@ -1982,9 +1983,9 @@ export default function MemoryExplorerModal({
             position: 'fixed',
             inset: 0,
             zIndex: 10000,
-            background: 'rgba(2, 4, 8, 0.75)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
+            background: fade(tones.inkVoid, 0.75),
+            backdropFilter: 'blur(var(--blur-6))',
+            WebkitBackdropFilter: 'blur(var(--blur-6))',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1995,32 +1996,32 @@ export default function MemoryExplorerModal({
             className="glass"
             style={{
               width: 380,
-              borderRadius: 14,
+              borderRadius: 'var(--r-tile)',
               padding: '20px 22px',
-              border: '1px solid rgba(255, 255, 255, 0.16)',
-              background: 'linear-gradient(145deg, rgba(22, 26, 36, 0.88) 0%, rgba(12, 15, 22, 0.95) 100%), var(--glass-fill)',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.8), 0 0 30px rgba(242, 183, 92, 0.15)',
+              border: `1px solid ${white(0.16)}`,
+              background: `linear-gradient(145deg, ${fade(tones.inkRaised, 0.88)} 0%, ${fade(tones.inkPanel, 0.95)} 100%), var(--glass-fill)`,
+              boxShadow: `0 24px 60px ${black(0.8)}, 0 0 30px ${fade(tones.amberBright, 0.15)}`,
               display: 'flex',
               flexDirection: 'column',
               gap: 14,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <GlassFolderIcon size={28} color="#f2b75c" badgeIcon="folder" glow={false} />
+              <GlassFolderIcon size={28} color={tones.amberBright} badgeIcon="folder" glow={false} />
               <span
                 style={{
-                  fontFamily: "'Rajdhani', sans-serif",
+                  fontFamily: 'var(--font-ui)',
                   fontSize: '0.98rem',
                   fontWeight: 700,
                   letterSpacing: '0.08em',
-                  color: '#fff',
+                  color: tones.white,
                 }}
               >
                 YENİ KLASÖR // NEW FOLDER
               </span>
             </div>
 
-            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim, #9aa0a6)' }}>
+            <p style={{ fontSize: '0.78rem', color: 'var(--hb-text-dim)' }}>
               Hedef: <code>{currentDir ? `/memories/${currentDir}/` : '/memories/'}</code>
             </p>
 
@@ -2037,17 +2038,17 @@ export default function MemoryExplorerModal({
               style={{
                 width: '100%',
                 padding: '8px 12px',
-                borderRadius: 8,
-                background: 'rgba(8, 11, 16, 0.65)',
-                border: '1px solid rgba(242, 183, 92, 0.4)',
-                color: '#fff',
+                borderRadius: 'var(--r-xs)',
+                background: fade(tones.inkBase, 0.65),
+                border: `1px solid ${fade(tones.amberBright, 0.4)}`,
+                color: tones.white,
                 fontSize: '0.85rem',
                 outline: 'none',
               }}
             />
 
             {newFolderDialog.error && (
-              <span style={{ fontSize: '0.74rem', color: '#ff6b6b' }}>{newFolderDialog.error}</span>
+              <span style={{ fontSize: '0.74rem', color: tones.dangerDelete }}>{newFolderDialog.error}</span>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
@@ -2056,11 +2057,11 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 14px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
-                  color: 'var(--hb-text-dim, #9aa0a6)',
+                  color: 'var(--hb-text-dim)',
                   cursor: 'pointer',
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  border: `1px solid ${white(0.12)}`,
                 }}
               >
                 İptal
@@ -2070,13 +2071,13 @@ export default function MemoryExplorerModal({
                 className="glass glass-interactive"
                 style={{
                   padding: '6px 16px',
-                  borderRadius: 8,
+                  borderRadius: 'var(--r-xs)',
                   fontSize: '0.78rem',
                   fontWeight: 600,
-                  color: '#fff',
+                  color: tones.white,
                   cursor: 'pointer',
-                  background: 'linear-gradient(180deg, rgba(242, 183, 92, 0.3) 0%, rgba(217, 156, 68, 0.15) 100%), var(--glass-fill)',
-                  border: '1px solid var(--hb-amber-bright, #f2b75c)',
+                  background: `linear-gradient(180deg, ${fade(tones.amberBright, 0.3)} 0%, ${fade(tones.amber, 0.15)} 100%), var(--glass-fill)`,
+                  border: '1px solid var(--hb-amber-bright)',
                 }}
               >
                 Oluştur

@@ -145,7 +145,7 @@ export default function VoiceActivity({ tools, streaming, hasText }: Props) {
           long have I been waiting". */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0,
-        fontFamily: "'Rajdhani', sans-serif", fontSize: '0.62rem',
+        fontFamily: 'var(--font-ui)', fontSize: '0.62rem',
         fontWeight: 700, letterSpacing: '0.18em', textTransform: 'uppercase',
         color: 'var(--hb-text-faint)', paddingBottom: '0.4rem',
       }}>
@@ -257,7 +257,7 @@ export default function VoiceActivity({ tools, streaming, hasText }: Props) {
 function Spinner() {
   return (
     <span style={{
-      display: 'block', width: 13, height: 13, borderRadius: '50%',
+      display: 'block', width: 13, height: 13, borderRadius: 'var(--r-pill)',
       border: '1.5px solid rgba(var(--hb-accent-rgb),0.25)',
       borderTopColor: 'var(--hb-cyan)',
       animation: 'spin 0.7s linear infinite',

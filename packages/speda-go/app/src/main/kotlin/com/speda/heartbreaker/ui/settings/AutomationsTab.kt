@@ -46,6 +46,7 @@ import com.speda.heartbreaker.data.AutomationSaveResult
 import com.speda.heartbreaker.data.AutomationsStatus
 import com.speda.heartbreaker.designsystem.icons.HbGlyphs
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -324,8 +325,8 @@ private fun AutomationCard(
     val palette = LocalHbPalette.current
     val t = LocalStrings.current
     val shape = RoundedCornerShape(12.dp)
-    val cardFill = Color.White.copy(alpha = if (a.active) 0.035f else 0.015f)
-    val cardBorder = if (a.active) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.04f)
+    val cardFill = Tone.white.copy(alpha = if (a.active) 0.035f else 0.015f)
+    val cardBorder = if (a.active) Tone.white.copy(alpha = 0.08f) else Tone.white.copy(alpha = 0.04f)
 
     Row(
         Modifier
@@ -476,7 +477,7 @@ private fun AutomationActionDialog(
             }
 
             Spacer(Modifier.height(14.dp))
-            Box(Modifier.height(1.dp).fillMaxWidth().background(Color.White.copy(alpha = 0.07f)))
+            Box(Modifier.height(1.dp).fillMaxWidth().background(Tone.white.copy(alpha = 0.07f)))
             Spacer(Modifier.height(6.dp))
 
             // Actions
@@ -494,7 +495,7 @@ private fun AutomationActionDialog(
             )
 
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.height(1.dp).fillMaxWidth().background(Color.White.copy(alpha = 0.07f)))
+            Box(Modifier.height(1.dp).fillMaxWidth().background(Tone.white.copy(alpha = 0.07f)))
             Spacer(Modifier.height(10.dp))
 
             if (!confirmDelete) {
