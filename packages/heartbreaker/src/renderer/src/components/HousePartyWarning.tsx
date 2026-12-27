@@ -32,7 +32,7 @@ export default function HousePartyWarning({ children }: { children?: string }) {
       style={{
         display: 'flex', alignItems: 'center', gap: '0.7rem', width: '100%', maxWidth: 460,
         margin: '0.4rem 0', padding: '0.6rem 0.85rem', cursor: 'pointer', textAlign: 'left',
-        border: `1px solid ${AMBER}55`,
+        border: `1px solid ${fade(AMBER, 0.333)}`,
         boxShadow: `inset 0 1px 0 0 ${white(0.18)}, 0 0 20px ${fade(tones.amberBright, 0.12)}`,
         animation: 'widgetEntrance 0.35s ease both',
       }}

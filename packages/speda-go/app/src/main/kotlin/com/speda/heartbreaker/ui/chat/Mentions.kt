@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.hbPill
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -136,9 +136,9 @@ fun MentionPicker(choices: List<String>, onPick: (String) -> Unit, modifier: Mod
             val color = roomColor(id)
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(50))
+                    .clip(hbPill())
                     .background(palette.glassFill)
-                    .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .border(1.dp, color.copy(alpha = 0.45f), hbPill())
                     .clickable(role = Role.Button) { onPick(id) }
                     .padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,

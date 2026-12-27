@@ -3,11 +3,12 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -67,9 +68,9 @@ fun mainSubTitle(title: String, palette: HbPalette): AnnotatedString {
 fun WindowExpandChip(expanded: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalHbPalette.current
     val strings = LocalStrings.current.voiceMode
-    val shape = RoundedCornerShape(5.dp)
+    val shape = hbCorner(5.dp)
     BasicText(
-        AnnotatedString((if (expanded) strings.restore else strings.expand).uppercase()),
+        AnnotatedString((if (expanded) strings.restore else strings.expand).hud()),
         modifier = modifier
             .clip(shape)
             .background(palette.accent.copy(alpha = 0.08f))

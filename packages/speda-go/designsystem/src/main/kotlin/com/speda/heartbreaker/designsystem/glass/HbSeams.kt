@@ -19,8 +19,8 @@ import com.speda.heartbreaker.designsystem.theme.Tone
  * dissolve toward the ends via a gradient (18%/82% vertical, 12%/88% horizontal).
  */
 
-private val GROOVE = Tone.black.copy(alpha = 0.4f)
-private val CATCH = Tone.white.copy(alpha = 0.08f)
+private val GROOVE: Color get() = Tone.black.copy(alpha = 0.4f)
+private val CATCH: Color get() = Tone.white.copy(alpha = 0.08f)
 
 // Horizontal seams fade 12%→88%; the vertical seam fades 18%→82% (CSS stops).
 private fun fadedHorizontal(color: Color, width: Float) = Brush.horizontalGradient(

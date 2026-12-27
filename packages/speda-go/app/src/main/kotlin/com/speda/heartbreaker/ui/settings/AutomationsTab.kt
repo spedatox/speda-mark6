@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.settings
 
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbPill
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -275,7 +277,7 @@ private fun RunRow(r: AutomationRunInfo) {
     }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(8.dp).background(statusColor, RoundedCornerShape(50)))
+            Box(Modifier.size(8.dp).background(statusColor, hbPill()))
             HbText(r.firedAt, style = HbType.readout.copy(fontSize = 10.sp), color = palette.text)
             HbText(
                 statusLabel + if (r.channel == "voice") " · 🔊" else "",
@@ -324,7 +326,7 @@ private fun AutomationCard(
 ) {
     val palette = LocalHbPalette.current
     val t = LocalStrings.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = hbCorner(12.dp)
     val cardFill = Tone.white.copy(alpha = if (a.active) 0.035f else 0.015f)
     val cardBorder = if (a.active) Tone.white.copy(alpha = 0.08f) else Tone.white.copy(alpha = 0.04f)
 
@@ -349,16 +351,16 @@ private fun AutomationCard(
                         .border(
                             width = 1.dp,
                             color = if (a.active) palette.accent.copy(alpha = 0.45f) else palette.textFaint.copy(alpha = 0.25f),
-                            shape = RoundedCornerShape(4.dp),
+                            shape = hbCorner(4.dp),
                         )
                         .background(
                             if (a.active) palette.accent.copy(alpha = 0.12f) else Color.Transparent,
-                            RoundedCornerShape(4.dp),
+                            hbCorner(4.dp),
                         )
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                     HbText(
-                        KIND_LABEL[a.kind] ?: a.kind.uppercase(),
+                        KIND_LABEL[a.kind] ?: a.kind.hud(),
                         style = HbType.readout.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
                         color = if (a.active) palette.accentBright else palette.textFaint,
                     )
@@ -422,9 +424,9 @@ private fun AutomationActionDialog(
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(hbCorner(18.dp))
                 .background(palette.base)
-                .border(1.dp, palette.edge, RoundedCornerShape(18.dp))
+                .border(1.dp, palette.edge, hbCorner(18.dp))
                 .padding(20.dp),
         ) {
             // Header: kind badge + title + close
@@ -438,13 +440,13 @@ private fun AutomationActionDialog(
                         .border(
                             width = 1.dp,
                             color = palette.accent.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(4.dp),
+                            shape = hbCorner(4.dp),
                         )
-                        .background(palette.accent.copy(alpha = 0.12f), RoundedCornerShape(4.dp))
+                        .background(palette.accent.copy(alpha = 0.12f), hbCorner(4.dp))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 ) {
                     HbText(
-                        KIND_LABEL[automation.kind] ?: automation.kind.uppercase(),
+                        KIND_LABEL[automation.kind] ?: automation.kind.hud(),
                         style = HbType.readout.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
                         color = palette.accentBright,
                     )
@@ -508,9 +510,9 @@ private fun AutomationActionDialog(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(hbCorner(8.dp))
                         .background(palette.red.copy(alpha = 0.12f))
-                        .border(1.dp, palette.red.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .border(1.dp, palette.red.copy(alpha = 0.35f), hbCorner(8.dp))
                         .padding(12.dp),
                 ) {
                     HbText(
@@ -543,7 +545,7 @@ private fun ActionSheetItem(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(hbCorner(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

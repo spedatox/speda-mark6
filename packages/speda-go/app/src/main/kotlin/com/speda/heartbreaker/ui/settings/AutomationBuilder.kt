@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.settings
 
+import com.speda.heartbreaker.designsystem.theme.hbPill
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -372,7 +373,7 @@ fun AutomationBuilder(
                         Modifier
                             .fillMaxWidth()
                             .padding(bottom = 10.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(hbCorner(6.dp))
                             .background(palette.text.copy(alpha = 0.03f))
                             .padding(12.dp),
                     ) {
@@ -421,9 +422,9 @@ private fun TemplateGrid(templates: List<String>, template: String?, editing: Bo
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(hbCorner(8.dp))
                     .background(if (on) palette.accent.copy(alpha = 0.1f) else palette.text.copy(alpha = 0.03f))
-                    .border(1.dp, if (on) palette.accent.copy(alpha = 0.34f) else palette.text.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                    .border(1.dp, if (on) palette.accent.copy(alpha = 0.34f) else palette.text.copy(alpha = 0.08f), hbCorner(8.dp))
                     .then(if (!editing) Modifier.clickable { onPick(tpl) } else Modifier)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
@@ -440,9 +441,9 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalHbPalette.current
     Box(
         Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(hbPill())
             .background(if (selected) palette.accent.copy(alpha = 0.14f) else palette.text.copy(alpha = 0.03f))
-            .border(1.dp, if (selected) palette.accent.copy(alpha = 0.34f) else palette.text.copy(alpha = 0.1f), RoundedCornerShape(50))
+            .border(1.dp, if (selected) palette.accent.copy(alpha = 0.34f) else palette.text.copy(alpha = 0.1f), hbPill())
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
@@ -503,9 +504,9 @@ private fun PickerField(label: String) {
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(hbCorner(8.dp))
             .background(palette.text.copy(alpha = 0.03f))
-            .border(1.dp, palette.text.copy(alpha = 0.09f), RoundedCornerShape(8.dp))
+            .border(1.dp, palette.text.copy(alpha = 0.09f), hbCorner(8.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         HbText(label, style = HbType.read.copy(fontSize = 15.sp), color = if (label.isEmpty()) palette.textFaint else palette.text)

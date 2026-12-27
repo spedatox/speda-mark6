@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.Look
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
@@ -103,7 +104,7 @@ internal fun TurnError(error: String, modifier: Modifier = Modifier, onRetry: ((
         )
         if (onRetry != null) {
             Box(
-                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp))
+                Modifier.heightIn(min = 48.dp).clip(hbCorner(6.dp))
                     .clickable(role = SemanticsRole.Button, onClick = onRetry).padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -222,7 +223,7 @@ private fun UserRow(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(150.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(hbCorner(10.dp))
                                 .clickable(onClickLabel = LocalStrings.current.fileCard.preview) { opened = bmp },
                         )
                     }
@@ -252,6 +253,8 @@ private fun UserRow(
                     // bubble is `.hb-holo`, i.e. the unified neutral glass, and the
                     // accent shows only where it should: the 1px lit rim.
                     .hbGlass(shape = HbGlassShape.Ctl, state = HbGlassState.Default)
+                    // The lit surface in themes that fill it.
+                    .then(if (Look.id == Look.DEFAULT) Modifier else Modifier.background(palette.bgUserBubble))
                     .noRippleClick { showActions = !showActions }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
@@ -281,9 +284,9 @@ private fun UploadChip(name: String, size: Long) {
     Column(
         Modifier
             .widthIn(max = 240.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(hbCorner(9.dp))
             .background(palette.accent.copy(alpha = 0.08f))
-            .border(1.dp, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(9.dp))
+            .border(1.dp, palette.accent.copy(alpha = 0.28f), hbCorner(9.dp))
             .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
         HbText(name, style = HbType.read.copy(fontSize = 12.sp), color = palette.text, maxLines = 1)
@@ -428,7 +431,7 @@ private fun ActionBtn(icon: @Composable (Color) -> Unit, tint: Color? = null, on
     Box(
         Modifier
             .size(34.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .clip(hbCorner(7.dp))
             .noRippleClick(onClick),
         contentAlignment = Alignment.Center,
     ) {

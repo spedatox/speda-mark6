@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.gallery
 
+import com.speda.heartbreaker.designsystem.theme.hud
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -96,7 +97,7 @@ fun TokenGalleryScreen(
         }
 
         // ── Palette swatches ──────────────────────────────────────────────
-        SectionLabel(t.gallery.palette(agentId.uppercase()))
+        SectionLabel(t.gallery.palette(agentId.hud()))
         SwatchGrid(palette)
 
         // ── Glass states (top-level over the void → real backdrop blur) ────

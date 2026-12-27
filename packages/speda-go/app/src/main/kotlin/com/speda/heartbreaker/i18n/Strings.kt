@@ -846,9 +846,8 @@ data class AppStrings(
 
     data class SettingsInterface(
         val theme: String,
-        val dark: String,
-        val lightSoon: String,
-        val themeHint: String,
+        /** Theme id to its name and one-line description. */
+        val themes: Map<String, Pair<String, String>>,
         val locationAwareness: String,
         val showThinking: String,
         val showThinkingHint: String,

@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.preview
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
@@ -29,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,7 +63,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.Downloader
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
@@ -207,7 +207,7 @@ private fun PreviewSheetFrame(
                     )
                     BasicText(
                         AnnotatedString(subtitle),
-                        style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.06.em, color = palette.textFaint),
+                        style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.06.tracked, color = palette.textFaint),
                     )
                 }
                 action?.let { (label, run) -> SheetButton(label, label, run) }
@@ -230,14 +230,14 @@ private fun SheetButton(text: String, label: String, onClick: () -> Unit) {
     val palette = LocalHbPalette.current
     Box(
         Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(hbCorner(8.dp))
             .background(palette.glassFill)
             .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         BasicText(
             AnnotatedString(text),
-            style = HbType.headerBar.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.1.em, color = palette.text),
+            style = HbType.headerBar.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.1.tracked, color = palette.text),
         )
     }
 }

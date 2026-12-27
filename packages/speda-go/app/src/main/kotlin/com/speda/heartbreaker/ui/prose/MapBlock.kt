@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import android.content.Context
 import android.content.Intent
 import android.graphics.RectF
@@ -27,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,7 +58,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -133,9 +134,9 @@ val LocalPlaceResolver = compositionLocalOf<suspend (String) -> PlaceSet?> { { n
  * agent accent — congestion is the one thing on this card that has to mean the
  * same regardless of which agent is speaking.
  */
-private val TrafficClear = Tone.trafficClear
-private val TrafficSlow = Tone.trafficSlow
-private val TrafficJam = Tone.trafficJam
+private val TrafficClear: Color get() = Tone.trafficClear
+private val TrafficSlow: Color get() = Tone.trafficSlow
+private val TrafficJam: Color get() = Tone.trafficJam
 
 private fun trafficColor(speed: String): Color = when (speed) {
     "SLOW" -> TrafficSlow
@@ -236,9 +237,9 @@ private fun MapCard(spec: MapSpec, modifier: Modifier) {
         modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(hbCorner(12.dp))
             .background(Tone.mapPanel.copy(alpha = 0.6f))
-            .border(1.dp, palette.edge, RoundedCornerShape(12.dp)),
+            .border(1.dp, palette.edge, hbCorner(12.dp)),
     ) {
         MapHeader(spec.title, active, places?.size, palette)
 
@@ -738,7 +739,7 @@ private fun MapHeader(title: String?, primary: MapRoute?, placeCount: Int?, pale
             if (i > -1) withStyle(SpanStyle(color = palette.accent)) { append(titleText.substring(i)) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            BasicText(text, style = HbType.headerBar.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.em))
+            BasicText(text, style = HbType.headerBar.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.tracked))
             val readout = when {
                 primary != null -> listOf(
                     primary.distanceKm?.let { "${fmt(it)} ${t.mapCard.km}" }.orEmpty(),
@@ -748,7 +749,7 @@ private fun MapHeader(title: String?, primary: MapRoute?, placeCount: Int?, pale
                 else -> ""
             }
             if (readout.isNotBlank()) {
-                BasicText(AnnotatedString(readout), style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.1.em, color = palette.accentBright))
+                BasicText(AnnotatedString(readout), style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.1.tracked, color = palette.accentBright))
             }
         }
     }
@@ -781,12 +782,12 @@ private fun RouteTabs(routes: List<MapRoute>, selected: Int, palette: HbPalette,
             Column(
                 Modifier
                     .widthIn(min = 116.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(hbCorner(7.dp))
                     .background(if (on) palette.accent.copy(alpha = 0.16f) else Tone.white.copy(alpha = 0.03f))
                     .border(
                         1.dp,
                         palette.accent.copy(alpha = if (on) 0.5f else 0.16f),
-                        RoundedCornerShape(7.dp),
+                        hbCorner(7.dp),
                     )
                     .clickable { onSelect(i) }
                     .padding(horizontal = 9.dp, vertical = 6.dp),
@@ -802,14 +803,14 @@ private fun RouteTabs(routes: List<MapRoute>, selected: Int, palette: HbPalette,
                     BasicText(
                         AnnotatedString(t.mapCard.min),
                         style = HbType.readout.copy(
-                            fontSize = 9.sp, letterSpacing = 0.12.em,
+                            fontSize = 9.sp, letterSpacing = 0.12.tracked,
                             color = if (on) palette.accentBright else palette.textDim,
                         ),
                     )
                     if (i == fastest && routes.size > 1) {
                         BasicText(
                             AnnotatedString(t.mapCard.fastest),
-                            style = HbType.readout.copy(fontSize = 8.sp, letterSpacing = 0.1.em, color = TrafficClear),
+                            style = HbType.readout.copy(fontSize = 8.sp, letterSpacing = 0.1.tracked, color = TrafficClear),
                         )
                     }
                 }
@@ -826,7 +827,7 @@ private fun RouteTabs(routes: List<MapRoute>, selected: Int, palette: HbPalette,
                     BasicText(
                         AnnotatedString(t.mapCard.trafficDelay(delay)),
                         style = HbType.readout.copy(
-                            fontSize = 9.sp, letterSpacing = 0.08.em,
+                            fontSize = 9.sp, letterSpacing = 0.08.tracked,
                             color = if (heavy) palette.amber else palette.textFaint,
                         ),
                     )
@@ -860,7 +861,7 @@ private fun TrafficBar(route: MapRoute, palette: HbPalette) {
 
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
         Row(
-            Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+            Modifier.fillMaxWidth().height(5.dp).clip(hbCorner(3.dp)),
             horizontalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             spans.forEach { (speed, span) ->
@@ -874,10 +875,10 @@ private fun TrafficBar(route: MapRoute, palette: HbPalette) {
         ) {
             spans.forEach { (speed, span) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(2.dp)).background(trafficColor(speed)))
+                    Box(Modifier.size(7.dp).clip(hbCorner(2.dp)).background(trafficColor(speed)))
                     BasicText(
                         AnnotatedString("${Math.round(100f * span / total)}% ${trafficWord(speed, t)}"),
-                        style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.1.em, color = palette.textFaint),
+                        style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.1.tracked, color = palette.textFaint),
                     )
                 }
             }
@@ -885,7 +886,7 @@ private fun TrafficBar(route: MapRoute, palette: HbPalette) {
                 BasicText(
                     AnnotatedString(t.mapCard.vsFreeFlow(delay)),
                     style = HbType.readout.copy(
-                        fontSize = 10.sp, letterSpacing = 0.1.em,
+                        fontSize = 10.sp, letterSpacing = 0.1.tracked,
                         color = if (heavy) palette.amber else palette.textDim,
                     ),
                 )
@@ -900,16 +901,16 @@ private fun ExpandChip(expanded: Boolean, palette: HbPalette, modifier: Modifier
     Box(
         modifier
             .padding(8.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(hbCorner(6.dp))
             .background(Tone.mapPanel.copy(alpha = 0.72f))
-            .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+            .border(1.dp, palette.accent.copy(alpha = 0.35f), hbCorner(6.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         BasicText(
             AnnotatedString(if (expanded) t.mapCard.shrink else t.mapCard.expand),
             style = HbType.headerBar.copy(
-                fontSize = 10.sp, letterSpacing = 0.14.em,
+                fontSize = 10.sp, letterSpacing = 0.14.tracked,
                 fontWeight = FontWeight.Bold, color = palette.accentBright,
             ),
         )
@@ -951,7 +952,7 @@ private fun PlaceMeta(p: MapPlace, palette: HbPalette) {
         }
     }
     if (text.isEmpty()) return
-    BasicText(text, style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.06.em, color = palette.textFaint))
+    BasicText(text, style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.06.tracked, color = palette.textFaint))
 }
 
 /**
@@ -968,7 +969,7 @@ private fun PlaceList(places: List<MapPlace>, open: Int?, palette: HbPalette, on
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(hbCorner(4.dp))
                     .background(if (on) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
                     .clickable { onSelect(i) }
                     .padding(horizontal = 6.dp, vertical = 5.dp),
@@ -1016,9 +1017,9 @@ private fun PlaceDetail(p: MapPlace, context: Context, palette: HbPalette, onClo
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .padding(top = 8.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(hbCorner(8.dp))
             .background(palette.accent.copy(alpha = 0.09f))
-            .border(1.dp, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+            .border(1.dp, palette.accent.copy(alpha = 0.28f), hbCorner(8.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1029,8 +1030,8 @@ private fun PlaceDetail(p: MapPlace, context: Context, palette: HbPalette, onClo
                 )
                 p.category?.let {
                     BasicText(
-                        AnnotatedString(it.uppercase(Locale.getDefault())),
-                        style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.1.em, color = palette.accent),
+                        AnnotatedString(it.hud(Locale.getDefault())),
+                        style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.1.tracked, color = palette.accent),
                     )
                 }
                 PlaceMeta(p, palette)
@@ -1051,7 +1052,7 @@ private fun PlaceDetail(p: MapPlace, context: Context, palette: HbPalette, onClo
                 BasicText(
                     AnnotatedString((if (hoursOpen) "▾ " else "▸ ") + t.mapCard.hours),
                     style = HbType.readout.copy(
-                        fontSize = 10.sp, letterSpacing = 0.12.em,
+                        fontSize = 10.sp, letterSpacing = 0.12.tracked,
                         fontWeight = FontWeight.Bold, color = palette.accent,
                     ),
                 )
@@ -1105,7 +1106,7 @@ private fun StepList(steps: List<RouteStep>, open: Boolean, palette: HbPalette, 
                     "${if (open) "▾" else "▸"} ${t.mapCard.steps(steps.size)}",
                 ),
                 style = HbType.readout.copy(
-                    fontSize = 11.sp, letterSpacing = 0.14.em,
+                    fontSize = 11.sp, letterSpacing = 0.14.tracked,
                     fontWeight = FontWeight.Bold, color = palette.accent,
                 ),
             )
@@ -1158,7 +1159,7 @@ private fun MapActionBar(
         ?: spec.markers.firstOrNull { it.kind != "origin" && it.kind != "you" }?.let { MapNavigate(it.lat, it.lng) }
     if (target == null) return
 
-    val label = place?.let { t.mapCard.navigateTo(it.name.uppercase(Locale.getDefault())) } ?: t.mapCard.navigate
+    val label = place?.let { t.mapCard.navigateTo(it.name.hud(Locale.getDefault())) } ?: t.mapCard.navigate
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1182,9 +1183,9 @@ private fun ActionChip(
 ) {
     Box(
         modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(hbCorner(8.dp))
             .background(if (filled) palette.accent.copy(alpha = 0.16f) else Color.Transparent)
-            .border(1.dp, palette.accent.copy(alpha = if (filled) 0.45f else 0.25f), RoundedCornerShape(8.dp))
+            .border(1.dp, palette.accent.copy(alpha = if (filled) 0.45f else 0.25f), hbCorner(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -1192,7 +1193,7 @@ private fun ActionChip(
         BasicText(
             AnnotatedString(label),
             style = HbType.headerBar.copy(
-                fontSize = 11.sp, letterSpacing = 0.14.em, fontWeight = FontWeight.Bold,
+                fontSize = 11.sp, letterSpacing = 0.14.tracked, fontWeight = FontWeight.Bold,
                 color = if (filled) palette.accentBright else palette.textDim,
             ),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1230,7 +1231,7 @@ private fun AutoNavigateCountdown(nav: MapNavigate, context: Context, palette: H
     ) {
         BasicText(
             AnnotatedString(t.mapCard.openingGoogleMapsIn(remaining)),
-            style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.1.em, color = palette.accentBright),
+            style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.1.tracked, color = palette.accentBright),
             modifier = Modifier.weight(1f),
         )
         ActionChip(t.mapCard.cancel, filled = false, palette = palette) { consumed = true }
@@ -1258,12 +1259,12 @@ private fun CoordinateFooter(lat: Double, lng: Double, palette: HbPalette) {
         Column(Modifier.weight(1f)) {
             BasicText(
                 AnnotatedString(String.format(Locale.US, "%.5f, %.5f", lat, lng)),
-                style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.06.em, color = palette.accentBright),
+                style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.06.tracked, color = palette.accentBright),
             )
             if (!address.isNullOrBlank()) {
                 BasicText(
                     AnnotatedString(address),
-                    style = HbType.readout.copy(fontSize = 10.5.sp, letterSpacing = 0.02.em, color = palette.textDim),
+                    style = HbType.readout.copy(fontSize = 10.5.sp, letterSpacing = 0.02.tracked, color = palette.textDim),
                 )
             }
         }

@@ -121,9 +121,9 @@ export default function GlassSelect({ value, options, onChange, tint, active = f
           display: 'flex', alignItems: 'center', gap: 6,
           // Full liquid-glass trigger — occluding fill + specular catch, tinted
           // rim when pinned. Reads as a proper control, not a flat mono bar.
-          border: `1px solid ${active ? `${tint}aa` : 'var(--hb-edge)'}`,
+          border: `1px solid ${active ? `${fade(tint, 0.667)}` : 'var(--hb-edge)'}`,
           background: active
-            ? `linear-gradient(${tint}1f, ${tint}1f), var(--glass-fill)`
+            ? `linear-gradient(${fade(tint, 0.122)}, ${fade(tint, 0.122)}), var(--glass-fill)`
             : 'linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-menu)',
           boxShadow: `inset 0 1px 0 0 ${white(0.16)}, 0 2px 10px ${black(0.22)}`,
           color: active ? tint : 'var(--hb-text-dim)',
@@ -132,8 +132,8 @@ export default function GlassSelect({ value, options, onChange, tint, active = f
         } : {
           width: '100%', height: 18, padding: '0 4px',
           display: 'flex', alignItems: 'center', gap: 4,
-          border: `1px solid ${active ? `${tint}88` : 'var(--hb-line)'}`,
-          background: active ? `${tint}14` : 'var(--glass-fill)',
+          border: `1px solid ${active ? `${fade(tint, 0.533)}` : 'var(--hb-line)'}`,
+          background: active ? `${fade(tint, 0.078)}` : 'var(--glass-fill)',
           color: active ? tint : 'var(--hb-icon)',
           fontFamily: MONO, fontSize: '0.5rem', letterSpacing: '0.05em',
           cursor: 'pointer', transition: 'border-color 0.12s, background 0.12s',
@@ -187,7 +187,7 @@ export default function GlassSelect({ value, options, onChange, tint, active = f
                   style={{
                     display: 'block', width: '100%', textAlign: 'left',
                     padding: large ? '0.45rem 0.7rem' : '0.32rem 0.6rem', border: 'none', cursor: 'pointer',
-                    background: selected ? `${tint}14` : 'transparent',
+                    background: selected ? `${fade(tint, 0.078)}` : 'transparent',
                     borderLeft: `2px solid ${selected ? tint : 'transparent'}`,
                     color: selected ? tint : 'var(--hb-text-dim)',
                     fontFamily: large ? UI : MONO,
@@ -249,7 +249,7 @@ export default function GlassSelect({ value, options, onChange, tint, active = f
                           display: 'block', width: '100%', textAlign: 'left',
                           padding: large ? '0.45rem 0.7rem 0.45rem 1.35rem' : '0.32rem 0.6rem 0.32rem 1.2rem',
                           border: 'none', cursor: 'pointer',
-                          background: selected ? `${tint}14` : 'transparent',
+                          background: selected ? `${fade(tint, 0.078)}` : 'transparent',
                           borderLeft: `2px solid ${selected ? tint : 'transparent'}`,
                           color: selected ? tint : 'var(--hb-text-dim)',
                           fontFamily: large ? UI : MONO,

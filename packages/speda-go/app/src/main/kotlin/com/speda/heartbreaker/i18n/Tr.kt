@@ -140,7 +140,7 @@ val Tr = AppStrings(
         delete = "Sil",
         confirmDelete = "Silmeyi onayla",
         searchSessions = "OTURUMLARDA ARA",
-        newLink = "YENİ BAĞLANTI",
+        newLink = "Yeni bağlantı",
         groupToday = "Bugün",
         groupYesterday = "Dün",
         groupWeek = "Bu hafta",
@@ -706,9 +706,12 @@ val Tr = AppStrings(
     ),
     settingsInterface = AppStrings.SettingsInterface(
         theme = "Tema",
-        dark = "Koyu",
-        lightSoon = "Açık (yakında)",
-        themeHint = "Komuta güvertesi tasarım gereği AMOLED siyahı — tüm palet, etkin ajanın rengine göre yeniden tonlanır.",
+        themes = mapOf(
+            "stark" to ("Stark" to "Holografik cam, keskin yazılar"),
+            "modern" to ("Modern" to "Derin renk, iri yazı, yumuşak köşeler"),
+            "stealth" to ("Stealth" to "Mat siyah; cam yok, parıltı yok"),
+            "mark1" to ("Mark I" to "Ajanın renginde eski bir terminal"),
+        ),
         locationAwareness = "Konum farkındalığı",
         showThinking = "Düşünmeyi göster",
         showThinkingHint = "Bir model düşüncesini akışa aktarırken açılır akıl yürütme panelini "

@@ -66,6 +66,8 @@ data class HbSettings(
      *  off makes the composer float over the transcript and frost it, as the
      *  desktop's mobile layout does. */
     val reduceEffects: Boolean = true,
+    /** The deck's look, an id from the generated theme table. Mirrors store/settings.ts `theme`. */
+    val theme: String = "stark",
 )
 
 /** store/settings.ts DEFAULT.model — the routing default until the owner picks. */
@@ -93,6 +95,7 @@ class SettingsStore(private val context: Context) {
         val STREAM_DEAD_SECONDS = intPreferencesKey("stream_dead_seconds")
         val SHOW_THINKING = booleanPreferencesKey("show_thinking")
         val VOICE_ORB_CORNER = stringPreferencesKey("voice_orb_corner")
+        val THEME = stringPreferencesKey("theme")
         val REDUCE_EFFECTS = booleanPreferencesKey("reduce_effects")
     }
 
@@ -116,6 +119,7 @@ class SettingsStore(private val context: Context) {
             showThinking = p[Keys.SHOW_THINKING] ?: true,
             voiceOrbCorner = p[Keys.VOICE_ORB_CORNER]?.ifEmpty { null } ?: "bottom_end",
             reduceEffects = p[Keys.REDUCE_EFFECTS] ?: true,
+            theme = p[Keys.THEME] ?: "stark",
         )
     }
 
@@ -130,6 +134,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setStreamDeadSeconds(sec: Int) = context.settingsDataStore.edit { it[Keys.STREAM_DEAD_SECONDS] = sec }.let { }
     suspend fun setShowThinking(on: Boolean) = context.settingsDataStore.edit { it[Keys.SHOW_THINKING] = on }.let { }
     suspend fun setVoiceOrbCorner(wire: String) = context.settingsDataStore.edit { it[Keys.VOICE_ORB_CORNER] = wire }.let { }
+    suspend fun setTheme(id: String) = context.settingsDataStore.edit { it[Keys.THEME] = id }.let { }
     suspend fun setReduceEffects(on: Boolean) = context.settingsDataStore.edit { it[Keys.REDUCE_EFFECTS] = on }.let { }
 
     // ── Atomix health sync ────────────────────────────────────────────────────

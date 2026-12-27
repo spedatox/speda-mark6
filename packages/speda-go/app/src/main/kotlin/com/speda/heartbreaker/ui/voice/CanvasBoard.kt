@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.voice
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hbPill
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -29,7 +32,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -52,7 +54,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -138,7 +139,7 @@ private fun WindowGrip(title: String, expanded: Boolean, onExpand: () -> Unit) {
         BasicText(
             mainSubTitle(title, palette),
             modifier = Modifier.weight(1f),
-            style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.em),
+            style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.tracked),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -278,9 +279,9 @@ fun CanvasBoard(
                 Modifier
                     .align(Alignment.TopStart)
                     .padding(start = 12.dp, top = contentPadding.calculateTopPadding())
-                    .clip(RoundedCornerShape(50))
+                    .clip(hbPill())
                     .background(palette.glassFill)
-                    .border(1.dp, palette.accent.copy(alpha = 0.25f), RoundedCornerShape(50))
+                    .border(1.dp, palette.accent.copy(alpha = 0.25f), hbPill())
                     .clickable(role = Role.Button) { scope.launch { grid.animateScrollToItem(0) } }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -306,9 +307,9 @@ fun CanvasBoard(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = contentPadding.calculateBottomPadding() + 4.dp)
-                    .clip(RoundedCornerShape(50))
+                    .clip(hbPill())
                     .background(palette.glassFill)
-                    .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(50))
+                    .border(1.dp, palette.accent.copy(alpha = 0.35f), hbPill())
                     .clickable(role = Role.Button) {
                         follow = true
                         unseen = 0
@@ -384,7 +385,7 @@ private fun PagerStep(glyph: String, label: String, enabled: Boolean, onClick: (
     val palette = LocalHbPalette.current
     Box(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(hbCorner(6.dp))
             .background(palette.glassFill)
             .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 3.dp),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -65,7 +66,7 @@ fun NativeArtifact(raw: String, title: String) {
     val name = if (spec is ArtifactSpec.Practice) labels.practiceLab else labels.simulation
     ChartPanel(title.ifBlank { name }) {
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("◇  " + name.uppercase(), color = palette.accentBright, style = HbType.label)
+            Text("◇  " + name.hud(), color = palette.accentBright, style = HbType.label)
             Text(spec.description, color = palette.textDim, style = HbType.read)
             HorizontalDivider(color = palette.edge)
             key(raw) {
@@ -108,8 +109,8 @@ private fun PracticeLab(spec: ArtifactSpec.Practice) {
     Text("$solved/${spec.items.size} ${t.solved}", style = HbType.label, color = palette.textDim)
     Text(item.prompt, style = HbType.read, color = palette.text, fontWeight = FontWeight.SemiBold)
     item.code?.let { code ->
-        Text(code, modifier = Modifier.fillMaxWidth().background(palette.base, RoundedCornerShape(8.dp))
-            .border(1.dp, palette.edge, RoundedCornerShape(8.dp)).horizontalScroll(rememberScrollState()).padding(10.dp),
+        Text(code, modifier = Modifier.fillMaxWidth().background(palette.base, hbCorner(8.dp))
+            .border(1.dp, palette.edge, hbCorner(8.dp)).horizontalScroll(rememberScrollState()).padding(10.dp),
             color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, softWrap = false)
     }
     val choice = item.choice
@@ -123,7 +124,7 @@ private fun PracticeLab(spec: ArtifactSpec.Practice) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             choice.options.forEachIndexed { i, option ->
                 val selected = attempt.selected == i
-                val shape = RoundedCornerShape(8.dp)
+                val shape = hbCorner(8.dp)
                 Row(
                     Modifier.fillMaxWidth().border(1.dp, if (selected) palette.accent else palette.edge, shape)
                         .background(if (selected) palette.accent.copy(alpha = .12f) else palette.base, shape)
@@ -156,7 +157,7 @@ private fun PracticeLab(spec: ArtifactSpec.Practice) {
         Result.CORRECT, Result.REVEALED -> {
             val correct = attempt.result == Result.CORRECT
             val color = if (correct) palette.green else palette.accentBright
-            Column(Modifier.fillMaxWidth().background(color.copy(alpha = .08f), RoundedCornerShape(8.dp))
+            Column(Modifier.fillMaxWidth().background(color.copy(alpha = .08f), hbCorner(8.dp))
                 .padding(10.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(if (correct) t.correctAnswer else t.solution, color = color, fontWeight = FontWeight.SemiBold)
                 Text(item.answer, color = palette.text, fontFamily = if (choice == null) FontFamily.Monospace else null)
@@ -191,9 +192,9 @@ private fun ExploreLab(spec: ArtifactSpec.Explore) {
         Text(parameter.min.toString(), color = palette.textDim, style = HbType.label)
         Text(parameter.max.toString(), color = palette.textDim, style = HbType.label)
     }
-    Column(Modifier.fillMaxWidth().background(palette.accent.copy(alpha = .09f), RoundedCornerShape(8.dp))
+    Column(Modifier.fillMaxWidth().background(palette.accent.copy(alpha = .09f), hbCorner(8.dp))
         .padding(10.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(t.liveOutcome.uppercase(), style = HbType.label, color = palette.textDim)
+        Text(t.liveOutcome.hud(), style = HbType.label, color = palette.textDim)
         Text(outcome.label, color = palette.accentBright, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         Text(outcome.detail, color = palette.text, style = HbType.read)
     }
@@ -201,7 +202,7 @@ private fun ExploreLab(spec: ArtifactSpec.Explore) {
         val min = if (index == 0) parameter.min else spec.cases[index - 1].through + 1
         val range = if (min == step.through) "$min" else "$min – ${step.through}"
         val color = if (index == active) palette.accentBright else palette.textDim
-        Row(Modifier.fillMaxWidth().border(1.dp, if (index == active) palette.accent else palette.edge, RoundedCornerShape(7.dp))
+        Row(Modifier.fillMaxWidth().border(1.dp, if (index == active) palette.accent else palette.edge, hbCorner(7.dp))
             .padding(horizontal = 9.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(range, color = color, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             Text(step.label, color = color, style = HbType.read)

@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,7 +29,6 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.layout.onSizeChanged
@@ -126,7 +126,7 @@ private fun SvgSurface(svg: SVG, modifier: Modifier, css: String?) {
         modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(hbCorner(12.dp))
             .background(palette.base)
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {

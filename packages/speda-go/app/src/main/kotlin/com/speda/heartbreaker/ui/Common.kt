@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui
 
+import com.speda.heartbreaker.designsystem.theme.hud
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,7 +34,7 @@ fun HbText(
     maxLines: Int = Int.MAX_VALUE,
 ) {
     BasicText(
-        text = if (caps) text.uppercase() else text,
+        text = if (caps) text.hud() else text,
         modifier = modifier,
         style = style.merge(TextStyle(color = color)),
         maxLines = maxLines,

@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,8 +66,8 @@ fun CodeBlockView(language: String, code: String, modifier: Modifier = Modifier)
         modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, palette.edge, RoundedCornerShape(12.dp)),
+            .clip(hbCorner(12.dp))
+            .border(1.dp, palette.edge, hbCorner(12.dp)),
     ) {
         // Header — frosted accent glass tag bar
         Row(
@@ -78,16 +80,16 @@ fun CodeBlockView(language: String, code: String, modifier: Modifier = Modifier)
         ) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 BasicText(
-                    text = AnnotatedString(lang.uppercase(Locale.ENGLISH)),
+                    text = AnnotatedString(lang.hud(Locale.ENGLISH)),
                     style = HbType.headerBar.copy(
-                        fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.16.em,
+                        fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.16.tracked,
                         color = Tone.textCode,
                     ),
                 )
                 BasicText(
-                    text = AnnotatedString(".${lang.take(3).uppercase(Locale.ENGLISH)}${t.codeBlock.documentSuffix}"),
+                    text = AnnotatedString(".${lang.take(3).hud(Locale.ENGLISH)}${t.codeBlock.documentSuffix}"),
                     style = HbType.readout.copy(
-                        fontSize = 9.sp, letterSpacing = 0.08.em, color = palette.textFaint,
+                        fontSize = 9.sp, letterSpacing = 0.08.tracked, color = palette.textFaint,
                     ),
                 )
             }
@@ -102,7 +104,7 @@ fun CodeBlockView(language: String, code: String, modifier: Modifier = Modifier)
                 BasicText(
                     text = AnnotatedString(if (copied) t.codeBlock.copied else t.codeBlock.copy),
                     style = HbType.headerBar.copy(
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.14.em,
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.14.tracked,
                         color = if (copied) palette.green else palette.textDim,
                     ),
                 )

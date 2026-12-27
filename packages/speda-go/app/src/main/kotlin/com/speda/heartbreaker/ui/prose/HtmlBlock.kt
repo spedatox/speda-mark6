@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.os.Handler
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -98,9 +98,9 @@ fun HtmlBlock(raw: String, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(hbCorner(12.dp))
             .background(palette.base)
-            .border(1.dp, palette.edge, RoundedCornerShape(12.dp)),
+            .border(1.dp, palette.edge, hbCorner(12.dp)),
     ) {
         if (hints.isNotEmpty()) {
             Text(

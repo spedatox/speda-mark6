@@ -60,6 +60,8 @@ data class HbPalette(
     val amberDim: Color,
     val red: Color,
     val green: Color,
+    /** The backdrop's gradient stops, for themes that light the whole window. */
+    val field: List<Color> = emptyList(),
 ) {
     /** Filled header-bar gradient stops: `linear-gradient(180deg, bright, accent 70%, dim)`. */
     val barGradient: Triple<Color, Color, Color> get() = Triple(accentBright, accent, accentDim)

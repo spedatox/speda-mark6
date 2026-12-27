@@ -168,7 +168,7 @@ function SendBtn({ canSend, isStreaming, canSteer, onSend, onStop }: {
   const active = isStreaming ? !!canSteer : canSend
   return (
     <button
-      className="hb-glass-xs"
+      className="hb-glass-xs hb-send"
       title={isStreaming ? t.inputBar.steerMessage : t.inputBar.sendMessage}
       onClick={onSend}
       disabled={!active}

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { createContext, useContext, useState } from 'react'
+import { isThemeId, type ThemeId } from '../profile/theme'
 
 const STORAGE_KEY = 'app_settings_v1'
 
@@ -15,6 +16,8 @@ export interface AppSettings {
    *  every agent's system prompt. One value, so a Turkish UI can never sit
    *  over an English reply read in a Turkish accent again. */
   locale: 'tr' | 'en'
+  /** The deck's look. The values live in profile/theme.ts. */
+  theme: ThemeId
   sidebarOpen: boolean
   /** The deck's right telemetry column. Defaults on — it is the glanceable
    *  half of the Systems Board — but two 280px columns is a lot of horizontal
@@ -90,6 +93,7 @@ const DEFAULT: AppSettings = {
   systemPrompt: '',
   temperature: 0.7,
   locale: 'tr',
+  theme: 'stark',
   sidebarOpen: true,
   telemetryOpen: true,
   userName: '',
@@ -120,6 +124,7 @@ function load(): AppSettings {
     // writes. Derived inline rather than imported from lib/language to keep
     // the store free of a cycle back through the i18n dictionaries.
     stored.voiceLocale = stored.locale === 'tr' ? 'tr-TR' : 'en-US'
+    if (!isThemeId(stored.theme)) stored.theme = DEFAULT.theme
     return stored
   } catch {
     return DEFAULT

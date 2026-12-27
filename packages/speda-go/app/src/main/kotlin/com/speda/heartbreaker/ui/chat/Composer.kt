@@ -3,6 +3,11 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.hbPill
+import com.speda.heartbreaker.designsystem.theme.Look
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.ui.HbGlassButton
 
@@ -28,7 +33,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -52,7 +56,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.Attachments
 import com.speda.heartbreaker.data.DocBlock
@@ -293,7 +296,7 @@ fun Composer(
                             Box(
                                 Modifier
                                     .size(46.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(hbCorner(8.dp))
                                     .background(palette.accent.copy(alpha = 0.10f))
                                     .clickable { images.removeAt(i) },
                             ) {
@@ -310,9 +313,9 @@ fun Composer(
                         docs.forEachIndexed { i, d ->
                             Row(
                                 Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(hbCorner(8.dp))
                                     .background(palette.accent.copy(alpha = 0.08f))
-                                    .border(1.dp, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                    .border(1.dp, palette.accent.copy(alpha = 0.28f), hbCorner(8.dp))
                                     .clickable { docs.removeAt(i) }
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -383,7 +386,7 @@ fun Composer(
                     Box(
                         Modifier
                             .size(30.dp)
-                            .clip(CircleShape)
+                            .clip(hbPill())
                             .hbGlass(shape = HbGlassShape.Pill, state = if (plusOpen) HbGlassState.Active else HbGlassState.Default)
                             .clickable { plusOpen = !plusOpen },
                         contentAlignment = Alignment.Center,
@@ -473,7 +476,7 @@ fun Composer(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         HbText(
-                            (model.ifEmpty { "MODEL" }).uppercase(Locale.ENGLISH),
+                            (model.ifEmpty { "MODEL" }).hud(Locale.ENGLISH),
                             style = HbType.label.copy(fontSize = 9.5.sp),
                             color = palette.textDim,
                             maxLines = 1,
@@ -488,22 +491,24 @@ fun Composer(
                     Box(
                         Modifier
                             .size(32.dp)
-                            .clip(CircleShape)
+                            .clip(if (Look.plain) hbCorner(12.dp) else hbPill())
                             .hbGlass(
-                                shape = HbGlassShape.Pill,
+                                shape = if (Look.plain) HbGlassShape.Tile else HbGlassShape.Pill,
                                 state = when {
                                     isStreaming -> HbGlassState.Amber
                                     canSend -> HbGlassState.Active
                                     else -> HbGlassState.Default
                                 },
                             )
+                            // Modern's one solid control.
+                            .then(if (Look.plain && canSend && !isStreaming) Modifier.background(Tone.white) else Modifier)
                             .clickable { if (isStreaming) onStop() else submit() },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (isStreaming) {
                             Box(Modifier.size(10.dp).background(palette.amberBright))
                         } else {
-                            HbGlyphs.ArrowUp(if (canSend) palette.accentBright else palette.textFaint, size = 15.dp)
+                            HbGlyphs.ArrowUp(if (canSend && Look.plain) palette.petrol else if (canSend) palette.accentBright else palette.textFaint, size = 15.dp)
                         }
                     }
                 }
@@ -540,7 +545,7 @@ fun Composer(
         ) {
             HbText(
                 t.composer.canMakeMistakes(agentName),
-                style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.06.em),
+                style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.06.tracked),
                 color = palette.iconDim,
             )
         }
@@ -586,7 +591,7 @@ private fun AttachItem(label: String, tint: Color? = null, onClick: () -> Unit) 
         HbGlyphs.Plus(tint ?: palette.iconDim, size = 12.dp)
         HbText(
             label,
-            style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.12.em),
+            style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.12.tracked),
             color = tint ?: palette.iconBright,
             caps = true,
         )
@@ -740,7 +745,7 @@ private fun ProviderHeader(
         )
         HbText(
             label,
-            style = HbType.headCyan.copy(fontSize = 11.sp, letterSpacing = 0.16.em),
+            style = HbType.headCyan.copy(fontSize = 11.sp, letterSpacing = 0.16.tracked),
             color = if (open || holdsCurrent) palette.accentBright else palette.iconBright,
             caps = true,
             maxLines = 1,
@@ -814,7 +819,7 @@ private fun ThinkingLevelSlider(
         )
         HbText(
             if (supported) t.thinkingLevel.names[value] ?: value else t.thinkingLevel.na,
-            style = HbType.headerBar.copy(fontSize = 8.5.sp, letterSpacing = 0.1.em),
+            style = HbType.headerBar.copy(fontSize = 8.5.sp, letterSpacing = 0.1.tracked),
             color = tint,
             caps = true,
             maxLines = 1,
@@ -841,7 +846,7 @@ private fun ModelRow(model: ModelInfo, active: Boolean, onClick: () -> Unit) {
                 style = HbType.headerBar.copy(
                     fontSize = 11.sp,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    letterSpacing = 0.1.em,
+                    letterSpacing = 0.1.tracked,
                 ),
                 color = if (active) Tone.white else palette.textDim,
                 caps = true,

@@ -14,20 +14,21 @@
    - Glow is minimal and cold. Information density reads as instrumentation.
    ════════════════════════════════════════════════════════════════════════════ */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Rajdhani:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Rajdhani:wght@300;400;500;600;700&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300..800&display=swap');
 @import './tokens.css';
 @import './rich-blocks.css';
 @import './frosted-glass.css';
+@import './looks.css';
 
 /* Coordinator rooms: one public transcript, attributed speakers and real membership. */
 .hb-mention-input { width:100%; min-height:25px; max-height:200px; overflow-y:auto; background:transparent; border:0; outline:0; color:var(--hb-text); font:0.9375rem/1.65 var(--font-chat); white-space:pre-wrap; overflow-wrap:anywhere; caret-color:var(--hb-cyan); user-select:text; }
 .hb-mention-input[data-empty="true"]:before { content:attr(data-placeholder); color:var(--hb-text-dim); pointer-events:none; position:absolute; }
-.hb-agent-mention { display:inline-flex; align-items:center; gap:4px; padding:0 5px; border-radius:5px; background:rgba(var(--hb-accent-rgb),.12); color:var(--hb-text); vertical-align:baseline; white-space:nowrap; line-height:1.5; }
+.hb-agent-mention { display:inline-flex; align-items:center; gap:4px; padding:0 5px; border-radius:calc(5px * var(--r-k)); background:rgba(var(--hb-accent-rgb),.12); color:var(--hb-text); vertical-align:baseline; white-space:nowrap; line-height:1.5; }
 .hb-agent-mention svg { flex-shrink:0; align-self:center; }
 .hb-agent-mention strong { font-weight:700; }
-.hb-mention-menu { position:fixed; z-index:10060; width:min(272px,calc(100vw - 16px)); padding:5px; overflow-y:auto; background:var(--hb-petrol); color:var(--hb-text); border:1px solid var(--hb-edge-bright); border-radius:12px; box-shadow:0 12px 36px rgba(var(--tone-black-rgb), 0.4); font-family:var(--font-chat); }
+.hb-mention-menu { position:fixed; z-index:10060; width:min(272px,calc(100vw - 16px)); padding:5px; overflow-y:auto; background:var(--hb-petrol); color:var(--hb-text); border:1px solid var(--hb-edge-bright); border-radius:calc(12px * var(--r-k)); box-shadow:0 12px 36px rgba(var(--tone-black-rgb), 0.4); font-family:var(--font-chat); }
 .hb-mention-menu-title,.hb-mention-empty { padding:8px 10px; color:var(--hb-text-dim); font-size:.75rem; }
-.hb-mention-menu button { display:flex; width:100%; align-items:center; gap:10px; border:0; border-radius:7px; padding:9px 10px; background:transparent; color:inherit; font:inherit; font-size:.85rem; cursor:pointer; text-align:left; }
+.hb-mention-menu button { display:flex; width:100%; align-items:center; gap:10px; border:0; border-radius:calc(7px * var(--r-k)); padding:9px 10px; background:transparent; color:inherit; font:inherit; font-size:.85rem; cursor:pointer; text-align:left; }
 .hb-mention-menu button[aria-selected="true"] { background:rgba(var(--hb-accent-rgb),.18); color:var(--hb-cyan-bright); }
 @media(pointer:coarse) { .hb-mention-menu button { min-height:44px; } }
 .hb-room-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 20px; border-bottom:1px solid var(--hb-line); flex-shrink:0; }
@@ -36,11 +37,11 @@
 .hb-room-caption { display:block; color:var(--hb-text-dim); font-size:.75rem; line-height:1.5; }
 .hb-room-invite { display:flex; align-items:center; gap:7px; max-width:100%; }
 .hb-room-overlay { position:fixed; inset:0; z-index:10040; background:rgba(var(--tone-black-rgb), 0.36); display:flex; align-items:flex-start; justify-content:center; padding:90px 16px 16px; }
-.hb-room-picker { width:min(360px,100%); padding:18px; border:1px solid var(--hb-line); border-radius:16px; background:var(--hb-petrol); color:var(--hb-text); box-shadow:var(--glass-shadow); }
+.hb-room-picker { width:min(360px,100%); padding:18px; border:1px solid var(--hb-line); border-radius:calc(16px * var(--r-k)); background:var(--hb-petrol); color:var(--hb-text); box-shadow:var(--glass-shadow); }
 .hb-room-picker-title { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; font-size:.9rem; }
 .hb-room-picker-title button { color:var(--hb-text-dim); background:transparent; border:0; font-size:22px; cursor:pointer; }
 .hb-room-picker .hb-btn { padding:6px 12px; font-size:.8rem; }
-.hb-room-invite .hb-form-select { color:var(--hb-text); background:var(--hb-petrol); border:1px solid var(--hb-line); border-radius:9px; padding:6px 9px; font:inherit; font-size:.8rem; max-width:100%; }
+.hb-room-invite .hb-form-select { color:var(--hb-text); background:var(--hb-petrol); border:1px solid var(--hb-line); border-radius:calc(9px * var(--r-k)); padding:6px 9px; font:inherit; font-size:.8rem; max-width:100%; }
 .hb-room-toolbar .hb-btn { min-height:32px; padding:5px 12px; font-size:.8rem; }
 .hb-room-hpp,.hb-room-protocol strong { color:var(--hb-amber-bright); }
 .hb-room-members { display:flex; flex-wrap:wrap; gap:8px; padding:10px 20px; flex-shrink:0; border-bottom:1px solid var(--hb-line); }
@@ -101,7 +102,10 @@
    Rounding is therefore OPT-IN, via the scale below or the .glass material.
    This reset comes OFF once the last screen has been converted onto the
    tokens — that is the final step of the revamp, not this one. */
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; border-radius: 0 !important; }
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+/* Modern is the theme where every inline corner shows; :where() keeps this
+   rule as weak as a bare * so the opt-ins below still win. */
+:where(:root:not([data-theme='modern'])) *, :where(:root:not([data-theme='modern'])) *::before, :where(:root:not([data-theme='modern'])) *::after { border-radius: 0 !important; }
 .hb-round, .hb-round * { border-radius: 9999px !important; }   /* opt-out for gauges/dials */
 /* The radius scale opt-ins (.hb-island / .hb-glass / -sm / -xs / .hb-tile) are
    declared AFTER the .glass material further down — that rule also sets a
@@ -252,7 +256,7 @@
    Layered on .hb-holo, so it inherits the frost and only overrides the wash,
    the rim and that corner. */
 .hb-bubble-user {
-  border-radius: var(--r-card) var(--r-card) 6px var(--r-card) !important;
+  border-radius: var(--r-card) var(--r-card) calc(6px * var(--r-k)) var(--r-card) !important;
   background: linear-gradient(160deg,
     rgba(var(--hb-accent-rgb), 0.16), rgba(var(--hb-accent-rgb), 0.05));
   border: 1px solid rgba(var(--hb-accent-rgb), 0.26);
@@ -284,19 +288,19 @@
    Same tail idea as the owner's own message, mirrored: an agent speaking into
    the channel gets the notch on its avatar side, so a thread reads as a
    conversation rather than a stack of identical cards. */
-.hb-bubble-agent      { border-radius: var(--r-ctl) var(--r-ctl) var(--r-ctl) 4px !important; }
-.hb-bubble-agent-mine { border-radius: var(--r-ctl) var(--r-ctl) 4px var(--r-ctl) !important; }
+.hb-bubble-agent      { border-radius: var(--r-ctl) var(--r-ctl) var(--r-ctl) calc(4px * var(--r-k)) !important; }
+.hb-bubble-agent-mine { border-radius: var(--r-ctl) var(--r-ctl) calc(4px * var(--r-k)) var(--r-ctl) !important; }
 
 /* ── House Party group chat ─────────────────────────────────────────────────
    The war room is a ROOM: the owner speaks on the right, every agent answers
    on the left under its own name. Slightly larger bubbles than the 1:1 deck
    because a group thread is read at a distance, scanning for who said what. */
-.hb-party-owner { border-radius: 17px 17px 5px 17px !important; }
-.hb-party-agent { border-radius: 16px 16px 16px 5px !important; }
+.hb-party-owner { border-radius: calc(17px * var(--r-k)) calc(17px * var(--r-k)) calc(5px * var(--r-k)) calc(17px * var(--r-k)) !important; }
+.hb-party-agent { border-radius: calc(16px * var(--r-k)) calc(16px * var(--r-k)) calc(16px * var(--r-k)) calc(5px * var(--r-k)) !important; }
 /* A message CONTINUING the same agent's run loses the notch — the tail marks
    who started speaking, and repeating it on every line breaks one turn of
    speech into three separate announcements. */
-.hb-party-agent-mid { border-radius: 16px !important; }
+.hb-party-agent-mid { border-radius: calc(16px * var(--r-k)) !important; }
 
 /* ── Sidebar list rows ──────────────────────────────────────────────────────
    The conversation list is a quiet stack: only the row you are in draws a
@@ -375,9 +379,7 @@ body {
   /* The void the glass islands float on. A wide, very low-opacity accent bloom
      falls from above the viewport so the top of the deck is where the light is
      coming from — that is what the panels' top specular catch is catching. */
-  background:
-    radial-gradient(1300px 900px at 50% -12%, rgba(var(--hb-accent-rgb), 0.10), transparent 60%),
-    linear-gradient(175deg, var(--hb-void) 0%, var(--hb-base) 45%, var(--hb-petrol) 75%, var(--hb-void) 100%);
+  background: var(--deck-bg);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -801,7 +803,7 @@ textarea { font-family: var(--font-read) !important; letter-spacing: 0 !importan
   padding: 0 0.6rem 0 0.55rem;
   margin: 1rem 0 0.3rem;
   background: rgba(var(--hb-accent-rgb), 0.05);
-  border-radius: 10px !important;
+  border-radius: calc(10px * var(--r-k)) !important;
   box-shadow: inset 0 1px 0 0 rgba(var(--tone-white-rgb), 0.1);
   border-left: 2px solid rgba(var(--hb-accent-rgb),0.4);
   font-family: var(--font-ui);
@@ -986,7 +988,7 @@ input[type=range] {
   -webkit-appearance: none; appearance: none;
   width: 100%;
   height: 6px;
-  border-radius: 3px !important;
+  border-radius: calc(3px * var(--r-k)) !important;
   background: rgba(var(--tone-white-rgb), 0.08);
   outline: none;
   cursor: pointer;
@@ -1149,7 +1151,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb {
   font-size: 0.86em;
   background: rgba(var(--hb-accent-rgb), 0.1);
   border: 1px solid rgba(var(--hb-accent-rgb), 0.18);
-  border-radius: 3px;
+  border-radius: calc(3px * var(--r-k));
   padding: 0.03em 0.35em;
   color: var(--hb-cyan-bright);
 }
@@ -1158,7 +1160,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb {
   padding: 0.5rem 0.6rem;
   background: rgba(var(--tone-black-rgb), 0.28);
   border: 1px solid rgba(var(--hb-accent-rgb), 0.22);
-  border-radius: 4px;
+  border-radius: calc(4px * var(--r-k));
   overflow-x: auto;
   break-inside: avoid;
 }

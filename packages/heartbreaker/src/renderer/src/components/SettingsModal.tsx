@@ -20,6 +20,7 @@ import McpServersPanel from './McpServersPanel'
 import PortalsPanel from './PortalsPanel'
 import PhoneBridgePanel from './PhoneBridgePanel'
 import GlassSelect from './GlassSelect'
+import ThemePicker from './ThemePicker'
 import ScreenLockSettings from './ScreenLockSettings'
 import { SkeletonList, SkeletonText } from './Skeleton'
 import { useT, LOCALES } from '../lib/i18n'
@@ -1017,29 +1018,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
                 </SettingsRow>
 
                 <SettingsField label={t.settingsInterface.theme}>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    {(['dark', 'light'] as const).map(themeId => (
-                      <button
-                        key={themeId}
-                        className="glass-round"
-                        style={{
-                          height: 38, padding: '0 20px',
-                          fontFamily: 'var(--font-read)', fontSize: '0.9375rem',
-                          border: themeId === 'dark'
-                            ? '1px solid rgba(var(--hb-accent-rgb),0.32)'
-                            : `1px solid ${white(0.08)}`,
-                          background: themeId === 'dark'
-                            ? 'linear-gradient(160deg, rgba(var(--hb-accent-rgb),0.18), rgba(var(--hb-accent-rgb),0.05))'
-                            : 'var(--glass-sheen)',
-                          color: themeId === 'dark' ? 'var(--hb-text)' : 'var(--hb-text-faint)',
-                          cursor: themeId === 'dark' ? 'default' : 'not-allowed',
-                        }}
-                      >
-                        {themeId === 'dark' ? t.settingsInterface.dark : t.settingsInterface.light}
-                        {themeId === 'light' ? t.settingsInterface.comingSoon : ''}
-                      </button>
-                    ))}
-                  </div>
+                  <ThemePicker value={settings.theme} onChange={theme => update({ theme })} />
                 </SettingsField>
 
                 <SettingsRow

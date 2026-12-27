@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,7 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.designsystem.theme.HbPalette
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
@@ -105,9 +106,9 @@ fun ChartPanel(title: String?, modifier: Modifier = Modifier, content: @Composab
         modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(hbCorner(12.dp))
             .background(Tone.mapPanel.copy(alpha = 0.55f))
-            .border(1.dp, palette.edge, RoundedCornerShape(12.dp)),
+            .border(1.dp, palette.edge, hbCorner(12.dp)),
     ) {
         if (!shown.isNullOrBlank()) {
             // Panel header — frosted accent glass, MAIN_SUB split.
@@ -123,7 +124,7 @@ fun ChartPanel(title: String?, modifier: Modifier = Modifier, content: @Composab
                 BasicText(
                     text = mainSubTitle(shown, palette),
                     modifier = Modifier.weight(1f),
-                    style = HbType.headerBar.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.em),
+                    style = HbType.headerBar.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.tracked),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -158,7 +159,7 @@ fun Materializing(kind: String, modifier: Modifier = Modifier) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(palette.accentBright.copy(alpha = a)))
             BasicText(
                 AnnotatedString("$kind // ${t.proseKind.materializing}"),
-                style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.14.em, color = palette.textFaint),
+                style = HbType.readout.copy(fontSize = 11.sp, letterSpacing = 0.14.tracked, color = palette.textFaint),
             )
         }
     }
@@ -177,7 +178,7 @@ fun ParseError(kind: String, raw: String, modifier: Modifier = Modifier) {
     ) {
         BasicText(
             AnnotatedString("$kind // ${t.proseKind.parseError}"),
-            style = HbType.readout.copy(fontSize = 11.5.sp, letterSpacing = 0.05.em, color = Tone.red),
+            style = HbType.readout.copy(fontSize = 11.5.sp, letterSpacing = 0.05.tracked, color = Tone.red),
         )
         BasicText(
             AnnotatedString(raw.take(120)),
@@ -226,8 +227,8 @@ private fun StarkChart(spec: ChartSpec) {
                                 .background(resolveSeriesColor(s.color, i, palette)),
                         )
                         BasicText(
-                            AnnotatedString((s.label ?: s.key).uppercase(Locale.ENGLISH)),
-                            style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.1.em, color = palette.textFaint),
+                            AnnotatedString((s.label ?: s.key).hud(Locale.ENGLISH)),
+                            style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.1.tracked, color = palette.textFaint),
                         )
                     }
                 }
@@ -380,7 +381,7 @@ private fun DrawScope.drawPie(spec: ChartSpec, palette: HbPalette, measurer: Tex
         val lr = outer + 22.dp.toPx()
         val lx = cx + lr * cos(mid).toFloat()
         val ly = cy + lr * sin(mid).toFloat()
-        val name = row["label"]?.toString().orEmpty().uppercase(Locale.ENGLISH)
+        val name = row["label"]?.toString().orEmpty().hud(Locale.ENGLISH)
         val pct = (v / total * 100f).toInt()
         val l = measurer.measure(AnnotatedString("$name $pct%"), labelStyle)
         val lxAdj = if (lx > cx) lx else lx - l.size.width

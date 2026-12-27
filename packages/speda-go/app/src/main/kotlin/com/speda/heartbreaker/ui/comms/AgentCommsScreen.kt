@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.comms
 
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -31,7 +32,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -262,9 +262,9 @@ private fun CommLine(m: CommTranscript.Msg, head: Boolean, compact: Boolean) {
 
     // The tail marks who started speaking; a continuation squares off.
     val bubbleShape = if (head) {
-        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 5.dp)
+        hbCorner(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 5.dp)
     } else {
-        RoundedCornerShape(16.dp)
+        hbCorner(16.dp)
     }
     // An order going out carries the speaker's colour; work coming back is neutral.
     val bg = if (m.outbound) c.copy(alpha = 0.09f) else Tone.white.copy(alpha = 0.03f)

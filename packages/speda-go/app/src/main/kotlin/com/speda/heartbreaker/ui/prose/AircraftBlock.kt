@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hbPill
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -35,7 +37,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.speda.heartbreaker.designsystem.theme.HbPalette
@@ -72,7 +73,7 @@ import org.maplibre.android.geometry.LatLng as MlLatLng
  */
 val LocalAircraftResolver = compositionLocalOf<suspend (String) -> AircraftSpec?> { { null } }
 
-private val EmergencyRed = Tone.emergency
+private val EmergencyRed: Color get() = Tone.emergency
 
 private val EMERGENCY_SQUAWKS = setOf("7500", "7600", "7700")
 
@@ -164,9 +165,9 @@ private fun AircraftCard(
         modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(hbCorner(12.dp))
             .background(Tone.mapPanel.copy(alpha = 0.6f))
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
+            .border(1.dp, borderColor, hbCorner(12.dp)),
     ) {
         AircraftHeader(spec, stale, emergency, paused, onToggle, palette)
 
@@ -211,12 +212,12 @@ private fun AircraftHeader(
         val title = spec.tail + (spec.callsign?.let { " · $it" } ?: "")
         BasicText(
             AnnotatedString(title),
-            style = HbType.readout.copy(fontSize = 12.5.sp, letterSpacing = 0.16.em, color = Tone.white),
+            style = HbType.readout.copy(fontSize = 12.5.sp, letterSpacing = 0.16.tracked, color = Tone.white),
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BasicText(
                 AnnotatedString(statusWord),
-                style = HbType.readout.copy(fontSize = 10.5.sp, letterSpacing = 0.1.em, color = statusColor),
+                style = HbType.readout.copy(fontSize = 10.5.sp, letterSpacing = 0.1.tracked, color = statusColor),
             )
             LiveToggle(paused, onToggle, palette)
         }
@@ -232,12 +233,12 @@ private fun LiveToggle(paused: Boolean, onToggle: () -> Unit, palette: HbPalette
     val t = LocalStrings.current
     Row(
         Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(hbPill())
             .background(if (paused) Tone.white.copy(alpha = 0.06f) else palette.accent.copy(alpha = 0.16f))
             .border(
                 1.dp,
                 if (paused) palette.edge else palette.accent.copy(alpha = 0.4f),
-                RoundedCornerShape(999.dp),
+                hbPill(),
             )
             .clickable(onClick = onToggle)
             .padding(horizontal = 9.dp, vertical = 4.dp),
@@ -253,7 +254,7 @@ private fun LiveToggle(paused: Boolean, onToggle: () -> Unit, palette: HbPalette
         BasicText(
             AnnotatedString(if (paused) t.aircraft.paused else t.aircraft.live),
             style = HbType.readout.copy(
-                fontSize = 9.5.sp, letterSpacing = 0.08.em, fontWeight = FontWeight.Bold,
+                fontSize = 9.5.sp, letterSpacing = 0.08.tracked, fontWeight = FontWeight.Bold,
                 color = if (paused) palette.textFaint else palette.accentBright,
             ),
         )
@@ -369,7 +370,7 @@ private fun StatusReadout(
             Column {
                 BasicText(
                     AnnotatedString(label),
-                    style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.14.em, color = palette.textFaint),
+                    style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.14.tracked, color = palette.textFaint),
                 )
                 BasicText(
                     AnnotatedString(value),
@@ -387,8 +388,8 @@ private fun StatusReadout(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .padding(bottom = 10.dp)
-                .background(EmergencyRed.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
-                .border(1.dp, EmergencyRed.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                .background(EmergencyRed.copy(alpha = 0.12f), hbCorner(6.dp))
+                .border(1.dp, EmergencyRed.copy(alpha = 0.4f), hbCorner(6.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             BasicText(

@@ -148,7 +148,7 @@ export default function LockScreen({ agent, agents, dwellMs, hasPasscode, screen
       {/* Lit by the agent it is holding, the way the screensaver's beats are. */}
       <div aria-hidden style={{
         position: 'absolute', inset: 0, pointerEvents: 'none',
-        background: `radial-gradient(ellipse 70% 55% at 50% 42%, ${agent.accent}1c, transparent 70%)`,
+        background: `radial-gradient(ellipse 70% 55% at 50% 42%, ${fade(agent.accent, 0.11)}, transparent 70%)`,
       }} />
 
       {saver && (

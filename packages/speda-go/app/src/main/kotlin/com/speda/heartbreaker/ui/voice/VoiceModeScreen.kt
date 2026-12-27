@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.voice
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VectorConverter
@@ -30,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -57,7 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.speda.heartbreaker.data.VoiceSpeaker
@@ -524,7 +524,7 @@ private fun StatusLine(status: VoiceStatus) {
         modifier = Modifier.graphicsLayer { alpha = if (status == VoiceStatus.THINKING) fade else 1f },
         style = HbType.label.copy(
             fontSize = 10.5.sp,
-            letterSpacing = 0.22.em,
+            letterSpacing = 0.22.tracked,
             color = if (status == VoiceStatus.NOT_CONFIGURED) palette.red else palette.accentDim,
         ),
     )
@@ -557,9 +557,9 @@ private fun VoiceChip(
     val palette = LocalHbPalette.current
     Row(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(hbCorner(6.dp))
             .background(if (selected) palette.bgActive else palette.glassFill)
-            .border(1.dp, if (selected) palette.accent.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(6.dp))
+            .border(1.dp, if (selected) palette.accent.copy(alpha = 0.5f) else Color.Transparent, hbCorner(6.dp))
             .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -570,7 +570,7 @@ private fun VoiceChip(
             AnnotatedString(text),
             style = HbType.label.copy(
                 fontSize = 10.sp,
-                letterSpacing = 0.16.em,
+                letterSpacing = 0.16.tracked,
                 color = if (selected) palette.accentBright else palette.text,
             ),
         )
@@ -583,7 +583,7 @@ private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalHbPalette.current
     Box(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(hbCorner(6.dp))
             .background(palette.glassFill)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 3.dp),

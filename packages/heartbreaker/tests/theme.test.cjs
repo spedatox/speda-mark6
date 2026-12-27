@@ -88,3 +88,23 @@ test('SPEDA Go takes colours from the generated tokens', () => {
 test('generated theme files are current', () => {
   assert.deepEqual(gen.stale().map(rel), [], 'run "npm run theme" in packages/heartbreaker')
 })
+
+test('every theme is complete on both apps', async () => {
+  const theme = await import(pathToFileURL(THEME).href)
+  assert.deepEqual(theme.THEMES.stark, {}, 'Stark is the base the others change')
+  const fixed = Object.keys(theme.buildFixedVars('stark'))
+  const names = (file) => [...read(file).matchAll(/["']?(\w+)["']?(?::| to) (?:\{ name:|\("[^"]+" to)/g)].map((m) => m[1])
+  for (const file of [path.join(SRC, 'lib/i18n/en.ts'), path.join(SRC, 'lib/i18n/tr.ts'),
+    ...['En', 'Tr'].map((l) => path.join(GO, `app/src/main/kotlin/com/speda/heartbreaker/i18n/${l}.kt`)).filter(fs.existsSync)]) {
+    assert.deepEqual(theme.THEME_IDS.filter((id) => !names(file).includes(id)), [], rel(file))
+  }
+  for (const [id, look] of Object.entries(theme.THEMES)) {
+    const strayed = [
+      ...Object.keys(look.hex ?? {}).filter((k) => !(k in theme.BASE_HEX)),
+      ...Object.keys(look.rgba ?? {}).filter((k) => !(k in theme.BASE_RGBA)),
+      ...Object.keys(look.vars ?? {}).filter((k) => !fixed.includes(k)),
+      ...Object.keys({ ...look.tones, ...look.huedTones }).filter((k) => !(k in theme.TONE_HEX)),
+    ]
+    assert.deepEqual(strayed, [], `${id} sets names nothing reads`)
+  }
+})

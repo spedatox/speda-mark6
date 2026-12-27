@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.projects
 
+import com.speda.heartbreaker.designsystem.theme.tracked
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
@@ -53,7 +54,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.data.Attachments
@@ -868,7 +868,7 @@ private fun ProjectDetail(
 private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     HbText(
         text,
-        style = HbType.headerBar.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.16.em),
+        style = HbType.headerBar.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.16.tracked),
         color = LocalHbPalette.current.iconDim,
         caps = true,
         modifier = modifier.padding(bottom = 4.dp),
@@ -885,7 +885,7 @@ private fun PillButton(label: String, tint: Color, onClick: () -> Unit) {
     ) {
         HbText(
             label,
-            style = HbType.headerBar.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.12.em),
+            style = HbType.headerBar.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.12.tracked),
             color = tint,
             caps = true,
             maxLines = 1,
@@ -960,7 +960,7 @@ private fun EmptyState(title: String, blurb: String) {
     ) {
         HbText(
             title,
-            style = HbType.headerBar.copy(fontSize = 11.sp, letterSpacing = 0.16.em),
+            style = HbType.headerBar.copy(fontSize = 11.sp, letterSpacing = 0.16.tracked),
             color = palette.iconDim,
             caps = true,
         )

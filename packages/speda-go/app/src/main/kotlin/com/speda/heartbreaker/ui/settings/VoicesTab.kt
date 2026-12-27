@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.settings
 
+import com.speda.heartbreaker.designsystem.theme.hbPill
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -271,7 +272,7 @@ private fun VoiceOptionRow(label: String, selected: Boolean, onClick: () -> Unit
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
+            .clip(hbCorner(4.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -280,11 +281,11 @@ private fun VoiceOptionRow(label: String, selected: Boolean, onClick: () -> Unit
         Box(
             Modifier
                 .size(14.dp)
-                .clip(RoundedCornerShape(50))
-                .border(1.dp, if (selected) palette.accentBright else palette.textFaint, RoundedCornerShape(50)),
+                .clip(hbPill())
+                .border(1.dp, if (selected) palette.accentBright else palette.textFaint, hbPill()),
         ) {
             if (selected) {
-                Box(Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(50)).background(palette.accentBright))
+                Box(Modifier.fillMaxSize().padding(3.dp).clip(hbPill()).background(palette.accentBright))
             }
         }
         HbText(label, style = HbType.read.copy(fontSize = 13.sp), color = if (selected) palette.accentBright else palette.text, maxLines = 1)

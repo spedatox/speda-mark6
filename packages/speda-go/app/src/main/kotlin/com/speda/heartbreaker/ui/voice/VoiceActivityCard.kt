@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.voice
 
+import com.speda.heartbreaker.designsystem.theme.hud
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -240,7 +241,7 @@ private fun elapsed(ms: Long): String {
 @Composable
 private fun BasicLabel(text: String, color: Color) {
     BasicText(
-        AnnotatedString(text.uppercase()),
+        AnnotatedString(text.hud()),
         style = HbType.label.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = color),
     )
 }

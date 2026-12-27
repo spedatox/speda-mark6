@@ -1062,7 +1062,7 @@ function FileCard({ file }: { file: FileMeta }) {
         width: 52, height: 52, flexShrink: 0,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: `linear-gradient(160deg, ${tint[0]}, ${tint[1]})`,
-        boxShadow: `0 8px 20px ${tint[1]}59, inset 0 1px 0 ${white(0.3)}`,
+        boxShadow: `0 8px 20px ${fade(tint[1], 0.349)}, inset 0 1px 0 ${white(0.3)}`,
       }}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={tones.white}
           strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

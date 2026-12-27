@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hud
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -74,7 +76,7 @@ fun BoardBlock(kind: BoardKind, title: String, body: String, modifier: Modifier 
 private fun FieldLabel(text: String, modifier: Modifier = Modifier) {
     val palette = LocalHbPalette.current
     BasicText(
-        AnnotatedString(text.uppercase()),
+        AnnotatedString(text.hud()),
         modifier = modifier,
         style = HbType.label.copy(fontSize = 9.5.sp, color = palette.textFaint),
     )
@@ -93,8 +95,8 @@ private fun Shot(url: String, height: Int, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .height(height.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .border(1.dp, palette.line, RoundedCornerShape(6.dp)),
+            .clip(hbCorner(6.dp))
+            .border(1.dp, palette.line, hbCorner(6.dp)),
     )
 }
 
@@ -115,14 +117,14 @@ private fun StatWindow(body: String) {
             AnnotatedString(value),
             style = HbType.headerBar.copy(
                 fontSize = 30.sp, fontWeight = FontWeight.Bold,
-                letterSpacing = 0.01.em, color = palette.text,
+                letterSpacing = 0.01.tracked, color = palette.text,
             ),
         )
         if (delta.isNotBlank()) {
             BasicText(
                 AnnotatedString(delta),
                 style = HbType.headerBar.copy(
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.06.em,
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.06.tracked,
                     color = when (statDirection(delta)) {
                         StatDir.DOWN -> palette.red
                         StatDir.UP -> palette.green
@@ -150,7 +152,7 @@ private fun ArticleWindow(body: String) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             meta["source"]?.let {
                 BasicText(
-                    AnnotatedString(it.uppercase()),
+                    AnnotatedString(it.hud()),
                     style = HbType.label.copy(fontSize = 9.5.sp, color = palette.accent),
                 )
             }
@@ -161,7 +163,7 @@ private fun ArticleWindow(body: String) {
                 AnnotatedString(title),
                 style = HbType.headerBar.copy(
                     fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.02.em, lineHeight = 1.3.em, color = palette.text,
+                    letterSpacing = 0.02.tracked, lineHeight = 1.3.em, color = palette.text,
                 ),
             )
         }
@@ -199,7 +201,7 @@ private fun CardWindow(body: String) {
                 AnnotatedString(name),
                 style = HbType.headerBar.copy(
                     fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.04.em, color = palette.text,
+                    letterSpacing = 0.04.tracked, color = palette.text,
                 ),
             )
         }
@@ -281,7 +283,7 @@ private fun QuoteWindow(body: String) {
             Modifier
                 .width(2.dp)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(1.dp))
+                .clip(hbCorner(1.dp))
                 .background(palette.lineBright),
         )
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

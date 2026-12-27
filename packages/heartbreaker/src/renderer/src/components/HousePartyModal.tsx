@@ -90,7 +90,7 @@ export default function HousePartyModal({
         style={{
           position: 'relative', width: 'min(460px, 92vw)', overflow: 'hidden',
           padding: '1.4rem 1.5rem 1.5rem',
-          border: `1px solid ${AMBER}66`,
+          border: `1px solid ${fade(AMBER, 0.4)}`,
           boxShadow: `inset 0 1px 0 0 ${white(0.2)}, 0 0 40px ${fade(tones.amberBright, 0.18)}, 0 20px 60px ${black(0.55)}`,
           animation: `hppCard 0.55s cubic-bezier(0.16,1,0.3,1) both`,
         }}
@@ -130,7 +130,7 @@ export default function HousePartyModal({
           {['High stakes', 'All hands'].map(f => (
             <span key={f} style={{
               padding: '0.2rem 0.6rem', borderRadius: 'var(--r-pill)',
-              border: `1px solid ${AMBER}55`, background: fade(tones.amberBright, 0.08),
+              border: `1px solid ${fade(AMBER, 0.333)}`, background: fade(tones.amberBright, 0.08),
               fontFamily: MONO, fontSize: '0.54rem', letterSpacing: '0.16em',
               textTransform: 'uppercase', color: AMBER,
             }}>{f}</span>
@@ -150,7 +150,7 @@ export default function HousePartyModal({
         {objective && (
           <div style={{
             marginTop: '0.8rem', padding: '0.5rem 0.7rem',
-            background: fade(tones.amberBright, 0.06), border: `1px solid ${AMBER}33`,
+            background: fade(tones.amberBright, 0.06), border: `1px solid ${fade(AMBER, 0.2)}`,
           }}>
             <div style={{ fontFamily: MONO, fontSize: '0.5rem', letterSpacing: '0.18em', textTransform: 'uppercase', color: AMBER, marginBottom: 3 }}>
               Objective
@@ -185,7 +185,7 @@ export default function HousePartyModal({
         <div style={{
           display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '1.1rem',
           padding: '0.15rem 0.15rem 0.15rem 0.7rem',
-          border: `1px solid ${error ? 'var(--hb-red)' : `${AMBER}66`}`,
+          border: `1px solid ${error ? 'var(--hb-red)' : `${fade(AMBER, 0.4)}`}`,
           background: fade(tones.inkWell, 0.55),
           animation: error ? 'hppShake 0.4s ease' : 'none',
           transition: 'border-color 0.2s',

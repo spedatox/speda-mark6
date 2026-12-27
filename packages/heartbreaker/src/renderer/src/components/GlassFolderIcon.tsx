@@ -119,7 +119,7 @@ export default function GlassFolderIcon({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       style={{
-        filter: glow ? `drop-shadow(0 4px 14px ${color}33)` : 'none',
+        filter: glow ? `drop-shadow(0 4px 14px ${fade(color, 0.2)})` : 'none',
         transition: 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1), filter 0.25s ease',
         flexShrink: 0,
       }}

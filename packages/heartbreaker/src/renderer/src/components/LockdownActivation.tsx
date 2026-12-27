@@ -92,8 +92,8 @@ export default function LockdownActivation({ mode, onIgnite, onDone }: {
         <div key={s.side} aria-hidden style={{
           position: 'absolute', top: 0, bottom: 0, [s.side]: 0, width: '50%',
           background: `linear-gradient(${s.side === 'left' ? '90deg' : '270deg'}, ${fade(tones.lockdown, 0.09)}, transparent)`,
-          borderLeft: s.side === 'right' ? `1px solid ${RED}55` : 'none',
-          borderRight: s.side === 'left' ? `1px solid ${RED}55` : 'none',
+          borderLeft: s.side === 'right' ? `1px solid ${fade(RED, 0.333)}` : 'none',
+          borderRight: s.side === 'left' ? `1px solid ${fade(RED, 0.333)}` : 'none',
           animation: s.anim, pointerEvents: 'none',
         }} />
       ))}
@@ -146,7 +146,7 @@ export default function LockdownActivation({ mode, onIgnite, onDone }: {
                 <div key={p.port} style={{
                   display: 'flex', alignItems: 'center', gap: '0.8rem',
                   padding: '0.4rem 0.8rem',
-                  border: `1px solid ${RED}44`, background: fade(tones.lockdown, 0.06),
+                  border: `1px solid ${fade(RED, 0.267)}`, background: fade(tones.lockdown, 0.06),
                   animation: `lkaSub 0.3s ease ${d}s both`,
                 }}>
                   <span style={{ position: 'relative', flex: 1, fontFamily: MONO, fontSize: '0.66rem', letterSpacing: '0.18em', color: 'var(--hb-text-dim)' }}>

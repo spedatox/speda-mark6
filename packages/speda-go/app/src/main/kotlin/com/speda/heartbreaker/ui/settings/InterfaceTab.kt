@@ -75,12 +75,7 @@ fun InterfaceTab(config: AppConfig, graph: AppGraph) {
 
         SectionHeader(t.settingsInterface.theme)
         Panel {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ThemeChip(t.settingsInterface.dark, active = true)
-                ThemeChip(t.settingsInterface.lightSoon, active = false)
-            }
-            Spacer(Modifier.height(8.dp))
-            Hint(t.settingsInterface.themeHint)
+            ThemePicker(settings.theme, t.settingsInterface.themes) { id -> scope.launch { graph.settings.setTheme(id) } }
         }
 
         SectionHeader(t.settingsInterface.locationAwareness)

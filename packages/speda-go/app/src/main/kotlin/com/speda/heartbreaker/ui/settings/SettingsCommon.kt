@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -70,9 +71,9 @@ internal fun openUrl(context: Context, url: String) {
  */
 
 /** Fill/rim the pane's rows and fields share. */
-private val ROW_FILL = Tone.white.copy(alpha = 0.03f)
-private val ROW_RIM = Tone.white.copy(alpha = 0.07f)
-private val FIELD_RIM = Tone.white.copy(alpha = 0.09f)
+private val ROW_FILL: Color get() = Tone.white.copy(alpha = 0.03f)
+private val ROW_RIM: Color get() = Tone.white.copy(alpha = 0.07f)
+private val FIELD_RIM: Color get() = Tone.white.copy(alpha = 0.09f)
 
 /** Section heading — sentence case, with the rule ABOVE it. */
 @Composable
@@ -285,7 +286,7 @@ internal fun HbToggle(
                 .offset(x = knobX)
                 .align(Alignment.CenterStart)
                 .size(22.dp)
-                .background(if (checked) Tone.white else palette.textFaint, CircleShape),
+                .background(if (checked && color.luminance() > 0.6f) palette.base else if (checked) Tone.white else palette.textFaint, CircleShape),
         )
     }
 }

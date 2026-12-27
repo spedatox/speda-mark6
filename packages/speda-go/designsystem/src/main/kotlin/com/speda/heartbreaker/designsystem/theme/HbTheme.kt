@@ -48,6 +48,7 @@ val LocalAccentHex: ProvidableCompositionLocal<String> =
 fun HbTheme(
     accentHex: String,
     partyEngaged: Boolean = false,
+    themeId: String = Look.DEFAULT,
     content: @Composable () -> Unit,
 ) {
     var displayedAccent by remember { mutableStateOf(accentHex) }
@@ -92,7 +93,10 @@ fun HbTheme(
         }
     }
 
-    val palette = remember(displayedAccent) { ThemeEngine.buildPalette(displayedAccent) }
+    val palette = remember(displayedAccent, themeId) {
+        Look.wear(themeId, displayedAccent)
+        ThemeEngine.buildPalette(displayedAccent)
+    }
 
     CompositionLocalProvider(
         LocalHbPalette provides palette,

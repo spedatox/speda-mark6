@@ -107,7 +107,7 @@ export default function ConnectionSetupModal({
         style={{
           position: 'relative', width: 'min(480px, 92vw)', overflow: 'hidden',
           padding: '1.4rem 1.5rem 1.5rem',
-          border: `1px solid ${CYAN}55`,
+          border: `1px solid ${fade(CYAN, 0.333)}`,
           boxShadow: `inset 0 1px 0 0 ${white(0.16)}, 0 0 40px ${fade(tones.steel, 0.2)}, 0 20px 60px ${black(0.6)}`,
           animation: 'csCard 0.55s cubic-bezier(0.16,1,0.3,1) both',
         }}
@@ -160,7 +160,7 @@ export default function ConnectionSetupModal({
           <div style={{
             display: 'flex', alignItems: 'center', gap: '0.6rem',
             padding: '0.15rem 0.7rem',
-            border: `1px solid ${unreachable ? 'var(--hb-red)' : `${CYAN}44`}`,
+            border: `1px solid ${unreachable ? 'var(--hb-red)' : `${fade(CYAN, 0.267)}`}`,
             background: fade(tones.inkWell, 0.55),
             animation: unreachable ? 'csShake 0.4s ease' : 'none',
             transition: 'border-color 0.2s',
@@ -199,7 +199,7 @@ export default function ConnectionSetupModal({
           <div style={{
             display: 'flex', alignItems: 'center', gap: '0.5rem',
             padding: '0.15rem 0.15rem 0.15rem 0.7rem',
-            border: `1px solid ${CYAN}44`,
+            border: `1px solid ${fade(CYAN, 0.267)}`,
             background: fade(tones.inkWell, 0.55),
           }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={CYAN} strokeWidth="2" style={{ flexShrink: 0 }}>

@@ -3,10 +3,14 @@
 
 package com.speda.heartbreaker.designsystem
 
+import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.ThemeEngine
+import com.speda.heartbreaker.designsystem.theme.ThemeTokens
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +28,7 @@ class ThemeEngineTest {
 
     private data class Fixtures(
         val accents: Map<String, String>,
-        val themeVars: Map<String, Map<String, String>>,
+        val themeVars: Map<String, Map<String, Map<String, String>>>,
         val accentFamily: Map<String, Triple<String, String, String>>,
     )
 
@@ -36,8 +40,8 @@ class ThemeEngineTest {
         val accents = root.getValue("accents").jsonObject
             .mapValues { it.value.jsonPrimitive.content }
 
-        val themeVars = root.getValue("themeVars").jsonObject.mapValues { (_, agentVars) ->
-            agentVars.jsonObject.mapValues { it.value.jsonPrimitive.content }
+        val themeVars = root.getValue("themeVars").jsonObject.mapValues { (_, agents) ->
+            agents.jsonObject.mapValues { (_, vars) -> vars.jsonObject.mapValues { it.value.jsonPrimitive.content } }
         }
 
         val accentFamily = root.getValue("accentFamily").jsonObject.mapValues { (_, fam) ->
@@ -52,19 +56,19 @@ class ThemeEngineTest {
     }
 
     @Test
-    fun buildThemeVars_matches_typescript_for_every_agent() {
+    fun buildThemeVars_matches_typescript_for_every_theme_and_agent() {
         val fx = loadFixtures()
-        assertTrue("expected 9 agents in fixtures", fx.themeVars.size == 9)
+        assertEquals(ThemeTokens.THEMES.keys, fx.themeVars.keys)
 
-        for ((agent, accent) in fx.accents) {
-            val expected = fx.themeVars.getValue(agent)
-            val actual = ThemeEngine.buildThemeVars(accent)
+        for ((theme, agents) in fx.themeVars) for ((agent, expected) in agents) {
+            assertEquals(9, agents.size)
+            val actual = ThemeEngine.buildThemeVars(fx.accents.getValue(agent), theme)
 
             // Same key set.
-            assertEquals("[$agent] token keys differ", expected.keys, actual.keys)
+            assertEquals("[$theme/$agent] token keys differ", expected.keys, actual.keys)
             // Same value for every token — the byte-for-byte parity check.
             for ((key, expectedValue) in expected) {
-                assertEquals("[$agent] $key mismatch", expectedValue, actual.getValue(key))
+                assertEquals("[$theme/$agent] $key mismatch", expectedValue, actual.getValue(key))
             }
         }
     }
@@ -84,10 +88,25 @@ class ThemeEngineTest {
     @Test
     fun buildPalette_resolves_without_throwing_for_every_agent() {
         val fx = loadFixtures()
-        for ((_, accent) in fx.accents) {
-            val palette = ThemeEngine.buildPalette(accent)
+        for (theme in Look.IDS) for ((_, accent) in fx.accents) {
+            val palette = ThemeEngine.buildPalette(accent, theme)
             // Accent family carries the exact brand hue (alpha 1).
             assertEquals(1f, palette.accent.alpha)
+        }
+    }
+
+    /** WCAG contrast of body text on the surfaces it sits on, for every theme and agent. */
+    @Test
+    fun text_stays_readable_in_every_theme() {
+        fun light(c: Color) = c.luminance().toDouble()
+        fun contrast(a: Color, b: Color) = (maxOf(light(a), light(b)) + 0.05) / (minOf(light(a), light(b)) + 0.05)
+        for (theme in Look.IDS) for ((agent, accent) in ThemeTokens.AGENTS) {
+            val p = ThemeEngine.buildPalette(accent, theme)
+            for (back in p.field.ifEmpty { listOf(p.void, p.base) }) {
+                assertTrue("[$theme/$agent] text", contrast(p.text, back) >= 7.0)
+                assertTrue("[$theme/$agent] dim text", contrast(p.textDim, back) >= 4.5)
+            }
+            if (p.bgUserBubble.alpha == 1f) assertTrue("[$theme/$agent] bubble", contrast(p.text, p.bgUserBubble) >= 4.5)
         }
     }
 }

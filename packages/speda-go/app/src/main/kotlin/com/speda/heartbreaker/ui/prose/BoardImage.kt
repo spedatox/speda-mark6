@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,7 +82,7 @@ fun ResearchImage(image: SourceImage, showCaption: Boolean = false) {
     val state = rememberBoardImage(image.url)
     val bitmap = state.bitmap
     val captionStyle = HbType.read.copy(fontSize = 12.sp, color = palette.textDim)
-    val shape = RoundedCornerShape(6.dp)
+    val shape = hbCorner(6.dp)
 
     Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (bitmap != null) {

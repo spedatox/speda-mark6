@@ -4,12 +4,15 @@
 package com.speda.heartbreaker.designsystem.type
 
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.designsystem.R
+import com.speda.heartbreaker.designsystem.theme.Look
+import com.speda.heartbreaker.designsystem.theme.tracked
 
 /**
  * ════════════════════════════════════════════════════════════════════════════
@@ -29,7 +32,7 @@ import com.speda.heartbreaker.designsystem.R
  */
 object HbFonts {
     /** Rajdhani — HUD chrome, all-caps letter-spaced labels (`--font-ui`). */
-    val Ui: FontFamily = FontFamily(
+    private val Rajdhani: FontFamily = FontFamily(
         Font(R.font.rajdhani_light, FontWeight.Light),        // 300 — .hb-num-thin
         Font(R.font.rajdhani_regular, FontWeight.Normal),     // 400
         Font(R.font.rajdhani_medium, FontWeight.Medium),      // 500 — the greeting
@@ -41,32 +44,51 @@ object HbFonts {
     )
 
     /** Inter — chat reading + "mono" readouts (`--font-read` / `--font-mono`). */
-    val Read: FontFamily = FontFamily(
+    private val Inter: FontFamily = FontFamily(
         Font(R.font.inter_variable, FontWeight.Normal),
         Font(R.font.inter_variable, FontWeight.Medium),
         Font(R.font.inter_variable, FontWeight.SemiBold),
         Font(R.font.inter_variable, FontWeight.Bold),
     )
 
-    /** JetBrains Mono — code blocks only (CodeBlock.tsx). */
+    /** JetBrains Mono — code blocks, and everything in Mark I. */
     val Mono: FontFamily = FontFamily(
         Font(R.font.jetbrains_mono_variable, FontWeight.Normal),
         Font(R.font.jetbrains_mono_variable, FontWeight.Bold),
     )
+
+    /** The phone's own condensed sans; Stealth's labels. */
+    private val Condensed: FontFamily = FontFamily(
+        listOf(FontWeight.Light, FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+            .map { Font(DeviceFontFamilyName("sans-serif-condensed"), weight = it) },
+    )
+
+    /** The current theme's faces (`--font-ui`, `--font-read`). */
+    val Ui: FontFamily get() = when (Look.spec.fonts) {
+        "system" -> FontFamily.SansSerif
+        "condensed" -> Condensed
+        "mono" -> Mono
+        else -> Rajdhani
+    }
+    val Read: FontFamily get() = when (Look.spec.fonts) {
+        "system" -> FontFamily.SansSerif
+        "mono" -> Mono
+        else -> Inter
+    }
 }
 
 object HbType {
 
     /** `.hb-label` — 0.62rem, 600, 0.18em tracking, uppercase (caps at call site). */
-    val label = TextStyle(
+    val label: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Ui,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.18.em,
+        letterSpacing = 0.18.tracked,
     )
 
     /** `.prose` body copy — Inter 0.95rem, line-height 1.7, no tracking. */
-    val read = TextStyle(
+    val read: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Read,
         fontSize = 15.sp,
         fontWeight = FontWeight.Normal,
@@ -75,49 +97,49 @@ object HbType {
     )
 
     /** `.hb-readout` — Inter, 0.04em tracking, accent-bright colour at call site. */
-    val readout = TextStyle(
+    val readout: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Read,
         fontSize = 12.sp,
-        letterSpacing = 0.04.em,
+        letterSpacing = 0.04.tracked,
     )
 
     /** `.hb-head-light` — Rajdhani 0.72rem, 700, 0.14em tracking, uppercase. */
-    val headerBar = TextStyle(
+    val headerBar: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Ui,
         fontSize = 11.5.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = 0.14.em,
+        letterSpacing = 0.14.tracked,
     )
 
     /** `.hb-head-cyan` / `.hb-panel-head` — 0.64–0.68rem, 700/600, 0.16em. */
-    val headCyan = TextStyle(
+    val headCyan: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Ui,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = 0.16.em,
+        letterSpacing = 0.16.tracked,
     )
 
     /** `.hb-num-thin` — Rajdhani 300, tabular numerals (calendar/countdown). */
-    val numThin = TextStyle(
+    val numThin: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Ui,
         fontWeight = FontWeight.Light,
-        letterSpacing = 0.06.em,
+        letterSpacing = 0.06.tracked,
         // tabular-nums + tight line — line-height:1 in CSS.
         lineHeight = 1.0.em,
     )
 
     /** Code — JetBrains Mono, code blocks (CodeBlock.tsx). */
-    val code = TextStyle(
+    val code: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Mono,
         fontSize = 13.sp,
         lineHeight = 1.5.em,
     )
 
     /** HUD strip micro-label — the 22px top strip readouts (HudFrame.tsx). */
-    val hud = TextStyle(
+    val hud: TextStyle get() = TextStyle(
         fontFamily = HbFonts.Ui,
         fontSize = 9.5.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.12.em,
+        letterSpacing = 0.12.tracked,
     )
 }

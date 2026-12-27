@@ -2,7 +2,7 @@
 import controlsCss from '../../../../../speda-go/app/src/main/assets/artifact-controls.css?raw'
 import controlsScript from '../../../../../speda-go/app/src/main/assets/artifact-controls.js?raw'
 import diagramCss from '../../../../../speda-go/app/src/main/assets/markvi-diagram.css?raw'
-import { AGENTS, buildThemeVars, tones, white } from '../profile/theme'
+import { AGENTS, buildThemeVars, TONE_HEX, white } from '../profile/theme'
 
 const diagramTokens: Record<string, string> = {
   PANEL: '--hb-petrol', TEXT: '--hb-text', MUTED: '--hb-text-dim',
@@ -16,7 +16,7 @@ const speda = buildThemeVars(AGENTS.speda)
 export const WIDGET_THEME_DEFAULTS: Record<string, string> = {
   ...Object.fromEntries(['--hb-text', '--hb-text-dim', '--hb-text-faint', '--hb-cyan', '--hb-cyan-bright',
     '--hb-accent-rgb', '--bg-primary', '--bg-sidebar', '--hb-petrol'].map((key) => [key, speda[key]])),
-  '--border': speda['--hb-line'], '--hb-green': tones.green, '--hb-red': tones.red,
+  '--border': speda['--hb-line'], '--hb-green': TONE_HEX.green, '--hb-red': TONE_HEX.red,
 }
 
 export function buildWidgetDocument(raw: string, theme: Record<string, string> = {}, vector = false): string {

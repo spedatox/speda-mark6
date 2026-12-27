@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -215,7 +215,7 @@ private fun DiffBlock(removed: String? = null, added: String? = null) {
     if (rows.isEmpty()) return
     Column(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(hbCorner(6.dp))
             // Bounded height BEFORE verticalScroll: this block lives inside the
             // transcript LazyColumn, which measures children with an infinite max
             // height — an unbounded vertical scroller under that constraint throws

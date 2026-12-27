@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { ChatContext, chatReducer, initialState, type ChatState } from './store/chat'
 import { saveMessages } from './store/messageCache'
 import { SettingsContext, useSettingsProvider, useSettings } from './store/settings'
 import { ProfileContext } from './components/Sidebar'
 import DEFAULT_PROFILE from './profile'
 import { BRANDS } from './profile/brands'
-import { applyTheme, morphTheme, deriveAccents, startPartyCycle, stopPartyCycle, isPartyCycling, black, fade, tones } from './profile/theme'
+import { applyTheme, selectTheme, morphTheme, deriveAccents, startPartyCycle, stopPartyCycle, isPartyCycling, black, fade, tones } from './profile/theme'
 import { WARROOM_PROFILE } from './profile/warroom'
 import type { AppProfile } from './profile/types'
 import Layout from './components/Layout'
@@ -137,6 +137,9 @@ function AppInner() {
   profileRef.current = profile
   const configRef = useRef(config)
   configRef.current = config
+
+  // Before paint, so the deck never flashes the previous theme.
+  useLayoutEffect(() => { selectTheme(rootSettings.theme) }, [rootSettings.theme])
 
   // While the party cycle owns the palette, a profile change must not snap
   // the theme back to a single accent.
@@ -424,7 +427,7 @@ function AppInner() {
   return (
     <ChatContext.Provider value={{ state, dispatch }}>
       <ProfileContext.Provider value={profile}>
-        <NeuralBackground />
+        <NeuralBackground agentId={profile.agentId} />
         {/* HudFrame (the fixed top telemetry strip) is deliberately NOT mounted.
             Every readout it carried — host, link state, RTT, tool count, active
             model, session count — now lives in the deck's telemetry column,

@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.shell
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hud
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -11,15 +13,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -44,7 +50,9 @@ import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.designsystem.brand.AgentMark
 import com.speda.heartbreaker.designsystem.brand.AgentMarks
 import com.speda.heartbreaker.designsystem.brand.Brand
+import com.speda.heartbreaker.designsystem.brand.Finish
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbFonts
 import com.speda.heartbreaker.designsystem.type.HbType
@@ -87,10 +95,10 @@ fun WelcomeView(
         }
     }
     val clock = remember(now.hour, now.minute, now.second) { now.format(CLOCK_FMT) }
-    val dateLine = remember(now.dayOfYear) { now.format(DATE_FMT).uppercase(Locale.ENGLISH) }
+    val dateLine = remember(now.dayOfYear, Look.id) { now.format(DATE_FMT).hud(Locale.ENGLISH) }
 
     // ── Greeting typewriter (42ms/char) ──────────────────────────────────────
-    val fullGreeting = remember(displayName, isWarroom, now.hour, t) {
+    val fullGreeting = remember(displayName, isWarroom, now.hour, t, Look.id) {
         val salutation = when {
             now.hour < 12 -> t.welcome.goodMorning
             now.hour < 18 -> t.welcome.goodAfternoon
@@ -105,7 +113,7 @@ fun WelcomeView(
         // wrong only for this greeting, the one string here that's actually
         // Turkish text rather than a fixed HUD/brand term.
         val upperLocale = if (t === com.speda.heartbreaker.i18n.Tr) Locale("tr", "TR") else Locale.ENGLISH
-        text.uppercase(upperLocale)
+        text.hud(upperLocale)
     }
     var typed by remember { mutableStateOf("") }
     var greetingDone by remember { mutableStateOf(false) }
@@ -133,6 +141,13 @@ fun WelcomeView(
         }
     }
 
+    if (Look.plain) {
+        val locale = if (t === com.speda.heartbreaker.i18n.Tr) Locale("tr", "TR") else Locale.ENGLISH
+        val day = remember(now.dayOfYear, t) { now.format(DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", locale)) }
+        SetupWelcome(brand, "$day\n$clock", typed, remarkTyped, modifier)
+        return
+    }
+
     Column(
         modifier = modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.Center,
@@ -143,7 +158,7 @@ fun WelcomeView(
         Spacer(Modifier.height(4.dp))
         HbText(
             dateLine,
-            style = HbType.label.copy(fontSize = 9.5.sp, letterSpacing = 0.18.em),
+            style = HbType.label.copy(fontSize = 9.5.sp, letterSpacing = 0.18.tracked),
             color = palette.textFaint,
         )
         Spacer(Modifier.height(18.dp))
@@ -161,9 +176,9 @@ fun WelcomeView(
 
         // Domain tagline — centred, since a long one (Scourge's) wraps.
         HbText(
-            brand.tagline.uppercase(Locale.ENGLISH),
+            brand.tagline.hud(Locale.ENGLISH),
             style = HbType.readout.copy(
-                fontSize = 11.sp, letterSpacing = 0.22.em, lineHeight = 1.5.em, textAlign = TextAlign.Center,
+                fontSize = 11.sp, letterSpacing = 0.22.tracked, lineHeight = 1.5.em, textAlign = TextAlign.Center,
             ),
             color = palette.textFaint,
         )
@@ -189,7 +204,7 @@ fun WelcomeView(
             style = HbType.headerBar.copy(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = 0.22.em,
+                letterSpacing = 0.22.tracked,
                 lineHeight = 1.45.em,
                 textAlign = TextAlign.Center,
                 color = Tone.textIce,
@@ -203,12 +218,56 @@ fun WelcomeView(
             HbText(
                 remarkTyped,
                 style = HbType.headerBar.copy(
-                    fontSize = 13.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.08.em, lineHeight = 1.5.em,
+                    fontSize = 13.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.08.tracked, lineHeight = 1.5.em,
                     textAlign = TextAlign.Center,
                 ),
                 color = palette.textDim,
                 modifier = Modifier.widthIn(max = 420.dp),
             )
+        }
+    }
+}
+
+/**
+ * Modern's home: the setup window's first page on a phone. The agent's mark
+ * large at the top, the name set huge at the left edge under it.
+ */
+@Composable
+private fun SetupWelcome(brand: Brand, clock: String, greeting: String, remark: String, modifier: Modifier) {
+    val palette = LocalHbPalette.current
+    var nameSize by remember(brand.agentId) { mutableStateOf(76.sp) }
+    BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
+        // The same mark again, enormous and barely there.
+        AgentMark(
+            brand.agentId, Tone.white.copy(alpha = 0.03f), maxWidth * 1.7f, Finish.Flat,
+            Modifier.wrapContentSize(unbounded = true).align(Alignment.TopEnd).offset(x = maxWidth * 0.55f, y = -maxWidth * 0.25f),
+        )
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 16.dp), verticalArrangement = Arrangement.Center) {
+            // With the keyboard up the words keep their room and the mark steps aside.
+            if (this@BoxWithConstraints.maxHeight > 480.dp && AgentMarks.has(brand.agentId)) {
+                AgentMark(agentId = brand.agentId, color = Tone.white, size = 132.dp)
+                Spacer(Modifier.height(30.dp))
+            }
+            HbText(clock, style = HbType.read.copy(fontSize = 14.sp, lineHeight = 1.4.em), color = palette.textDim)
+            Spacer(Modifier.height(10.dp))
+            BasicText(
+                brand.name.uppercase(Locale.ENGLISH),
+                style = TextStyle(fontFamily = HbFonts.Ui, fontWeight = FontWeight.Bold, fontSize = nameSize, letterSpacing = (-0.035).em, lineHeight = 1.em, color = Tone.white),
+                maxLines = 1, softWrap = false,
+                onTextLayout = { if (it.didOverflowWidth && nameSize > HERO_MIN) nameSize *= 0.94f },
+            )
+            BasicText(
+                brand.modelNumber,
+                style = TextStyle(fontFamily = HbFonts.Ui, fontWeight = FontWeight.Light, fontSize = 40.sp, lineHeight = 1.1.em, color = Tone.white),
+            )
+            Spacer(Modifier.height(10.dp))
+            HbText(brand.tagline, style = HbType.read.copy(fontSize = 14.sp), color = palette.textDim)
+            Spacer(Modifier.height(18.dp))
+            HbText(greeting, style = HbType.read.copy(fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.35.em))
+            if (remark.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                HbText(remark, style = HbType.read.copy(fontSize = 15.sp, lineHeight = 1.45.em), color = palette.textDim)
+            }
         }
     }
 }
@@ -236,7 +295,7 @@ private fun AgentHero(brand: Brand) {
                 color = palette.accent,
                 fontSize = heroSize,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.3.em,
+                letterSpacing = 0.3.tracked,
             ),
         ) { append(brand.name.uppercase(Locale.ENGLISH)) }
         append("  ")
@@ -245,9 +304,9 @@ private fun AgentHero(brand: Brand) {
                 color = palette.accentDim,
                 fontSize = heroSize * MARK_RATIO,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.24.em,
+                letterSpacing = 0.24.tracked,
             ),
-        ) { append(brand.modelNumber.uppercase(Locale.ENGLISH)) }
+        ) { append(brand.modelNumber.hud(Locale.ENGLISH)) }
     }
 
     BasicText(

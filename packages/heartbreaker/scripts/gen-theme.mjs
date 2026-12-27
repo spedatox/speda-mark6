@@ -13,31 +13,21 @@
  *
  * Needs Node 22.18 or newer, which runs TypeScript directly.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as theme from '../src/renderer/src/profile/theme.ts'
 
-const { AGENTS, ANDROID_EDGE, ANDROID_STRUCTURE, BASE_HEX, BASE_RGBA, STATIC, tones } = theme
+const { AGENTS, ANDROID_EDGE, ANDROID_STRUCTURE, BASE_HEX, BASE_RGBA, TONE_HEX: tones } = theme
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CSS_DIR = join(ROOT, 'src/renderer/src/theme')
 const GO = join(ROOT, '../speda-go/designsystem/src')
 const GENERATED = 'Generated from packages/heartbreaker/src/renderer/src/profile/theme.ts. Do not edit; run `npm run theme`.'
 
-const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
-
-/** Custom properties for the stylesheet. Tones are emitted only where a CSS file
- *  uses them; components read tones straight from theme.ts. */
+/** Custom properties for the stylesheet: Stark, worn by SPEDA. */
 export function cssVars() {
-  const css = readdirSync(CSS_DIR).filter((f) => f.endsWith('.css') && f !== 'tokens.css')
-    .map((f) => readFileSync(join(CSS_DIR, f), 'utf8')).join('\n')
-  const vars = { ...STATIC, ...theme.buildThemeVars(AGENTS.speda) }
+  const vars = { ...theme.buildFixedVars('stark'), ...theme.buildThemeVars(AGENTS.speda) }
   for (const [id, hex] of Object.entries(AGENTS)) vars[`--agent-${id}`] = hex
-  for (const [name, hex] of Object.entries(tones)) {
-    const key = `--tone-${kebab(name)}`
-    if (css.includes(`var(${key})`)) vars[key] = hex
-    if (css.includes(`var(${key}-rgb)`)) vars[`${key}-rgb`] = theme.rgbOf(hex)
-  }
   return vars
 }
 
@@ -50,6 +40,17 @@ function themeTokensKt() {
   const q = JSON.stringify
   const structure = { ...BASE_RGBA, ...ANDROID_STRUCTURE }
   const rows = (o, f) => Object.entries(o).map(f).join('\n')
+  const map = (o, value) => o && `linkedMapOf(${Object.entries(o).map(([k, v]) => `${q(k)} to ${value(v)}`).join(', ')})`
+  const byVar = (o) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [theme.toneVar(k), v]))
+  const real = (n) => (Number.isInteger(n) ? `${n}.0` : String(n))
+  const spec = (t) => Object.entries({
+    hex: map(t.hex, q), rgba: map(t.rgba, ([hex, a]) => `(${q(hex)} to ${q(String(a))})`),
+    evenLight: t.evenLight, accentFloor: t.accentFloor && real(t.accentFloor),
+    accentTint: t.accentTint && `listOf(${t.accentTint.map(real).join(', ')})`, field: t.field && `listOf(${t.field.map(q).join(', ')})`,
+    tones: map(byVar(t.tones), q), huedTones: map(byVar(t.huedTones), q),
+    fonts: t.go && q(t.go.fonts), corners: t.go && `${t.go.corners}f`, plainType: t.go?.plainType, glass: t.go && 'false',
+    rimWhite: t.go && `${t.go.rim.white ?? 0}f`, rimAccent: t.go?.rim.accent && `${t.go.rim.accent}f`,
+  }).filter(([, v]) => v).map(([k, v]) => `            ${k} = ${v},\n`).join('')
   return `// SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
@@ -74,6 +75,16 @@ ${rows(BASE_HEX, ([k, v]) => `        ${q(k)} to ${q(v)},`)}
 ${rows(structure, ([k, [hex, a]]) => `        ${q(k)} to (${q(hex)} to ${q(String(a))}),`)}
     )
 
+    /** Every theme, as what it changes from Stark. */
+    val THEMES: Map<String, ThemeSpec> = linkedMapOf(
+${rows(theme.THEMES, ([k, t]) => `        ${q(k)} to ThemeSpec(\n${spec(t)}        ),`)}
+    )
+
+    /** The fixed colours in the order [Tone] reads them. */
+    val TONES: List<Pair<String, String>> = listOf(
+${rows(tones, ([k, v]) => `        ${q(theme.toneVar(k))} to ${q(v)},`)}
+    )
+
     const val WHITE = ${q(tones.white)}
     const val BLACK = ${q(tones.black)}
     const val VOID_GREY = ${q(theme.VOID_GREY)}
@@ -88,19 +99,20 @@ object AgentTone {
 ${rows(AGENTS, ([k, v]) => `    val ${k} = Color(0xFF${v.slice(1).toUpperCase()})`)}
 }
 
-/** Fixed colours that carry their own meaning, the same for every agent. */
+/** Colours that carry their own meaning, as the current theme shows them. */
 object Tone {
-${rows(tones, ([k, v]) => `    val ${k} = Color(0xFF${v.slice(1).toUpperCase()})`)}
+${Object.keys(tones).map((k, i) => `    val ${k}: Color get() = Look.tone(${i})`).join('\n')}
 }
 `
 }
 
 function fixture() {
   const themeVars = {}, accentFamily = {}
-  for (const [id, accent] of Object.entries(AGENTS)) {
-    themeVars[id] = theme.buildThemeVars(accent, ANDROID_STRUCTURE)
-    accentFamily[id] = theme.deriveAccents(accent)
+  for (const look of theme.THEME_IDS) {
+    themeVars[look] = {}
+    for (const [id, accent] of Object.entries(AGENTS)) themeVars[look][id] = theme.buildThemeVars(accent, ANDROID_STRUCTURE, look)
   }
+  for (const [id, accent] of Object.entries(AGENTS)) accentFamily[id] = theme.deriveAccents(accent)
   return JSON.stringify({ accents: AGENTS, themeVars, accentFamily }, null, 2) + '\n'
 }
 

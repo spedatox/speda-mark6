@@ -473,7 +473,7 @@ export default function MemoryExplorerModal({
             borderRadius: 'var(--r-xs)',
             marginBottom: 2,
             border: isSelected ? `1px solid ${theme.color}` : '1px solid transparent',
-            background: isSelected ? `${theme.color}18` : 'transparent',
+            background: isSelected ? `${fade(theme.color, 0.094)}` : 'transparent',
             color: isSelected ? tones.white : 'var(--hb-text-dim)',
             transition: 'all 0.15s ease',
           }}
@@ -1118,8 +1118,8 @@ export default function MemoryExplorerModal({
                       fontSize: '0.78rem',
                       marginBottom: 2,
                       color: isActive ? tones.white : 'var(--hb-text-dim)',
-                      background: isActive ? `${item.color}22` : 'transparent',
-                      border: isActive ? `1px solid ${item.color}66` : '1px solid transparent',
+                      background: isActive ? `${fade(item.color, 0.133)}` : 'transparent',
+                      border: isActive ? `1px solid ${fade(item.color, 0.4)}` : '1px solid transparent',
                       transition: 'all 0.15s ease',
                     }}
                   >
@@ -1278,7 +1278,7 @@ export default function MemoryExplorerModal({
                         borderBottom: `1px solid ${white(0.04)}`,
                         fontSize: '0.8rem',
                         cursor: 'pointer',
-                        background: isSel ? `${theme.color}20` : 'transparent',
+                        background: isSel ? `${fade(theme.color, 0.125)}` : 'transparent',
                         color: isSel ? tones.white : tones.textMist,
                         borderLeft: isSel ? `3px solid ${theme.color}` : '3px solid transparent',
                         userSelect: 'none',
@@ -1308,7 +1308,7 @@ export default function MemoryExplorerModal({
                             borderRadius: 'var(--r-xs)',
                             fontSize: '0.68rem',
                             color: theme.color,
-                            border: `1px solid ${theme.color}44`,
+                            border: `1px solid ${fade(theme.color, 0.267)}`,
                             background: 'transparent',
                             cursor: 'pointer',
                           }}
@@ -1424,7 +1424,7 @@ export default function MemoryExplorerModal({
                       style={{
                         height: 140,
                         background: isSel
-                          ? `linear-gradient(135deg, ${theme.color}25 0%, ${fade(tones.inkPanel, 0.8)} 100%), var(--glass-fill)`
+                          ? `linear-gradient(135deg, ${fade(theme.color, 0.145)} 0%, ${fade(tones.inkPanel, 0.8)} 100%), var(--glass-fill)`
                           : `linear-gradient(135deg, ${white(0.04)} 0%, ${fade(tones.inkPanel, 0.65)} 100%), var(--glass-fill)`,
                         border: `1px solid ${isSel ? theme.color : white(0.12)}`,
                         borderRadius: 'var(--r-tile)',
@@ -1437,18 +1437,18 @@ export default function MemoryExplorerModal({
                         cursor: 'pointer',
                         textAlign: 'center',
                         userSelect: 'none',
-                        boxShadow: isSel ? `0 8px 24px ${theme.color}33` : 'var(--glass-shadow)',
+                        boxShadow: isSel ? `0 8px 24px ${fade(theme.color, 0.2)}` : 'var(--glass-shadow)',
                         transition: 'all 0.22s cubic-bezier(0.2, 0.9, 0.3, 1)',
                       }}
                       onMouseEnter={e => {
                         e.currentTarget.style.borderColor = theme.color
                         e.currentTarget.style.transform = 'translateY(-3px)'
-                        e.currentTarget.style.boxShadow = `0 10px 28px ${theme.color}28, inset 0 1px 0 ${white(0.22)}`
+                        e.currentTarget.style.boxShadow = `0 10px 28px ${fade(theme.color, 0.157)}, inset 0 1px 0 ${white(0.22)}`
                       }}
                       onMouseLeave={e => {
                         e.currentTarget.style.borderColor = isSel ? theme.color : white(0.12)
                         e.currentTarget.style.transform = 'translateY(0)'
-                        e.currentTarget.style.boxShadow = isSel ? `0 8px 24px ${theme.color}33` : 'var(--glass-shadow)'
+                        e.currentTarget.style.boxShadow = isSel ? `0 8px 24px ${fade(theme.color, 0.2)}` : 'var(--glass-shadow)'
                       }}
                     >
                       <GlassFolderIcon size={56} color={theme.color} badgeIcon={theme.badge} glow={isSel} />
@@ -1470,8 +1470,8 @@ export default function MemoryExplorerModal({
                           fontFamily: 'var(--font-mono), monospace',
                           fontSize: '0.64rem',
                           color: theme.color,
-                          background: `${theme.color}18`,
-                          border: `1px solid ${theme.color}33`,
+                          background: `${fade(theme.color, 0.094)}`,
+                          border: `1px solid ${fade(theme.color, 0.2)}`,
                           padding: '1px 6px',
                           borderRadius: 'var(--r-xs)',
                         }}

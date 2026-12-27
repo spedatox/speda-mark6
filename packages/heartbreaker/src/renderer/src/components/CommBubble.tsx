@@ -79,8 +79,8 @@ export function Avatar({ id, size = 26 }: { id: string; size?: number }) {
     <span className="hb-tile" style={{
       width: size, height: size, flexShrink: 0,
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: `linear-gradient(160deg, ${c}33, ${c}0d)`,
-      border: `1px solid ${c}52`,
+      background: `linear-gradient(160deg, ${fade(c, 0.2)}, ${fade(c, 0.051)})`,
+      border: `1px solid ${fade(c, 0.322)}`,
       color: c,
     }}>
       <FallbackGlyph size={size} />
@@ -109,7 +109,7 @@ export function AvatarStack({ ids, size = 28, max = 5 }: {
             width: size, height: size, flexShrink: 0,
             marginLeft: i === 0 ? 0 : -Math.round(size * 0.29),
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            background: `linear-gradient(160deg, ${agentColor(id)}3d, ${agentColor(id)}0f)`,
+            background: `linear-gradient(160deg, ${fade(agentColor(id), 0.239)}, ${fade(agentColor(id), 0.059)})`,
             border: '1.5px solid var(--hb-void)',
             zIndex: shown.length - i,
           }}
@@ -191,7 +191,7 @@ export function Working({ id, label }: { id: string; label: string }) {
     <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
       <span style={{
         width: 13, height: 13, borderRadius: 'var(--r-pill)', flexShrink: 0,
-        border: `1.5px solid ${c}4d`, borderTopColor: c,
+        border: `1.5px solid ${fade(c, 0.302)}`, borderTopColor: c,
         animation: 'spin 0.7s linear infinite',
       }} />
       {label}
@@ -258,8 +258,8 @@ export function AgentSay({ id, commander, compact = false, head = true, badge, f
         <span className="hb-tile" style={{
           width: tile, height: tile, flexShrink: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: `linear-gradient(160deg, ${c}38, ${c}0d)`,
-          border: `1px solid ${c}57`,
+          background: `linear-gradient(160deg, ${fade(c, 0.22)}, ${fade(c, 0.051)})`,
+          border: `1px solid ${fade(c, 0.341)}`,
         }}>
           <Avatar id={id} size={Math.round(tile * 0.61)} />
         </span>
@@ -443,8 +443,8 @@ export function LiveCommProgress({
               gap: 6,
               padding: '2px 8px',
               borderRadius: 'var(--r-pill)',
-              background: isToolRunning ? `${c}1f` : white(0.04),
-              border: `1px solid ${isToolRunning ? `${c}55` : white(0.08)}`,
+              background: isToolRunning ? `${fade(c, 0.122)}` : white(0.04),
+              border: `1px solid ${isToolRunning ? `${fade(c, 0.333)}` : white(0.08)}`,
               fontSize: '0.75rem',
               color: isToolRunning ? c : 'var(--hb-text-dim)',
               fontFamily: 'var(--font-mono)',
@@ -454,7 +454,7 @@ export function LiveCommProgress({
               <span
                 style={{
                   width: 8, height: 8, borderRadius: 'var(--r-pill)',
-                  border: `1.5px solid ${c}4d`, borderTopColor: c,
+                  border: `1.5px solid ${fade(c, 0.302)}`, borderTopColor: c,
                   animation: 'spin 0.7s linear infinite', flexShrink: 0,
                 }}
               />
@@ -517,8 +517,8 @@ export function LiveCommProgress({
             display: 'flex',
             alignItems: 'center',
             gap: 4,
-            border: `1px solid ${c}3d`,
-            background: `${c}14`,
+            border: `1px solid ${fade(c, 0.239)}`,
+            background: `${fade(c, 0.078)}`,
             padding: '2px 8px',
             borderRadius: 'var(--r-xs)',
             cursor: 'pointer',

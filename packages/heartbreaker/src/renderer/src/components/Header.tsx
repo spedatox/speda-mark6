@@ -85,7 +85,7 @@ export function DeckRail({
 }: RailProps) {
   const t = useT()
   return (
-    <div style={{
+    <div className="hb-rail" style={{
       position: 'absolute', top: 20, right: rightInset ?? 20, zIndex: 30,
       display: 'flex', gap: 8,
     }}>

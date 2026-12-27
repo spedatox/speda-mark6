@@ -124,7 +124,7 @@ export function AgentCard({ agent, animate = true }: {
           fontFamily: 'var(--font-ui)', fontWeight: 700, lineHeight: 1,
           fontSize: 'clamp(2.6rem, 7.6vw, 6.2rem)',
           letterSpacing: '0.14em', textTransform: 'uppercase',
-          color: tones.white, textShadow: `0 0 34px ${accent}aa`,
+          color: tones.white, textShadow: `0 0 34px ${fade(accent, 0.667)}`,
           whiteSpace: 'nowrap',
         }}>
           {/* Every letter is in the DOM from the first frame and arrives
@@ -156,7 +156,7 @@ export function AgentCard({ agent, animate = true }: {
 
         <div aria-hidden style={{
           height: 1, width: '100%', transformOrigin: 'left',
-          background: `linear-gradient(90deg, ${accent}, ${accent}00)`,
+          background: `linear-gradient(90deg, ${accent}, ${fade(accent, 0)})`,
           animation: anim(`ssRule 0.85s cubic-bezier(0.4,0,0.2,1) ${typeEnd + RULE_GAP_MS}ms backwards`),
         }} />
 
@@ -225,7 +225,7 @@ export default function LockScreensaver({ agents, dwellMs, lockedLabel }: {
         aria-hidden
         style={{
           position: 'absolute', inset: 0, pointerEvents: 'none',
-          background: `radial-gradient(ellipse 70% 55% at 50% 44%, ${accent}22, transparent 70%)`,
+          background: `radial-gradient(ellipse 70% 55% at 50% 44%, ${fade(accent, 0.133)}, transparent 70%)`,
           animation: `ssWash 1.5s ease both${leaving ? `, ssOut ${FADE_MS}ms ease-in-out both` : ''}`,
         }}
       />

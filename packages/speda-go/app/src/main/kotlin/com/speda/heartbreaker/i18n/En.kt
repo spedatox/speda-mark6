@@ -706,9 +706,12 @@ val En = AppStrings(
     ),
     settingsInterface = AppStrings.SettingsInterface(
         theme = "Theme",
-        dark = "Dark",
-        lightSoon = "Light (soon)",
-        themeHint = "The command deck is AMOLED-black by design; the whole palette re-hues to the active agent's accent.",
+        themes = mapOf(
+            "stark" to ("Stark" to "Holographic glass, sharp lettering"),
+            "modern" to ("Modern" to "Deep colour, big type, soft corners"),
+            "stealth" to ("Stealth" to "Matte black, no glass, no glow"),
+            "mark1" to ("Mark I" to "An old terminal in the agent's colour"),
+        ),
         locationAwareness = "Location awareness",
         showThinking = "Show thinking",
         showThinkingHint = "Display the collapsible reasoning panel when a model streams its "

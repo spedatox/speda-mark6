@@ -101,7 +101,7 @@ export function Switch({ on, onChange, disabled, title }: {
       <span style={{
         position: 'absolute', top: 2, left: on ? 22 : 2,
         width: 22, height: 22, borderRadius: 'var(--r-pill)',
-        background: on ? tones.white : 'var(--hb-text-faint)',
+        background: on ? 'var(--on-accent)' : 'var(--hb-text-faint)',
         boxShadow: `0 2px 4px ${black(0.3)}`,
         transition: 'left 0.15s ease, background 0.15s',
       }} />
@@ -161,9 +161,9 @@ export function ServiceRow({ icon, tint, name, desc, children }: {
           width: 32, height: 32, flexShrink: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           background: tint
-            ? `linear-gradient(160deg, ${tint}38, ${tint}0f)`
+            ? `linear-gradient(160deg, ${fade(tint, 0.22)}, ${fade(tint, 0.059)})`
             : 'var(--glass-sheen)',
-          border: `1px solid ${tint ? `${tint}52` : white(0.09)}`,
+          border: `1px solid ${tint ? `${fade(tint, 0.322)}` : white(0.09)}`,
           color: tint ?? 'var(--hb-text-dim)',
         }}>
           {icon}

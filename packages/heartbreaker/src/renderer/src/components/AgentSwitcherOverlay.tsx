@@ -71,7 +71,7 @@ function Rings({ color }: { color: string }) {
       {/* reactor glow */}
       <div style={{
         position: 'absolute', inset: '18%', borderRadius: 'var(--r-pill)',
-        background: `radial-gradient(circle, ${color}66 0%, ${color}22 45%, transparent 70%)`,
+        background: `radial-gradient(circle, ${fade(color, 0.4)} 0%, ${fade(color, 0.133)} 45%, transparent 70%)`,
         filter: 'blur(6px)', animation: 'heroGlow 3s ease-in-out infinite',
       }} />
       {/* outer dashed ring — slow */}
@@ -151,7 +151,7 @@ export default function AgentSwitcherOverlay({
         position: 'fixed', inset: 0, zIndex: 10000,
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
         // The room takes the focused agent's hue — tweens as you move.
-        background: `radial-gradient(ellipse 80% 60% at 50% 46%, ${selColor}1f 0%, ${fade(tones.inkNight, 0.86)} 55%, ${fade(tones.inkNight, 0.94)} 100%)`,
+        background: `radial-gradient(ellipse 80% 60% at 50% 46%, ${fade(selColor, 0.122)} 0%, ${fade(tones.inkNight, 0.86)} 55%, ${fade(tones.inkNight, 0.94)} 100%)`,
         backdropFilter: 'var(--hb-holo-blur)', WebkitBackdropFilter: 'var(--hb-holo-blur)',
         transition: 'background 0.6s ease',
         animation: `swBg 0.5s ${SMOOTH} both`,
@@ -183,7 +183,7 @@ export default function AgentSwitcherOverlay({
           fontFamily: 'var(--font-ui)', fontWeight: 700,
           fontSize: 'clamp(1.7rem, 5vw, 3rem)', letterSpacing: '0.34em',
           textTransform: 'uppercase', color: tones.textTitle, margin: 0, lineHeight: 1,
-          textShadow: `0 0 28px ${selColor}88`, transition: 'text-shadow 0.6s ease',
+          textShadow: `0 0 28px ${fade(selColor, 0.533)}`, transition: 'text-shadow 0.6s ease',
           animation: `swTitle 0.9s ${SMOOTH} both`,
         }}>
           {t.agentSwitcher.title}
@@ -248,7 +248,7 @@ export default function AgentSwitcherOverlay({
                 <div style={{
                   transform: isSel ? 'scale(1.18)' : 'scale(1)',
                   transition: `transform 0.55s ${SMOOTH}`,
-                  filter: isSel ? `drop-shadow(0 0 14px ${color}aa)` : 'none',
+                  filter: isSel ? `drop-shadow(0 0 14px ${fade(color, 0.667)})` : 'none',
                 }}>
                   <Avatar id={id} size={60} />
                 </div>
@@ -288,14 +288,14 @@ export default function AgentSwitcherOverlay({
           position: 'relative', overflow: 'hidden',
           minWidth: 340, maxWidth: '90vw', marginTop: '1.6rem',
           padding: '0.85rem 1.6rem', textAlign: 'center',
-          borderTop: `1px solid ${selColor}44`, transition: 'border-color 0.6s ease',
+          borderTop: `1px solid ${fade(selColor, 0.267)}`, transition: 'border-color 0.6s ease',
           animation: `hintIn 0.7s ${SMOOTH} 0.6s both`,
         }}
       >
         {/* light sweep on every selection change */}
         <span key={`sweep-${selectedIndex}`} aria-hidden style={{
           position: 'absolute', top: 0, bottom: 0, width: '40%',
-          background: `linear-gradient(90deg, transparent, ${selColor}33, transparent)`,
+          background: `linear-gradient(90deg, transparent, ${fade(selColor, 0.2)}, transparent)`,
           animation: `sweep 0.7s ${SMOOTH}`,
         }} />
         <div key={`desig-${selectedIndex}`} lang="en" style={{ animation: `desigIn 0.4s ${SMOOTH}` }}>

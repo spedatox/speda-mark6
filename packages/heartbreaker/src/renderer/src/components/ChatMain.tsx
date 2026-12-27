@@ -82,10 +82,12 @@ function WelcomeView({
   // Turkish's dotless ı/İ pair means a locale-blind toUpperCase() mangles
   // "İyi günler" → "IYI GüNLER" — toLocaleUpperCase needs the actual tag.
   const localeTag = settings.locale === 'tr' ? 'tr' : 'en'
-  const fullGreeting = (isWarroom
+  const greeting = isWarroom
     ? t.welcome.warroomGreeting
     : (displayName ? `${salutation}, ${displayName}` : salutation)
-  ).toLocaleUpperCase(localeTag).replace('SUPERİOR SİX', 'SUPERIOR SIX')
+  // Modern writes in sentence case; the HUD themes speak in capitals.
+  const fullGreeting = settings.theme === 'modern' ? greeting
+    : greeting.toLocaleUpperCase(localeTag).replace('SUPERİOR SİX', 'SUPERIOR SIX')
 
   const [typed, setTyped] = useState('')
   const [done, setDone] = useState(false)
@@ -150,15 +152,15 @@ function WelcomeView({
   const clock = now.toLocaleTimeString(dateLocale, { hour12: false })
   const dateLine = now.toLocaleDateString(dateLocale, {
     weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
-  }).toLocaleUpperCase(localeTag)
+  })
 
   return (
-    <div style={{
+    <div className="hb-welcome" style={{
       flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center',
       justifyContent: 'center', padding: '0 1.5rem 1rem', gap: 0,
     }}>
       {/* Clock + date — compact, top of the stack */}
-      <p className="hb-num-thin" style={{
+      <p className="hb-num-thin hb-welcome-clock" style={{
         fontSize: 'clamp(1.6rem, 7vw, 4rem)', color: 'var(--hb-text)',
         marginBottom: '0.25rem', whiteSpace: 'nowrap',
         textShadow: '0 0 32px rgba(var(--hb-accent-rgb), 0.22)',
@@ -168,8 +170,8 @@ function WelcomeView({
       }}>
         {clock}
       </p>
-      <p style={{
-        fontFamily: 'var(--font-ui)',
+      <p className="hb-welcome-date" style={{
+        fontFamily: 'var(--font-ui)', textTransform: 'uppercase',
         fontSize: '0.84rem', fontWeight: 600, letterSpacing: '0.32em',
         color: 'var(--hb-text-faint)',
         marginBottom: '1.4rem',
@@ -197,7 +199,7 @@ function WelcomeView({
       {/* Agent name + mark — the hero, biggest element on screen. lang="en"
           because the wordmark is an English proper noun: under the document's
           tr locale, CSS uppercase would render Atomix as ATOMİX. */}
-      <div data-brand-text lang="en" style={{
+      <div data-brand-text lang="en" className="hb-welcome-names" style={{
         display: 'flex', alignItems: 'baseline', gap: '0.7rem',
         marginBottom: '0.5rem',
       }}>
@@ -205,7 +207,7 @@ function WelcomeView({
             and a white hero reads as generic. (Tried white per the deck; the
             owner called it, and they are right: this screen is the one place
             the colour should be unmissable.) */}
-        <span style={{
+        <span className="hb-welcome-name" style={{
           fontFamily: 'var(--font-ui)',
           fontSize: 'clamp(2.4rem, 10vw, 6rem)', fontWeight: 700,
           letterSpacing: '0.14em', textTransform: 'uppercase',
@@ -221,7 +223,7 @@ function WelcomeView({
             ))}
           </span>
         </span>
-        <span style={{
+        <span className="hb-welcome-model" style={{
           fontFamily: 'var(--font-ui)',
           fontSize: 'clamp(1.2rem, 4.5vw, 2.75rem)', fontWeight: 500,
           letterSpacing: '0.1em', textTransform: 'uppercase',
@@ -237,7 +239,7 @@ function WelcomeView({
       </div>
 
       {/* Domain tagline */}
-      <p data-brand-text lang="en" style={{
+      <p data-brand-text lang="en" className="hb-welcome-tagline" style={{
         fontFamily: "var(--font-mono)",
         fontSize: '0.97rem', letterSpacing: '0.24em', textTransform: 'uppercase',
         color: 'var(--hb-text-faint)',
@@ -248,7 +250,7 @@ function WelcomeView({
       </p>
 
       {/* Greeting typewriter — below the agent identity */}
-      <h1 style={{
+      <h1 className="hb-welcome-greeting" style={{
         fontFamily: 'var(--font-ui)',
         fontSize: 'clamp(1.3rem, 4.5vw, 2.4rem)', fontWeight: 600, color: 'var(--hb-text)',
         textAlign: 'center', letterSpacing: '0.12em',
@@ -274,7 +276,7 @@ function WelcomeView({
           <Skeleton height={15} width="100%" />
         </div>
       ) : remarkTyped && (
-        <p style={{
+        <p className="hb-welcome-remark" style={{
           // Reads as a sentence, not a readout: the remark is the one piece of
           // prose on this screen, so it drops the HUD letter-spacing.
           fontFamily: 'var(--font-read)',

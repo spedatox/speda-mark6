@@ -6,6 +6,7 @@ import '../src/renderer/src/theme/heartbreaker.css'
 import CanvasPreview from './CanvasPreview'
 import MentionPreview from './MentionPreview'
 
+const ThemePreview = lazy(() => import('./ThemePreview'))
 const SidePanePreview = lazy(() => import('./SidePanePreview'))
 
 const fence = (language: string, body: string) => `\`\`\`${language}\n${body}\n\`\`\``
@@ -37,6 +38,7 @@ function Harness() {
   const [pending, setPending] = useState(false)
   const [canvas, setCanvas] = useState(window.location.hash === '#canvas')
   if (window.location.hash === '#side-pane') return <Suspense fallback={null}><SidePanePreview /></Suspense>
+  if (window.location.hash.startsWith('#theme')) return <Suspense fallback={null}><ThemePreview /></Suspense>
   if (window.location.hash === '#mentions') return <SettingsContext.Provider value={settings}><MentionPreview /></SettingsContext.Provider>
   return <SettingsContext.Provider value={settings}>
     {canvas ? <CanvasPreview fixtures={fixtures} onClose={() => setCanvas(false)} /> : <main style={{ maxWidth: width, width: 'calc(100% - 32px)', margin: '32px 16px', color: 'var(--hb-text)' }}>

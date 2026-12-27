@@ -977,7 +977,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
                     }}
                     onMouseEnter={e => {
                       e.currentTarget.style.borderColor = cat.color
-                      e.currentTarget.style.boxShadow = `0 8px 24px ${cat.color}28, inset 0 1px 0 ${white(0.25)}`
+                      e.currentTarget.style.boxShadow = `0 8px 24px ${fade(cat.color, 0.157)}, inset 0 1px 0 ${white(0.25)}`
                       e.currentTarget.style.transform = 'translateY(-3px)'
                     }}
                     onMouseLeave={e => {

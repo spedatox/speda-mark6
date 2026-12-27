@@ -11,10 +11,13 @@
  * and directed energy. Everything uses the --hb-accent-rgb variable, so the
  * entire atmosphere shifts hue during an agent morph.
  */
-export default function AmbientBackground() {
+import AgentMark from './AgentMark'
+
+export default function AmbientBackground({ agentId }: { agentId: string }) {
   return (
     <>
       <style>{ambientKeyframes}</style>
+      <AgentMark agentId={agentId} finish="flat" className="hb-ghost" />
       <div style={containerStyle} aria-hidden>
         {/* Blob 1 — large, slow, dominant presence */}
         <div style={{ ...blobBase, width: '55vw', height: '55vh',
@@ -53,6 +56,7 @@ const containerStyle: React.CSSProperties = {
   pointerEvents: 'none', zIndex: 0,
   overflow: 'hidden',
   contain: 'strict',
+  opacity: 'var(--ambient)',
 }
 
 const blobBase: React.CSSProperties = {

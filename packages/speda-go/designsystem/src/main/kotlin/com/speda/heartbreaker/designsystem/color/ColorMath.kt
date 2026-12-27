@@ -113,4 +113,21 @@ internal object ColorMath {
         val hsl = rgbToHsl(hexToRgb(baseHex))
         return hslToRgb(hue, hsl.s * sat, hsl.l)
     }
+
+    /** How light a colour looks, 0 to 1. */
+    fun lightOf(c: Rgb): Double = (0.2126 * c.r * c.r + 0.7152 * c.g * c.g + 0.0722 * c.b * c.b) / 65025.0
+
+    /** Re-hue, then find the lightness that looks as bright as the base colour. */
+    fun rehueEven(baseHex: String, hue: Double, sat: Double = 1.0): Rgb {
+        val base = hexToRgb(baseHex)
+        val s = rgbToHsl(base).s
+        val goal = lightOf(base)
+        var low = 0.0
+        var high = 1.0
+        repeat(20) {
+            val mid = (low + high) / 2.0
+            if (lightOf(hslToRgb(hue, s * sat, mid)) < goal) low = mid else high = mid
+        }
+        return hslToRgb(hue, s * sat, high)
+    }
 }

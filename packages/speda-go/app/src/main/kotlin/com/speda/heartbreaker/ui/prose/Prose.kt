@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import com.speda.heartbreaker.designsystem.theme.Look
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -316,9 +318,9 @@ private fun DesktopOnlyNotice() {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(hbCorner(14.dp))
             .background(palette.amber.copy(alpha = 0.08f))
-            .border(1.dp, palette.amber.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+            .border(1.dp, palette.amber.copy(alpha = 0.28f), hbCorner(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         HbText(
@@ -402,7 +404,7 @@ private fun HeadingPlate(node: Heading, palette: HbPalette) {
         Modifier
             .fillMaxWidth()
             .padding(top = s.top, bottom = s.bottom)
-            .clip(RoundedCornerShape(s.radius))
+            .clip(hbCorner(s.radius))
             .background(palette.accent.copy(alpha = s.bgAlpha))
             .drawBehind {
                 // border-left: Npx solid accent
@@ -492,7 +494,7 @@ private fun Quote(node: BlockQuote, palette: HbPalette) {
         Modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .background(palette.accentDim.copy(alpha = 0.45f))
+            .background(if (Look.plain) palette.glassTint else palette.accentDim.copy(alpha = 0.45f))
             .drawBehind {
                 // border-left: 2px solid cyan-dim
                 drawRect(palette.accentDim, Offset.Zero, Size(2.dp.toPx(), size.height))
@@ -734,7 +736,7 @@ private fun CellText(cell: TableCell?, palette: HbPalette, header: Boolean) {
     Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
         if (cell != null) {
             val base = if (header) {
-                HbType.headerBar.copy(fontSize = 10.sp, letterSpacing = 0.14.em, color = Tone.textCode)
+                HbType.headerBar.copy(fontSize = 10.sp, letterSpacing = 0.14.tracked, color = Tone.textCode)
             } else {
                 ProseBase.merge(TextStyle(color = palette.textDim, fontSize = 13.sp))
             }

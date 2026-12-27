@@ -1,0 +1,81 @@
+/* The few things a theme changes that are not a value: shape rules and layers.
+   Values belong in THEMES in profile/theme.ts. Imported before heartbreaker.css
+   settles the cascade, so these selectors carry the theme attribute. */
+
+/* Whatever lies over the whole window: Mark I's scan lines. */
+body::after { content: ''; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; background: var(--deck-veil); }
+
+/* The agent's own mark, enormous and barely there. */
+.hb-ghost { position: fixed; z-index: 0; right: -16vh; top: -22vh; width: 145vh; height: 145vh; pointer-events: none; color: var(--tone-white); opacity: var(--ghost); }
+:root:not([data-theme='modern']) .hb-ghost { display: none; }
+
+/* ── Modern ──────────────────────────────────────────────────────────────── */
+[data-theme='modern'] body * { letter-spacing: normal !important; text-shadow: none !important; }
+[data-theme='modern'] body * { text-transform: none !important; }
+/* The one lit surface in the window. */
+[data-theme='modern'] body .hb-bubble-user { --hb-text: var(--tone-white); background: var(--bg-user-bubble) !important; border-color: transparent; }
+
+[data-theme='modern'] .prose blockquote { background: rgba(var(--tone-white-rgb), 0.06) !important; border-radius: var(--r-xs) !important; }
+
+/* Controls lose their boxes: a quiet button is only its glyph until touched. */
+[data-theme='modern'] :is(.hb-rail .hb-btn, .hb-composer .hb-glass-xs, .hb-btn.hb-tile):not(.hb-send):not(.glass-active):not(:hover) { background: transparent !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
+[data-theme='modern'] :is(.hb-btn, .hb-glass-xs, .hb-glass-sm) { border-color: transparent !important; box-shadow: none !important; }
+[data-theme='modern'] .hb-rail { gap: 2px !important; }
+[data-theme='modern'] :is(button, a, input, textarea, select, [tabindex]):focus-visible { outline: 2px solid var(--tone-white); outline-offset: 2px; }
+/* The one solid control: white, like the mark. */
+[data-theme='modern'] .hb-send:not(:disabled) { background: var(--tone-white) !important; color: var(--hb-petrol) !important; }
+
+/* The welcome screen is the setup window's first page: the name set huge at the
+   left, the agent's mark in glass at the right. */
+[data-theme='modern'] .hb-welcome { container-type: inline-size; position: relative; align-items: flex-start !important; padding: 0 clamp(24px, 6vw, 88px) 24px !important; }
+[data-theme='modern'] .hb-welcome > * { text-align: left !important; }
+[data-theme='modern'] .hb-welcome-clock { order: 2; font-size: 1rem !important; font-weight: 400; margin: 0 !important; color: var(--hb-text-dim) !important; }
+[data-theme='modern'] .hb-welcome-date { order: 1; font-size: 1rem !important; font-weight: 400 !important; margin: 0 !important; color: var(--hb-text-dim) !important; }
+[data-theme='modern'] .hb-welcome-names { order: 3; flex-direction: column; gap: 0 !important; margin: 1.1rem 0 1rem !important; }
+[data-theme='modern'] .hb-welcome-name { font-size: clamp(3.4rem, 15cqw, 8.4rem) !important; font-weight: 700 !important; letter-spacing: -0.035em !important; line-height: 0.86 !important; margin-left: -0.05em; text-transform: uppercase !important; color: var(--tone-white) !important; }
+[data-theme='modern'] .hb-welcome-name * { letter-spacing: inherit !important; text-transform: inherit !important; }
+[data-theme='modern'] .hb-welcome-model { font-size: clamp(2rem, 8cqw, 4.4rem) !important; font-weight: 300 !important; line-height: 1.05 !important; color: var(--tone-white) !important; }
+[data-theme='modern'] .hb-welcome-tagline { order: 4; margin: 0 !important; font-size: 1rem !important; color: var(--hb-text-dim) !important; }
+[data-theme='modern'] .hb-welcome-greeting { order: 5; margin-top: 1.6rem; min-height: 0 !important; font-size: 1.35rem !important; }
+[data-theme='modern'] .hb-welcome-remark { max-width: 27rem !important; margin-top: 0.35rem !important; font-size: 1.05rem !important; }
+[data-theme='modern'] .hb-welcome > :not([class]) { order: 6; }
+[data-theme='modern'] :is(.hb-welcome-remark, .hb-welcome > button) { order: 6; }
+[data-theme='modern'] .welcome-agent-logo { --hb-cyan: var(--tone-white); position: absolute; right: 7cqw; top: 50%; translate: 0 -54%; width: min(34cqw, 48vh, 400px) !important; margin: 0 !important; filter: drop-shadow(0 18px 40px rgba(var(--tone-black-rgb), 0.35)); }
+[data-theme='modern'] .welcome-agent-logo g[filter] { filter: none; }
+@container (max-width: 640px) {
+  [data-theme='modern'] .welcome-agent-logo { position: static; translate: none; width: 84px !important; margin-bottom: 1.4rem !important; }
+}
+
+/* ── Stealth ─────────────────────────────────────────────────────────────── */
+[data-theme='stealth'] body * { text-shadow: none !important; }
+[data-theme='stealth'] body .hb-bubble-user { background: transparent !important; border-color: rgba(var(--hb-accent-rgb), 0.55); }
+
+/* ── Mark I ──────────────────────────────────────────────────────────────── */
+[data-theme='mark1'] body * { letter-spacing: -0.03em !important; }
+[data-theme='mark1'] body { text-shadow: 0 0 7px rgba(var(--hb-accent-rgb), 0.35); }
+[data-theme='mark1'] body .hb-bubble-user { background: rgba(var(--hb-accent-rgb), 0.14) !important; border-color: var(--hb-cyan); }
+[data-theme='mark1'] ::selection { background: var(--hb-cyan); color: var(--hb-void); }
+
+/* ── The theme picker ────────────────────────────────────────────────────── */
+.hb-theme-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 16px; }
+.hb-theme-card { display: grid; justify-items: start; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; font-family: inherit; border-radius: 0 !important; outline: none !important; }
+.hb-theme-view { position: relative; display: block; width: 100%; height: 132px; margin-bottom: 10px; overflow: hidden; border-radius: 12px !important; background: var(--deck-bg); box-shadow: 0 0 0 1px rgba(var(--tone-white-rgb), 0.12); }
+.hb-theme-card:hover .hb-theme-view { box-shadow: 0 0 0 1px rgba(var(--tone-white-rgb), 0.4); }
+.hb-theme-card[aria-checked='true'] .hb-theme-view { box-shadow: 0 0 0 2px var(--hb-cyan-bright); }
+.hb-theme-card:focus-visible .hb-theme-view { outline: 2px solid var(--hb-text); outline-offset: 4px; }
+.hb-theme-view::after { content: ''; position: absolute; inset: 0; background: var(--deck-veil); }
+.hb-theme-view > * { position: absolute; }
+.hb-theme-name { left: 14px; top: 8px; font: 700 1.3rem/1.4 var(--font-ui); color: var(--hb-cyan); }
+:root body .hb-theme-view .hb-theme-name { text-transform: uppercase !important; }
+:root body .hb-theme-view:is([data-look='stark'], [data-look='stealth']) .hb-theme-name { letter-spacing: 0.12em !important; }
+:root body .hb-theme-view[data-look='modern'] .hb-theme-name { font-size: 1.75rem; letter-spacing: -0.03em !important; color: var(--tone-white); }
+.hb-theme-view[data-look='stealth'] .hb-theme-name { font-weight: 500; }
+.hb-theme-said { right: 14px; top: 47px; width: 38%; height: 18px; border-radius: min(var(--r-card), 9px) !important; background: var(--bg-user-bubble); border: 1px solid rgba(var(--hb-accent-rgb), 0.3); }
+.hb-theme-view[data-look='modern'] .hb-theme-said { border-color: transparent; }
+.hb-theme-reply { left: 14px; top: 72px; width: 58%; display: grid; gap: 5px; }
+.hb-theme-reply i { height: 4px; background: var(--hb-text-dim); }
+.hb-theme-reply i:last-child { width: 64%; background: var(--hb-text-faint); }
+.hb-theme-field { left: 14px; right: 14px; bottom: 11px; height: 26px; border-radius: min(var(--r-card), 12px) !important; background: var(--glass-sheen), var(--glass-fill); border: 1px solid var(--hb-edge); }
+.hb-theme-field b { position: absolute; right: 4px; top: 4px; width: 16px; height: 16px; border-radius: min(var(--r-tile), 6px) !important; background: var(--hb-cyan); }
+.hb-theme-label { font-size: 0.9375rem; color: var(--hb-text); }
+.hb-theme-desc { margin-top: 2px; font-size: 0.8125rem; color: var(--hb-text-dim); }

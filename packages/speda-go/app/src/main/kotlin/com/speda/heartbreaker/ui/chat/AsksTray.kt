@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -165,7 +165,7 @@ fun PermissionCard(ask: PendingAsk, onResolve: (approved: Boolean, remember: Boo
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = 140.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(hbCorner(4.dp))
                 .background(palette.text.copy(alpha = 0.03f))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
@@ -206,9 +206,9 @@ private fun AskButton(label: String, enabled: Boolean, tint: Color, onClick: () 
     val palette = LocalHbPalette.current
     Box(
         Modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(hbCorner(4.dp))
             .background(if (enabled) tint.copy(alpha = 0.12f) else Color.Transparent)
-            .border(1.dp, if (enabled) tint.copy(alpha = 0.4f) else palette.textFaint.copy(alpha = 0.2f), RoundedCornerShape(4.dp))
+            .border(1.dp, if (enabled) tint.copy(alpha = 0.4f) else palette.textFaint.copy(alpha = 0.2f), hbCorner(4.dp))
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {

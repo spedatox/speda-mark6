@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui
 
+import com.speda.heartbreaker.designsystem.theme.tracked
+import com.speda.heartbreaker.designsystem.theme.hud
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -30,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.data.Health
 import com.speda.heartbreaker.designsystem.glass.HbGlassShape
@@ -93,7 +94,7 @@ fun HudStrip(
                 LinkDot(online = health.online, color = linkColor)
                 HbText(
                     "HEARTBREAKER",
-                    style = HbType.hud.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.em),
+                    style = HbType.hud.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.tracked),
                     color = palette.accent.copy(alpha = 0.55f),
                     maxLines = 1,
                 )
@@ -107,7 +108,7 @@ fun HudStrip(
                 ) {
                     HbText(
                         agentName,
-                        style = HbType.hud.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.16.em),
+                        style = HbType.hud.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.16.tracked),
                         color = palette.accentBright,
                         caps = true,
                         maxLines = 1,
@@ -129,7 +130,7 @@ fun HudStrip(
                 ) {
                     HbText(
                         t.hud.diag,
-                        style = HbType.hud.copy(fontSize = 9.sp, letterSpacing = 0.1.em),
+                        style = HbType.hud.copy(fontSize = 9.sp, letterSpacing = 0.1.tracked),
                         color = if (diagOpen) palette.accentBright else palette.textDim,
                     )
                     HbGlyphs.ChevronDown(if (diagOpen) palette.accentBright else palette.textDim, size = 7.dp)
@@ -157,7 +158,7 @@ fun HudStrip(
                     if ((health.latencyMs ?: Long.MAX_VALUE) < 400) palette.green else palette.amber,
                 )
                 DiagRow(t.hud.sess, sessionCount.toString().padStart(2, '0'), palette.textDim)
-                DiagRow(t.hud.date, now.format(DATE_TAG).uppercase(Locale.ENGLISH), palette.amber)
+                DiagRow(t.hud.date, now.format(DATE_TAG).hud(Locale.ENGLISH), palette.amber)
                 DiagRow(t.hud.time, now.format(CLOCK), palette.accentBright)
             }
         }
@@ -184,7 +185,7 @@ private fun DiagRow(label: String, value: String, valueColor: Color) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HbText(label, style = HbType.hud.copy(fontSize = 9.5.sp, letterSpacing = 0.12.em), color = palette.textFaint)
+        HbText(label, style = HbType.hud.copy(fontSize = 9.5.sp, letterSpacing = 0.12.tracked), color = palette.textFaint)
         HbText(value, style = HbType.hud.copy(fontSize = 9.5.sp), color = valueColor)
     }
 }
@@ -196,7 +197,7 @@ internal fun shortModel(id: String?): String {
         "claude-opus-4-7" -> "OPUS 4.7"
         "claude-sonnet-4-6" -> "SONNET 4.6"
         "claude-haiku-4-5-20251001" -> "HAIKU 4.5"
-        else -> id.removePrefix("claude-").uppercase(Locale.ENGLISH)
+        else -> id.removePrefix("claude-").hud(Locale.ENGLISH)
     }
 }
 

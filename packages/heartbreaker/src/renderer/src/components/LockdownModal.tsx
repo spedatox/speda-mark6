@@ -95,7 +95,7 @@ export default function LockdownModal({
         style={{
           position: 'relative', width: 'min(480px, 92vw)', overflow: 'hidden',
           padding: '1.4rem 1.5rem 1.5rem',
-          border: `1px solid ${RED}66`,
+          border: `1px solid ${fade(RED, 0.4)}`,
           boxShadow: `inset 0 1px 0 0 ${white(0.16)}, 0 0 40px ${fade(tones.lockdown, 0.2)}, 0 20px 60px ${black(0.6)}`,
           animation: `lkdCard 0.55s cubic-bezier(0.16,1,0.3,1) both`,
         }}
@@ -141,7 +141,7 @@ export default function LockdownModal({
         {reason && (
           <div style={{
             marginTop: '0.8rem', padding: '0.5rem 0.7rem',
-            background: fade(tones.lockdown, 0.07), border: `1px solid ${RED}33`,
+            background: fade(tones.lockdown, 0.07), border: `1px solid ${fade(RED, 0.2)}`,
           }}>
             <div style={{ fontFamily: MONO, fontSize: '0.5rem', letterSpacing: '0.18em', textTransform: 'uppercase', color: RED, marginBottom: 3 }}>
               Threat
@@ -182,7 +182,7 @@ export default function LockdownModal({
         <div style={{
           display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '1.1rem',
           padding: '0.15rem 0.15rem 0.15rem 0.7rem',
-          border: `1px solid ${error ? RED : `${RED}66`}`,
+          border: `1px solid ${error ? RED : `${fade(RED, 0.4)}`}`,
           background: fade(tones.inkBlood, 0.55),
           animation: error ? 'lkdShake 0.4s ease' : 'none',
           transition: 'border-color 0.2s',
