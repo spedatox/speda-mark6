@@ -28,9 +28,12 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
       # Tests run locally before pushing; CI only builds, releases and deploys.
       - name: Build the production runtime image
         run: |
+          python3 scripts/write_build_info.py
           docker build --target production --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t speda-renovated:ci .
       # The host pulls only changed layers from GHCR. The archive is still kept as a

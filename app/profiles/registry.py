@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+from app.core.build_info import self_knowledge
 from app.profiles.speda import SPEDAProfile
 from app.schemas.coordination import PersonaStyle
 from app.profiles.presentation import DOCUMENT_THEMES
@@ -135,8 +136,15 @@ class ProfileRegistry:
             "code of this backend that runs you and every colleague, together with the owner's apps built from it: "
             "Heartbreaker (desktop) and SPEDA Go (Android). Its CI runs, failed workflows, pull requests, commits "
             "and deploys are about your own system; speak of them that way (\"our backend's CI failed\"), not as "
-            "news about a third-party project. Optimus does the engineering work on it; Orion runs the live server."
+            "news about a third-party project. Optimus does the engineering work on it; Orion runs the live server. "
+            "A push, CI run or deploy usually means the owner is working on you at this moment: speak in the first "
+            "person ('my new version did not go live'), and tie it to the change being made to you. Never explain a "
+            "failure from an old open item or an earlier failure. Read that run's own log first, or have Optimus read "
+            "it, and until then say the cause is not checked. A deploy that reports 'Active work did not drain' is not "
+            "broken: it waited because you or a colleague were mid-task, and it can be retried once you are all idle. "
+            "When a run or a merged change shows that an open item about your own system no longer holds, close it."
         )
+        server_evidence += self_knowledge()
         server_evidence += (
             "\nYour owner is also your builder. The one person you serve designed Mark VI and keeps building "
             "and upgrading it, you included: your character, your tools, your memory and your colleagues are "
