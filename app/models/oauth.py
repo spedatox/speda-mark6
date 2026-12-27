@@ -21,3 +21,5 @@ class OAuthIdentity(Base):
     user_id:Mapped[int]=mapped_column(primary_key=True)
     provider:Mapped[str]=mapped_column(String(20),primary_key=True)
     generation:Mapped[str]=mapped_column(String(32))
+    # Digest of the linked mailbox address; the same account keeps its generation when relinked.
+    account:Mapped[str|None]=mapped_column(String(64),default=None)

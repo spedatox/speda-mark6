@@ -109,7 +109,7 @@ async def test_inbox_scan_triages_whole_inbox_and_records_sent_threads(memory):
     await bits.coordinator.shutdown()
 
 
-async def test_reply_on_awaited_thread_skips_the_model(memory):
+async def test_reply_on_awaited_thread_arrives_without_the_model(memory):
     bits, manager, service, loops, row, body = await inbox_watcher(memory)
     await add_loop(memory, title='Transcript request', source='sent_mail', key='thread:t', thread_id='thread-t')
 
@@ -417,4 +417,73 @@ async def test_watch_run_that_delivers_nothing_hides_its_empty_chat(memory, prop
     assert presentation is not None and presentation.hidden is True
     # Mail text never reaches the log, not even in structured extras.
     assert not any('Private deal text' in str(vars(record)) for record in caplog.records)
+    await bits.coordinator.shutdown()
+
+
+async def test_one_malformed_answer_does_not_lose_the_rest_of_the_mail(memory):
+    loops = OpenLoops(memory.sessions, client=None)
+    sizes = []
+
+    async def ask(owner, agent, system, content, **kwargs):
+        ids = [i for i in ('m0', 'm1', 'm2', 'm3') if f'"{i}"' in content]
+        sizes.append(len(ids))
+        if 'm2' in ids:
+            raise ValueError("Expecting ',' delimiter")
+        return {'decisions': [{'id': i, 'relevant': False, 'loop_id': None, 'reason': 'Routine'} for i in ids]}
+
+    loops._ask = ask
+    decisions = await loops.triage(1, 'speda', 'UTC', [
+        {'id': f'm{n}', 'thread_id': '', 'from': 'a@b.example', 'subject': 's', 'body': 'b'} for n in range(4)])
+    assert sizes[0] == 4 and {i: d['relevant'] for i, d in decisions.items()} == {
+        'm0': False, 'm1': False, 'm2': True, 'm3': False}
+    assert decisions['m2']['basis'] == 'fallback'  # unjudged mail reaches the full run
+
+
+async def test_mail_goes_to_the_agent_whose_jurisdiction_it_is(memory):
+    from app.models.automation_admission import AutomationAdmission
+    from app.schemas.mail import MailSeenRequest
+    from app.schemas.trigger import TriggerRequest
+    bits, manager, service, loops, row, body = await inbox_watcher(memory)
+    await add_loop(memory, title='Transcript', source='sent_mail', key='thread:t', thread_id='thread-t')
+
+    async def get(provider, path, token, **kwargs):
+        if path == '/messages':
+            q = kwargs['params']['q']
+            return {'messages': [] if 'in:sent' in q or q.startswith('from:') else [{'id': 'bill'}, {'id': 'exam'}, {'id': 'reg'}]}
+        if path.startswith('/threads/'):
+            return {'messages': []}
+        name = path.rsplit('/', 1)[1]
+        return gmail_message(name, 'thread-t' if name == 'reg' else 'thread-' + name, 'A <a@b.example>', name + ' subject', name + ' body')
+
+    async def ask(owner, agent, system, content, **kwargs):
+        roles = {p['agent_id']: p['domain'] for p in bits.coordinator.profiles.roster()}
+        assert roles['ultron'] in content and '"agent"' in system
+        return {'decisions': [{'id': 'bill', 'relevant': True, 'loop_id': None, 'reason': 'Due', 'agent': 'nobody'},
+                              {'id': 'exam', 'relevant': True, 'loop_id': None, 'reason': 'Exam', 'agent': 'ultron'},
+                              {'id': 'reg', 'relevant': False, 'loop_id': None, 'reason': 'x', 'agent': 'ultron'}]}
+
+    service.get, loops._ask = get, ask
+    observed = await service.scan(1, 'google', body)
+    assert observed['count'] == 3  # an awaited reply stays relevant whatever the model says; it only names the reader
+    silent = '{"disposition":"silent"}'
+    bits.client.script = [reply(silent), reply(silent)]
+    event = TriggerRequest(payload={'automation_key': row.public_key, 'automation_revision': row.content_version,
+        'data': {'fingerprint': observed['fingerprint']}}, output_mode='push', idempotency_key='shared-inbox')
+    admissions = manager.admissions
+    first = await admissions.start(1, 'sentinel', event)
+    for task in list(bits.coordinator.live.values()):
+        await task
+    assert (await admissions.start(1, 'sentinel', event))['run_id'] == first['run_id']
+    for call in bits.client.calls:
+        prompt = str(call['system'])
+        # The mailbox is read-only; the agent's own records are not, and it files before it writes.
+        assert 'Work first, write second' in prompt and 'read-only watch' not in prompt
+    async with memory.sessions() as db:
+        shares = {a.agent_id: a for a in await db.scalars(select(AutomationAdmission))}
+        assert len(list(await db.scalars(select(AutomationAdmission)))) == 2
+    assert {n: sorted(m['id'] for m in a.payload['event_data']['messages']) for n, a in shares.items()} == {
+        'ultron': ['exam', 'reg'], 'sentinel': ['bill']}
+    ack = await service.acknowledge(1, 'google', MailSeenRequest(automation_key=row.public_key,
+        automation_revision=row.content_version, fingerprint=observed['fingerprint'], message_ids=observed['message_ids']))
+    assert ack['scope'] == 'local_watch_receipt'
     await bits.coordinator.shutdown()

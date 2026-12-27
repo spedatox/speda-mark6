@@ -58,6 +58,7 @@ async def test_oauth_browser_binding_pkce_replay_and_redaction(memory, tmp_path,
         await app(scope, receive, checked)
     exchanges = []
     def exchange(request):
+        if request.method == 'GET': return httpx.Response(200, json={'emailAddress':'owner@example.org'})
         exchanges.append(dict(parse_qsl(request.content.decode())))
         return httpx.Response(200, json={'access_token':'secret-access', 'refresh_token':'secret-refresh', 'expires_in':3600})
     monkeypatch.setattr(module.httpx, 'AsyncClient', lambda **kw: original_client(transport=httpx.MockTransport(exchange), **kw))
@@ -228,6 +229,8 @@ async def test_success_survives_service_restart_and_concurrent_callback_exchange
     calls=[]
     original=httpx.AsyncClient
     def exchange(request):
+        # The read that identifies the linked account is not a code exchange.
+        if request.method=='GET': return httpx.Response(200,json={'emailAddress':'owner@example.org','id':'owner'})
         calls.append(request)
         if provider=='notion':
             assert request.headers['authorization'].startswith('Basic ')
@@ -414,3 +417,37 @@ async def test_tavily_search_always_returns_images(memory,configured,monkeypatch
     await register_all_mcp_servers(registry,active={'tavily':False})
     env=registry._configured_mcp['tavily'].env
     assert json.loads(env['DEFAULT_PARAMETERS'])=={'include_images':True,'include_image_descriptions':True}
+
+
+async def test_relinking_the_same_account_keeps_its_generation(memory,tmp_path,configured):
+    from app.models.oauth import OAuthIdentity
+    _,_,oauth=services(memory,tmp_path)
+    async def generation():
+        async with memory.sessions() as db: return (await db.get(OAuthIdentity,(1,'google'))).generation
+    await oauth.link_identity('google','account-a')
+    first=await generation()
+    await oauth.disconnect('google')
+    await oauth.link_identity('google','account-a')
+    assert await generation()==first
+    await oauth.link_identity('google','account-b')
+    second=await generation()
+    assert second!=first
+    await oauth.link_identity('google',None)  # an account that cannot be verified is treated as a different one
+    third=await generation()
+    assert third!=second
+    await oauth.link_identity('google',None)
+    assert await generation()!=third
+
+
+async def test_account_digest_reads_the_linked_address_and_tolerates_failure(monkeypatch):
+    from app.services import oauth as module
+    original=httpx.AsyncClient
+    state={'status':200}
+    def profile(request):
+        assert request.headers['authorization']=='Bearer fixture'
+        return httpx.Response(state['status'],json={'emailAddress':'Owner@Example.org'})
+    monkeypatch.setattr(module.httpx,'AsyncClient',lambda **kw: original(transport=httpx.MockTransport(profile),**kw))
+    assert await module.account_digest('google','fixture')==module.digest('owner@example.org')
+    assert await module.account_digest('notion','fixture') is None
+    state['status']=500
+    assert await module.account_digest('google','fixture') is None

@@ -3,6 +3,7 @@ import asyncio
 import base64
 import html
 import json
+import logging
 import re
 from datetime import datetime,timedelta,timezone
 from email.utils import getaddresses
@@ -15,6 +16,9 @@ from app.models.automation_admission import AutomationAdmission
 from app.models.coordination import CoordinationRun
 from app.services.coordination_budget import CoordinationError,digest,insert_for
 from app.services.remote_tools import request_bytes
+
+
+logger=logging.getLogger(__name__)
 
 
 def addresses(values):
@@ -60,6 +64,7 @@ class MailWatches:
     def __init__(self,coordinator,oauth,registry,open_loops=None):
         self.coordinator,self.sessions,self.oauth,self.registry=coordinator,coordinator.sessions,oauth,registry
         self.open_loops=open_loops
+        self.failures={}
 
     async def binding(self,owner,agent,provider):
         if owner!=1 or provider not in {'google','microsoft'}: raise CoordinationError('mail_owner','This provider is only configured for its native owner',403)
@@ -94,6 +99,34 @@ class MailWatches:
         return data
 
     async def scan(self,owner,provider,body):
+        """One poll. A watch that keeps failing tells the owner; a log line alone hid a dead inbox for days."""
+        try: result=await self._scan(owner,provider,body)
+        except Exception as exc:
+            await self.failing(owner,body,'time_limit' if isinstance(exc,TimeoutError) else getattr(exc,'code',type(exc).__name__))
+            raise
+        self.failures.pop(body.automation_key,None)
+        return result
+
+    async def failing(self,owner,body,code,*,now=None):
+        """Three failed polls in a row send one plain notice, repeated at most once a day until a poll works."""
+        now=now or datetime.now(timezone.utc)
+        count=self.failures[body.automation_key]=self.failures.get(body.automation_key,0)+1
+        deliveries=getattr(self.coordinator,'deliveries',None)
+        if count<3 or not deliveries: return
+        try:
+            async with self.sessions() as db:
+                row=await db.scalar(select(Automation).where(Automation.user_id==owner,Automation.public_key==body.automation_key))
+            # Polls left over from a paused, edited or expired definition are not a fault.
+            if (not row or row.deleted_at or not row.desired_active or row.status!='active'
+                    or row.content_version!=body.automation_revision or code=='mail_expired'): return
+            why={'mail_account_changed':'a different mail account is linked now. Turn the automation off and on again to use this account.',
+                 'mail_disconnected':'the mail account is disconnected. Reconnect it in Settings.'}.get(code,
+                 'reading the mailbox keeps failing ('+code+').')
+            await deliveries.notice(owner,row.agent_id,['mail_watch_failing',row.public_key,now.date().isoformat()],
+                f'"{row.name}" is not reading your mail: {why} Until then I cannot tell you about new mail.')
+        except Exception: logger.exception('mail_watch_notice_failed')
+
+    async def _scan(self,owner,provider,body):
         row,binding=await self.definition(owner,body.automation_key,body.automation_revision,provider)
         domain,recipient=criteria(row.spec)
         inbox=row.spec.get('inbox') is True
@@ -193,7 +226,8 @@ class MailWatches:
                 found.extend(await self.open_loops.due_follow_ups(db,owner,row.id))
         if inbox and found:
             # Model failure raises: nothing is seen or acknowledged, the next poll retries.
-            try: decisions=await self.open_loops.triage(owner,row.agent_id,row.timezone,found)
+            try: decisions=await self.open_loops.triage(owner,row.agent_id,row.timezone,found,
+                {p['agent_id']:p['domain'] for p in self.coordinator.profiles.roster()})
             except CoordinationError: raise
             except Exception as exc:
                 raise CoordinationError('inbox_triage','Inbox triage did not finish; nothing was marked seen',503) from exc
@@ -361,6 +395,7 @@ class MailWatches:
                     generation=binding['generation'],message_id=m['id']).on_conflict_do_nothing())
                 continue
             m=dict(m,triage_reason=d['reason'])
+            if d.get('agent'): m['agent']=d['agent']
             if d.get('history'): m['history']=d['history']
             if m.get('kind')=='follow_up': await self.open_loops.mark_fired(db,[m['follow_up_id']])
             if loop:

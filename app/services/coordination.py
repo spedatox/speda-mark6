@@ -1157,7 +1157,7 @@ class Coordinator:
             from app.services.watch_attention import disposition, is_attention_watch
             if step.operation_id == "owner" and context.triggered_by == "n8n" and is_attention_watch(trigger):
                 raw_proposal = text
-                text, decision = await disposition(db, active, text)
+                text, decision = await disposition(db, active, text, agent=step.agent_id)
                 await self.event(db, room, "attention_disposition", "system",
                                  {"disposition": decision}, run_id, step.id)
                 if (trigger.get("inbox") is True and decision in {"notify", "ask", "digest", "would_notify",

@@ -43,6 +43,24 @@ def display_text(payload):
     return label
 
 
+def inbox_shares(payload, agent):
+    """Split an inbox batch by the agent each message was routed to: [(agent, payload)], the watch's own last."""
+    messages = (payload.get('event_data') or {}).get('messages') or []
+    groups = {}
+    for message in messages:
+        name = message.pop('agent', None)
+        groups.setdefault(name or agent, []).append(message)
+    if set(groups) <= {agent}:
+        return [(agent, payload)]
+    shares = []
+    for name in sorted(groups, key=lambda name: name == agent):
+        data = {**payload['event_data'], 'messages': groups[name], 'count': len(groups[name])}
+        if 'message_ids' in data:
+            data['message_ids'] = [m['id'] for m in groups[name]]
+        shares.append((name, {**payload, 'event_data': data}))
+    return shares
+
+
 class AutomationAdmissions:
     def __init__(self, coordinator):
         self.coordinator, self.sessions = coordinator, coordinator.sessions
@@ -65,6 +83,17 @@ class AutomationAdmissions:
                 if manager is None:
                     raise CoordinationError('automation_unavailable', 'Native automation definitions are unavailable', 503)
                 body = await manager.admitted_payload(owner, agent, body, definition_test=definition_test)
+                if body.payload.get('inbox') is True:
+                    *others, (agent, payload) = inbox_shares(body.payload, agent)
+                    # Each colleague's share is admitted first under its own identity. If one fails the batch
+                    # stays pending, and the retry repeats the same identities without a second run.
+                    for name, share in others:
+                        await self._admit(owner, name, body.model_copy(update={'payload': share}),
+                                          digest([identity, name]), request_hash)
+                    body = body.model_copy(update={'payload': payload})
+        return await self._admit(owner, agent, body, identity, request_hash)
+
+    async def _admit(self, owner, agent, body, identity, request_hash):
         try:
             async with self.sessions() as db, db.begin():
                 admission = await db.get(AutomationAdmission, (owner, identity))

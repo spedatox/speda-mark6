@@ -22,19 +22,37 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+async def account_digest(provider, access):
+    """Which mailbox an access token opens, as a digest. None when the provider does not say."""
+    url, field = {'google': ('https://gmail.googleapis.com/gmail/v1/users/me/profile', 'emailAddress'),
+                  'microsoft': ('https://graph.microsoft.com/v1.0/me?$select=id', 'id')}.get(provider, (None, None))
+    if not url:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+            response = await client.get(url, headers={'Authorization': 'Bearer ' + access})
+        response.raise_for_status()
+        value = response.json().get(field)
+    except Exception:
+        return None
+    return digest(value.strip().lower()) if isinstance(value, str) and value.strip() else None
+
+
 class OAuthService:
     def __init__(self, sessions, connections, tokens=None):
         self.sessions, self.connections = sessions, connections
         self.tokens = tokens or {'google': GoogleToken(), 'microsoft': MicrosoftToken(), 'notion': NotionToken()}
         self.locks = {provider: asyncio.Lock() for provider in self.tokens}
 
-    async def rotate_identity(self,provider):
+    async def link_identity(self,provider,account):
+        """Signing in to the account already linked keeps its generation, so saved mail watches go on.
+        A different or unverifiable account gets a new one and those watches stop."""
         from uuid import uuid4
         from app.models.oauth import OAuthIdentity
         async with self.sessions() as db,db.begin():
             row=await db.get(OAuthIdentity,(1,provider))
-            if row: row.generation=uuid4().hex
-            else: db.add(OAuthIdentity(user_id=1,provider=provider,generation=uuid4().hex))
+            if not row: db.add(OAuthIdentity(user_id=1,provider=provider,generation=uuid4().hex,account=account))
+            elif not account or row.account!=account: row.generation,row.account=uuid4().hex,account
 
     def configuration(self, provider):
         if provider not in self.tokens:
@@ -141,7 +159,7 @@ class OAuthService:
             if config != self.configuration(provider):
                 raise ValueError('OAuth configuration changed; start sign-in again')
             from app.core import runtime_state
-            await self.rotate_identity(provider)
+            await self.link_identity(provider, await account_digest(provider, token['access_token']))
             cached = self.tokens[provider]
             # A concurrent token refresh cannot overwrite a new login/disconnect.
             async with cached._lock:
@@ -183,7 +201,7 @@ class OAuthService:
         if provider not in self.locks:
             raise ValueError('Unknown OAuth provider')
         async with self.locks[provider]:
-            await self.rotate_identity(provider)
+            # The identity stays: watches cannot read while disconnected, and resume only for the same account.
             async with self.sessions() as db, db.begin():
                 await db.execute(delete(OAuthAttempt).where(OAuthAttempt.provider == provider))
             from app.core import runtime_state

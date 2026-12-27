@@ -171,3 +171,49 @@ async def test_mail_batch_preserves_every_subject_and_can_check_then_create_priv
     callback=next(node for node in operation.workflow['nodes'] if node['name']=='Notify Speda')
     assert '"data": { "fingerprint": $json.fingerprint }' in callback['parameters']['jsonBody']
     await bits.coordinator.shutdown()
+
+
+async def test_watch_that_keeps_failing_tells_the_owner_and_resumes_when_switched_on(memory):
+    bits,manager,_,service,row,body,_=await watcher(memory)
+    sent=[]
+    async def notice(owner,agent,key,text): sent.append((agent,key,text))
+    bits.coordinator.deliveries=SimpleNamespace(notice=notice)
+    async with memory.sessions() as db,db.begin(): db.add(OAuthIdentity(user_id=1,provider='google',generation='other-account'))
+    for _ in range(3):
+        with pytest.raises(CoordinationError,match='account link changed'): await service.scan(1,'google',body)
+    assert len(sent)==1 and sent[0][0]=='sentinel' and 'different mail account' in sent[0][2]
+    async def get(*args,**kwargs): return {'messages':[]}
+    service.get=get
+    await manager.edit(1,row.id,{'active':True})
+    await manager.sync(1,row.id)
+    assert (await service.scan(1,'google',body))['count']==0
+    assert service.failures=={}
+    bits.coordinator.deliveries=None
+    await bits.coordinator.shutdown()
+
+
+async def test_paused_watch_failures_are_not_reported(memory):
+    bits,manager,_,service,row,body,_=await watcher(memory)
+    sent=[]
+    async def notice(*args): sent.append(args)
+    bits.coordinator.deliveries=SimpleNamespace(notice=notice)
+    await manager.edit(1,row.id,{'active':False}); await manager.sync(1,row.id)
+    for _ in range(4):
+        with pytest.raises(CoordinationError): await service.scan(1,'google',body)
+    assert sent==[]
+    bits.coordinator.deliveries=None
+    await bits.coordinator.shutdown()
+
+
+async def test_notice_is_sent_once_per_key(memory):
+    from app.models.delivery import Delivery,TelegramLink
+    from app.services.delivery import Deliveries
+    service=Deliveries(memory.sessions,SimpleNamespace(telegram_bot_tokens='{"speda":"fixture"}',telegram_bot_token='',
+        fcm_credentials_file=''),None)
+    calls=[]
+    async def telegram(agent,method,payload,*,files=None): calls.append(payload); return {'message_id':1}
+    service.telegram=telegram
+    async with memory.sessions() as db,db.begin(): db.add(TelegramLink(user_id=1,agent_id='speda',chat_id='42',version=1))
+    for _ in range(2): await service.notice(1,'speda',['mail_watch_failing','key','2026-12-27'],'Not reading your mail')
+    assert [c['text'] for c in calls]==['Not reading your mail']
+    async with memory.sessions() as db: assert (await db.scalar(select(Delivery))).status=='accepted'

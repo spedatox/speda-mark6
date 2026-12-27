@@ -112,6 +112,26 @@ class Deliveries:
             'speech_scope':speech_scope,'heading':'\U0001F4DE '+caller+': '})
         return True
 
+    async def notice(self,owner,agent,key,text):
+        """A plain system message outside any run. The same key is only ever sent once."""
+        async with write_session(self.sessions) as db:
+            link=await db.get(TelegramLink,(owner,agent))
+            if not link or not link.chat_id: link=await db.get(TelegramLink,(owner,'speda'))
+            if link and link.chat_id and self.token(link.agent_id):
+                keys=[key]
+                await self.add(db,owner,agent,key,'telegram',{'bot_agent':link.agent_id,'chat_id':link.chat_id,
+                    'link_version':link.version,'text':text})
+            elif self.config.fcm_credentials_file:
+                devices=list(await db.scalars(select(Device).where(Device.active.is_(True)).order_by(Device.id).limit(20)))
+                keys=[[*key,device.id] for device in devices]
+                for device in devices:
+                    await self.add(db,owner,agent,[*key,device.id],'fcm',{'device_id':device.id,'fid':device.fid,
+                        'token_hash':digest(device.token),'title':agent,'body':text[:700]})
+            else: return
+            queued=list(await db.scalars(select(Delivery.id).where(Delivery.user_id==owner,Delivery.status=='pending',
+                Delivery.dedupe_key.in_([digest(k) for k in keys]))))
+        for identity in queued: await self.send(owner,identity)
+
     async def security_fallback(self, identity, facts):
         """Independent, receipt-backed owner-device alert alongside Telegram."""
         if not self.config.fcm_credentials_file:

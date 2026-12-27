@@ -35,8 +35,11 @@ redacted previews and remains external evidence.
 `hook_mail` and raw `mail_watch` support `mail_provider: google | microsoft`
 (Google is the compatibility default). Connect OAuth and grant the owning agent
 mailbox search/read capabilities before saving the definition. Explicit account
-login/disconnect changes a persistent identity generation; token refresh does
-not. Existing watches require owner review/save after account relinking.
+login records which account was linked. Signing in again to the same account keeps
+the identity generation, so watches resume by themselves; a different or
+unverifiable account changes it, and existing watches then stop until the owner
+saves them or switches them off and on. Three failed polls in a row send the owner
+one plain notice, repeated at most once a day until a poll succeeds.
 
 The compiler calls `/mail/watch/scan` or `/outlook/watch/scan`, then the ordinary
 native trigger, then the matching `/seen`. Each request carries the native key
@@ -78,6 +81,10 @@ Relevance comes from the owner's context, not from rules:
 - **Delivery** reuses the attention disposition. A `notify` or `ask` notice for mail
   matched to a conversation loop is also posted into that conversation, as its
   next message, so the owner can carry on there with full context.
+- **Readers.** Nothing is configured per agent. Triage compares each message with the
+  roles in the agent roster and names the agent whose jurisdiction it falls in; that
+  agent reviews, files and reports it in its own run. Mail in nobody else's
+  jurisdiction stays with the watch's agent.
 
 Sent-thread capture is Gmail-only for now.
 

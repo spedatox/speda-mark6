@@ -568,6 +568,15 @@ class AgentOrchestrator:
                 "to the right specialist. Pull the shared evidence or consult the specialist directly, "
                 "retain ownership of the conclusion, and deliver a decisive synthesis."
             )
+            if context.triggered_by == 'user' and "collaborate" in (context.allowed_tools or ()):
+                stable += (
+                    "\n- **Hand Over What Belongs to a Colleague:** When this conversation gives you new, lasting knowledge in "
+                    "another agent's jurisdiction, judged by the roles listed under Collaborators, your own memory entry is not "
+                    "enough: that colleague keeps the records and acts on them. In the same turn, "
+                    "use `collaborate` with action='consult' to give them the facts, dates and source, and ask them to file "
+                    "it in their own office and say what it changes. Then tell the owner in one clause that they have it. "
+                    "Do this without asking, once per piece of news, and not for passing mentions or things they already hold."
+                )
             if context.triggered_by == 'n8n':
                 stable += (
                     "\nThis is a scheduled job or a watch firing. Execute the saved job instruction now. "
@@ -612,7 +621,17 @@ class AgentOrchestrator:
                 from app.services.watch_attention import is_attention_watch
                 if is_attention_watch(context.trigger_payload):
                     stable += (
-                        '\nThis read-only watch delivers only changes that require the owner\'s attention soon. '
+                        '\nThis watch never changes the mailbox and never sends, replies, books or edits existing events. '
+                        'Your own records are not covered by that limit: keeping them true is part of this job. '
+                        'Work first, write second. Before you write, look up what memory and the open items already '
+                        'say about each message, then act on it now: file lasting facts with `remember` (an exam\'s '
+                        'scope, a new rule, a changed place), and open, update or close the affected item with '
+                        '`track_state`, with its deadline in ends_on, basis=\'tool_result\' and the message ID in '
+                        'evidence_note. If your role keeps an office or workspace of its own, file it there too in the '
+                        'same run, following that office\'s protocol; a tracked item does not replace it. Update an existing record instead of adding a second one, and close what the '
+                        'mail settles. Do this for silent messages too when they change what you know. The owner '
+                        'should never have to ask whether something was filed.\n'
+                        'It delivers only changes that require the owner\'s attention soon. '
                         'After checking what changed, what current commitment it affects, and when action is needed, '
                         'end with one JSON object. Use {"disposition":"notify","notice":"<one line: what changed, deadline and source>"} '
                         'when the impact is established. Use disposition "ask" with a focused question when only the '
@@ -623,8 +642,10 @@ class AgentOrchestrator:
                         'For notify and ask, the text you write before the JSON is the message the owner reads: '
                         'two to five sentences, spoken to them like a chief of staff who knows their life, not a '
                         'log line. Use their memory, recent conversations and open loops: say what this means for '
-                        'them, connect it to what they already know or were waiting on, and say what you would '
-                        'do next. Never repeat message IDs, sender addresses or this JSON in that text. The notice '
+                        'them, connect it to what they already know or were waiting on, say briefly what you have '
+                        'already done about it, and end with the one thing left for them, if any. Do not offer to '
+                        'file, track or look up something you can do now. Claim a save only when its tool confirmed '
+                        'it, and promise later work only when a tracked item or follow_up carries it. Never repeat message IDs, sender addresses or this JSON in that text. The notice '
                         'is only the one-line record kept for briefings.'
                     )
                     if context.trigger_payload.get('inbox') is True:

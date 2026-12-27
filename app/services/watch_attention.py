@@ -89,7 +89,7 @@ async def delivery_block(db, owner, trigger, admitted, *, now=None):
     return "quiet_hours" if quiet else None
 
 
-async def disposition(db, run, proposal, *, now=None):
+async def disposition(db, run, proposal, *, now=None, agent=None):
     block = await delivery_block(db, run.user_id, run.policy["trigger_payload"], run.created_at, now=now)
     if block:
         return "", block
@@ -129,7 +129,8 @@ async def disposition(db, run, proposal, *, now=None):
         inserted = await db.execute(insert_for(db, AttentionItem).values(
             user_id=run.user_id, key=key, watch_id=watch.id, revision=watch.content_version,
             # A stored item may be folded into a later briefing; keep it free of the thread tag.
-            agent_id=watch.agent_id, state=kind, text=THREAD_TAG.sub("", notice), expires_at=stamp + timedelta(days=2),
+            # The agent that asked hears the answer; briefing notes stay with the watch's own agent.
+            agent_id=agent if agent and kind == "ask" else watch.agent_id, state=kind, text=THREAD_TAG.sub("", notice), expires_at=stamp + timedelta(days=2),
             created_at=stamp).on_conflict_do_nothing())
         if not inserted.rowcount:
             return "", "duplicate"

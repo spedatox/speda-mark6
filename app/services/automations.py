@@ -291,6 +291,8 @@ class Automations:
             elif 'active' in body:
                 if type(body['active']) is not bool: raise CoordinationError('automation_active','Active must be a boolean',422)
                 row.desired_active=body['active']
+                # Switching a mail watch on is the owner's go-ahead for the account linked now.
+                if body['active'] and row.spec['kind']=='mail_watch': row.connection_binding=await self.mail_binding(owner,row.agent_id,row.spec)
             row.status='deleting' if remove else 'pending'
             row.updated_at=datetime.utcnow()
             action='delete' if remove else 'update' if changes and row.n8n_workflow_id else 'toggle' if row.n8n_workflow_id else 'create'
