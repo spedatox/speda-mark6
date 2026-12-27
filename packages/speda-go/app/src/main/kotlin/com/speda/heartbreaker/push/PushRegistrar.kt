@@ -7,7 +7,9 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.google.firebase.FirebaseApp
+import com.google.android.gms.tasks.Task
 import com.google.firebase.installations.FirebaseInstallations
+import com.google.firebase.messaging.FirebaseMessaging
 import com.speda.heartbreaker.BuildConfig
 import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.data.UplinkState
@@ -26,6 +28,9 @@ import kotlin.coroutines.resume
  * way against the same `/devices/register` endpoint — `platform` is the only
  * thing separating the two, and it is what keeps a health-sync wake from
  * vibrating the watch.
+ *
+ * An installation ID only receives messages once Firebase Messaging has registered
+ * it, which needs `firebase_messaging_installation_id_enabled` in the manifest.
  *
  * Everything here is best-effort and silent on failure. Push is a convenience
  * over the 15-minute demand poll, not a dependency of it: a build with no
@@ -52,6 +57,14 @@ class PushRegistrar(
             return
         }
 
+        // An ID that Firebase has not registered cannot be reached, so Igor is not told about it.
+        // Firebase keeps trying by itself; success arrives in SpedaMessagingService.onRegistered.
+        if (!registerWithFirebase()) return
+        installationId()?.let { announce(it) }
+    }
+
+    /** Tell Igor this installation can now be pushed to. */
+    suspend fun announce(fid: String) {
         val state = uplink.state.first()
         val configured = (state as? UplinkState.Configured)?.uplink ?: return
         val config = AppConfig(
@@ -60,24 +73,25 @@ class PushRegistrar(
             agentId = "atomix",
         )
 
-        val fid = installationId() ?: return
         val ok = api.registerDevice(config, Companion.deviceId(), PLATFORM, fid)
         Log.i(TAG, if (ok) "registered for push" else "push registration rejected")
     }
 
-    private suspend fun installationId(): String? = suspendCancellableCoroutine { cont ->
-        runCatching {
-            FirebaseInstallations.getInstance().id
-                .addOnSuccessListener { cont.resume(it) }
-                .addOnFailureListener {
-                    Log.w(TAG, "could not read installation id: ${it.message}")
-                    cont.resume(null)
+    private suspend fun registerWithFirebase(): Boolean =
+        finish("register for messages") { FirebaseMessaging.getInstance().register() }.isSuccess
+
+    private suspend fun installationId(): String? =
+        finish("read installation id") { FirebaseInstallations.getInstance().id }.getOrNull()
+
+    private suspend fun <T> finish(what: String, start: () -> Task<T>): Result<T> =
+        suspendCancellableCoroutine { cont ->
+            runCatching {
+                start().addOnCompleteListener { task ->
+                    cont.resume(if (task.isSuccessful) Result.success(task.result)
+                        else Result.failure(task.exception ?: IllegalStateException("cancelled")))
                 }
-        }.onFailure {
-            Log.w(TAG, "installations unavailable: ${it.message}")
-            cont.resume(null)
-        }
-    }
+            }.onFailure { cont.resume(Result.failure(it)) }
+        }.onFailure { Log.w(TAG, "could not $what: ${it.message}") }
 
     companion object {
         /**

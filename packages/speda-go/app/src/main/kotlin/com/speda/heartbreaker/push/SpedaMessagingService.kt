@@ -7,6 +7,10 @@ import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.speda.heartbreaker.HeartbreakerApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Igor's wake channel into Speda GO.
@@ -24,10 +28,16 @@ import com.speda.heartbreaker.HeartbreakerApp
  * with `android.priority = high` for exactly this reason (docs/ULTRON_WEAR.md).
  *
  * The token callback is deliberately not overridden: firebase-messaging 25.1.x
- * deprecated that whole API in favour of Firebase Installation IDs, which
- * [PushRegistrar] reads directly. See the FID note in docs/ULTRON_WEAR.md §3.
+ * deprecated that whole API in favour of Firebase Installation IDs. [onRegistered]
+ * is its replacement. See the FID note in docs/ULTRON_WEAR.md §3.
  */
 class SpedaMessagingService : FirebaseMessagingService() {
+
+    /** Firebase registered this installation, possibly under a new ID or after an earlier failure. */
+    override fun onRegistered(installationId: String) {
+        val graph = (applicationContext as? HeartbreakerApp)?.graph ?: return
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { graph.push.announce(installationId) }
+    }
 
     override fun onMessageReceived(message: RemoteMessage) {
         val graph = (applicationContext as? HeartbreakerApp)?.graph ?: return
