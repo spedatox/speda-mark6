@@ -10,6 +10,7 @@ import android.app.PendingIntent
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import com.speda.heartbreaker.data.SettingsStore
@@ -27,6 +28,12 @@ data class InstalledApp(val label: String, val packageName: String)
 /** The app meant by [name]: an exact package id or launcher name, ignoring case. More than one means ambiguous. */
 fun matchApps(name: String, installed: List<InstalledApp>): List<InstalledApp> =
     installed.filter { it.packageName == name.trim() }.ifEmpty { installed.filter { it.label.trim().equals(name.trim(), ignoreCase = true) } }
+
+/** Every app with a launcher icon, by name. */
+fun launcherApps(packages: PackageManager): List<InstalledApp> = packages
+    .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+    .map { InstalledApp(it.loadLabel(packages).toString(), it.activityInfo.packageName) }
+    .distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
 
 /**
  * `device_open`: directions, apps, links and music search. Android refuses to
@@ -87,7 +94,7 @@ class DeviceOpenTool(
     }
 
     private inline fun pick(wanted: String, otherwise: (JsonObject) -> Nothing): InstalledApp {
-        val installed = installed()
+        val installed = launcherApps(packages)
         val found = matchApps(wanted, installed)
         return found.singleOrNull() ?: otherwise(buildJsonObject {
             put("status", "failed")
@@ -96,11 +103,6 @@ class DeviceOpenTool(
             put("apps", buildJsonArray { found.ifEmpty { installed }.take(APP_LIMIT).forEach { add("${it.label} (${it.packageName})") } })
         })
     }
-
-    private fun installed(): List<InstalledApp> = packages
-        .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-        .map { InstalledApp(it.loadLabel(packages).toString(), it.activityInfo.packageName) }
-        .distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
 
     /** Start the first intent something on the phone can handle, or offer it as a notification. */
     private fun deliver(t: AppStrings.PhoneTools, title: String, vararg choices: Intent): JsonObject {

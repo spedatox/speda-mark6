@@ -25,7 +25,7 @@ data class JournalEntry(
     val tool: String,
     val arguments: JsonObject,
     val deadline: Double,
-    /** claimed → started → finished. Nothing runs before `started` is on disk. */
+    /** claimed → [confirming →] started → finished. Nothing runs before `started` is on disk. */
     val state: String,
     val result: JsonObject? = null,
     val sequence: Long? = null,
@@ -43,7 +43,9 @@ data class JournalState(val nextSequence: Long = 1, val entries: List<JournalEnt
  * before the tool runs, and `finished` with its sequence number before the
  * envelope is sent. After a process death, a `claimed` command provably did
  * not run, and a `started` one may have, so it is reported as unknown and never
- * run again. Sequence numbers are assigned here, contiguously, because the
+ * run again. `confirming` waits for the owner's press, so it also provably did not
+ * run, and it outlives the process: the owner may answer after a restart.
+ * Safe to call from a pass and an approval at once. Sequence numbers are assigned here, contiguously, because the
  * server's inbox rejects gaps.
  */
 class BridgeJournal(private val store: JournalStore) {
@@ -55,20 +57,31 @@ class BridgeJournal(private val store: JournalStore) {
 
     val entries: List<JournalEntry> get() = state.entries
 
+    @Synchronized
     fun entry(operationId: String) = state.entries.firstOrNull { it.operationId == operationId }
 
+    @Synchronized
     fun claimed(command: ClaimedCommand) {
         if (entry(command.operationId) != null) return
         save(state.copy(entries = state.entries + JournalEntry(command.operationId, command.fingerprint,
             command.executor, command.tool, command.arguments, command.deadline, STATE_CLAIMED)))
     }
 
+    /** The owner is being asked. Repeatable, because a restart asks again. */
+    @Synchronized
+    fun confirming(operationId: String) = update(operationId) {
+        require(it.state == STATE_CLAIMED || it.state == STATE_CONFIRMING) { "Only a claimed command can be confirmed (was ${it.state})" }
+        it.copy(state = STATE_CONFIRMING)
+    }
+
+    @Synchronized
     fun started(operationId: String) = update(operationId) {
-        require(it.state == STATE_CLAIMED) { "Only a claimed command can start (was ${it.state})" }
+        require(it.state == STATE_CLAIMED || it.state == STATE_CONFIRMING) { "Only a claimed command can start (was ${it.state})" }
         it.copy(state = STATE_STARTED)
     }
 
     /** Record the outcome with the next contiguous sequence. Idempotent per operation. */
+    @Synchronized
     fun finished(operationId: String, result: JsonObject) {
         val current = entry(operationId) ?: error("Unknown operation $operationId")
         if (current.state == STATE_FINISHED) return
@@ -80,9 +93,11 @@ class BridgeJournal(private val store: JournalStore) {
         }))
     }
 
-    /** Settle anything a process death interrupted. Never re-runs a command. */
-    fun recover() {
+    /** Settle anything a process death interrupted, except what is [running] right now. Never re-runs a command. */
+    @Synchronized
+    fun recover(running: Set<String> = emptySet()) {
         for (entry in state.entries) {
+            if (entry.operationId in running) continue
             when (entry.state) {
                 STATE_CLAIMED -> finished(entry.operationId, outcome("cancelled", "interrupted_before_start",
                     "The phone took the command but stopped before running it. Nothing ran."))
@@ -93,10 +108,12 @@ class BridgeJournal(private val store: JournalStore) {
     }
 
     /** Finished, unacknowledged envelopes in sequence order: the server needs them contiguous. */
+    @Synchronized
     fun outbox(): List<JournalEntry> =
         state.entries.filter { it.state == STATE_FINISHED && !it.acked }.sortedBy { it.sequence }
 
     /** The server has everything up to and including [sequence]. */
+    @Synchronized
     fun acknowledge(sequence: Long) {
         val acked = state.entries.map {
             if (it.state == STATE_FINISHED && !it.acked && (it.sequence ?: Long.MAX_VALUE) <= sequence) it.copy(acked = true) else it
@@ -133,6 +150,7 @@ class BridgeJournal(private val store: JournalStore) {
 
     companion object {
         const val STATE_CLAIMED = "claimed"
+        const val STATE_CONFIRMING = "confirming"
         const val STATE_STARTED = "started"
         const val STATE_FINISHED = "finished"
         private const val KEEP_ACKED = 50

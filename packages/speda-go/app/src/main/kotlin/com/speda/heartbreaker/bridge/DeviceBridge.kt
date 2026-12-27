@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -62,6 +63,8 @@ class DeviceBridge(
     settings: SettingsStore,
     alarms: PhoneAlarms,
     calls: AgentCalls,
+    inbox: Inbox,
+    confirmations: ConfirmDesk,
 ) {
     private val app = context.applicationContext
     /** Whether SPEDA Go is on screen, which decides if Android lets it open another one. */
@@ -78,6 +81,8 @@ class DeviceBridge(
         DeviceCallTool(calls) { id ->
             (client() ?: throw java.io.IOException("not connected")).recording(id, File(app.cacheDir, "agent_call_$id.mp3"))
         },
+        DeviceNotificationsTool(inbox),
+        DeviceNotificationReplyTool(inbox, confirmations),
     ).associateBy { it.name }
     val executor = BridgeExecutor(journal, tools)
 
@@ -169,6 +174,25 @@ class DeviceBridge(
         if (enabledLocally) runCatching { client()?.let { syncManifest(it) } }
     }
 
+    /** The owner's answer to a message an agent wants to send. The effect is local; only the report needs the network. */
+    suspend fun decide(operationId: String, approved: Boolean) {
+        executor.decide(operationId, approved) ?: return
+        report()
+    }
+
+    /** Put open questions back on screen after a restart, and settle the expired ones. */
+    suspend fun restoreConfirmations() {
+        executor.restoreConfirmations()
+        report()
+    }
+
+    /** Send results now, or leave them to the next pass. Short enough for a broadcast receiver. */
+    private suspend fun report() {
+        if (journal.outbox().isEmpty()) return
+        runCatching { withTimeoutOrNull(REPORT_MS) { client()?.let { executor.flush(it) } } }
+        if (journal.outbox().isNotEmpty()) wake()
+    }
+
     /** One pass: what a push wake and the recovery worker run. */
     suspend fun runPass(waitSeconds: Int = 0) {
         if (!enabledLocally) return
@@ -241,6 +265,7 @@ class DeviceBridge(
         private const val KEY_MANIFEST_HASH = "manifest_hash"
         private const val WAKE_WORK = "device-bridge-wake"
         private const val RECOVERY_WORK = "device-bridge-recovery"
+        private const val REPORT_MS = 6_000L
         const val LONG_POLL_SECONDS = 25
     }
 }

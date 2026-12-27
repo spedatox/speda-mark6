@@ -4,12 +4,12 @@ Status: server side and the SPEDA Go executor implemented (enrollment,
 signed transport, journal, claims, push wake, foreground long-poll, recovery
 worker, the Settings ▸ Connections ▸ This phone switch), Heartbreaker's phone
 settings, the "waiting on phone" presentation on both clients, and the tools
-`device_status`, `device_alarm`, `device_media` and `device_open` (§15).
-Not yet: notification reading and replying (with the on-device confirmation
-they need), per-capability toggles, the cancel frame for claimed commands, and
+`device_status`, `device_alarm`, `device_media`, `device_open`,
+`device_notifications` and `device_notification_reply` with its on-device
+confirmation (§15). Not yet: per-capability toggles, the cancel frame for claimed commands, and
 the live signed-release gate. The tools ran on an Android 16 emulator; nothing
 here has run on a real phone or received a real push.
-Date: 24 December 2026. Wire protocol: §14.
+Date: 27 December 2026. Wire protocol: §14.
 
 ## 1. Problem
 
@@ -221,6 +221,15 @@ On-device confirmation is a high-priority notification with the exact effect
 claim and before journal `started`, so a declined or expired confirmation is
 still a definite no-effect.
 
+As built: a tool that sends as the owner is a `ConfirmedTool`, and the executor
+has no path that runs one without `decide(approve = true)`, which only this app's
+own unexported receiver and page call. The wait is a journal state of its own,
+`confirming`. It does not hold the pass, so other phone tools keep working, and
+it survives a restart: the question is shown again. Swiping it away counts as
+declining. Send needs the phone unlocked. Tapping the notification opens the
+whole message, because Android cuts long text in a notification. No answer is
+`timeout` with code `not_confirmed`, which both clients show as `unanswered`.
+
 Android 10+ blocks starting activities from the background. Tools that need a
 UI (navigation, opening an app) therefore deliver a **tap-to-open
 notification** when the app is not visible, and report
@@ -259,7 +268,7 @@ on both clients:
 
 - **SPEDA Go**: executor, journal, manifest, confirmation notifications,
   Settings → Device bridge (enable, per-capability toggles, package allowlist,
-  confirmation overrides, pending/unknown command list with "mark resolved").
+  pending/unknown command list with "mark resolved").
 - **Heartbreaker**: renders `step_waiting` / `operation_finished` for device
   operations ("waiting on phone", "declined on phone", "result unknown, check
   the phone"). It shows the same Settings → Device bridge controls, reading the
@@ -388,7 +397,7 @@ are integers only: Python and Kotlin print fractions differently.
 ### What the clients show
 
 Room events about a phone command carry `phone`, one of `waiting`,
-`push_failed`, `done`, `declined`, `not_reached`, `withdrawn`, `timed_out`,
+`push_failed`, `done`, `declined`, `unanswered`, `not_reached`, `withdrawn`, `timed_out`,
 `failed`, `unknown` (`phone_state` in `app/services/device_bridge.py`). It is on
 `step_waiting`, `operation_finished` and the related `progress` events. Both
 clients translate it and fall back to the event's own text for a state they do
@@ -402,11 +411,18 @@ Evidence: `packages/heartbreaker/tests/phone-bridge.test.cjs`, `RoomParityTest.k
 | `device_alarm` | `AlarmBook` file is the record; `AlarmManager.setAlarmClock` is re-armed from it at boot, app update, app start and clock or zone changes. Rings through `AlarmService` (a system-exempted foreground service playing on the alarm stream) with a full-screen page; Android 16 mutes grouped notifications, so the sound cannot come from one | the id and the exact moment it is armed for |
 | `device_media` | media key events and the media volume | whether audio was playing afterwards; a key press has no reply |
 | `device_open` | directions, app, link or music search. Opens directly only while SPEDA Go is on screen, otherwise a tap-to-open notification | `delivered`: `opened` or `notification`. `opened` for music search does not mean it is playing |
+| `device_notifications` | `NotificationReader` (a `NotificationListenerService`) reads the current shade. `PhoneInbox` drops every app the owner did not choose before anything else sees it; the choice never leaves the phone. Ongoing notifications and group summaries are skipped, nothing is stored | what is in the shade now, which is not every unread message |
+| `device_notification_reply` | the notification's own `RemoteInput` action, after approval. The id covers the conversation as well as Android's key, so a notification reused for another chat no longer matches | `delivered: handed_to_app`; delivery and reading are not known |
 
 `device_alarm` and `device_open` need the notification permission; the phone's
 settings section asks for it and the manifest reports them as not granted until
 then. An app name must match exactly; otherwise the installed apps are returned
 and the agent chooses. Only http and https links are opened.
+
+The notification tools need Android's notification access and at least one chosen
+app. For an app installed from a file, Android 13+ keeps that switch locked until
+the owner picks "Allow restricted settings" in App info; the settings page says so.
+Android 15+ hides one-time codes from readers like this one.
 
 Known limits: after a reboot, alarms are re-armed only once the phone has been
 unlocked. Do Not Disturb set to total silence also silences these alarms. An

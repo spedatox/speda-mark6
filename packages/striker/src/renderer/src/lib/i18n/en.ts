@@ -374,6 +374,8 @@ const en = {
       system_info: 'Checking system status',
       text_to_speech: 'Generating audio',
       device_call: 'Calling you',
+      device_notifications: "Reading your phone's notifications",
+      device_notification_reply: 'Asking you to approve a reply',
       speech_to_text: 'Transcribing audio',
       send_push_notification: 'Sending a notification',
       web_search: 'Searching the web',

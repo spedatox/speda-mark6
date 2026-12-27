@@ -157,6 +157,33 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- Reads notifications of the apps the owner chose. Only Android can bind it,
+             and only after the owner switches notification access on. -->
+        <service
+            android:name=".bridge.NotificationReader"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <!-- The owner's answer to a message an agent wants to send as them. Not
+             exported, so no other app can approve one. -->
+        <receiver
+            android:name=".bridge.ConfirmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name=".bridge.ConfirmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Heartbreaker" />
         <!-- Only Android's Telecom service can bind this. -->
         <service
             android:name=".bridge.AgentConnectionService"

@@ -81,10 +81,12 @@ def call_speech_scope(operation_id):
 
 
 def phone_state(state, reply):
-    """waiting, done, declined, missed, not_reached, withdrawn, timed_out, unknown or failed."""
+    """waiting, done, declined, unanswered, missed, not_reached, withdrawn, timed_out, unknown or failed."""
     code = reply.get('code')
     if code == 'owner_declined' or reply.get('outcome') == 'declined':
         return 'declined'
+    if code == 'not_confirmed':
+        return 'unanswered'
     if reply.get('outcome') in {'missed', 'busy'}:
         return 'missed'
     if code in {'not_claimed', 'not_dispatched'}:

@@ -40,7 +40,7 @@ DOMAIN_SKILLS = {
     "doormat": ("DoormatProtocolSkill",),
     "protocols": ("LockdownProtocolSkill", "SkyfallProtocolSkill", "HousePartySkill"),
     "device": ("DeviceStatusSkill", "DeviceAlarmSkill", "DeviceMediaSkill", "DeviceOpenSkill",
-        "DeviceCallSkill"),
+        "DeviceCallSkill", "DeviceNotificationsSkill", "DeviceNotificationReplySkill"),
 }
 
 

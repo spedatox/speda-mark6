@@ -23,7 +23,8 @@ from app.schemas.llm import Block, LLMMessage
 from app.services.coordination_budget import digest
 from app.services.device_bridge import BridgeError, DeviceBridge, executor_name, signing_payload
 from app.services.operation_waits import OperationWaits
-from app.skills.device import (CALL_LINES, DeviceAlarmSkill, DeviceCallSkill, DeviceMediaSkill, DeviceOpenSkill,
+from app.skills.device import (CALL_LINES, DeviceAlarmSkill, DeviceCallSkill, DeviceMediaSkill, DeviceNotificationReplySkill,
+    DeviceNotificationsSkill, DeviceOpenSkill,
     DeviceStatusSkill, in_quiet_hours)
 from tests.test_coordination import setup, reply
 
@@ -230,6 +231,16 @@ async def test_a_decline_on_the_phone_is_shown_as_declined(memory):
     assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', 'declined')
 
 
+async def test_an_unanswered_approval_says_nothing_was_sent(memory):
+    t = await start_status(memory)
+    binding = await binding_of(memory)
+    row = await signed(t.bridge, t.phone, 'GET', '/device-bridge/commands')
+    claimed = await t.bridge.claim(row, binding.operation_id)
+    await t.bridge.complete(row, t.phone.envelope(claimed['operation_id'], claimed['fingerprint'],
+        {'status': 'timeout', 'code': 'not_confirmed'}))
+    assert (await phone_states(memory, t.run_id))[-1] == ('operation_finished', 'unanswered')
+
+
 async def test_a_fast_phone_answers_inside_the_inline_wait_without_suspending(memory):
     async def answer(bridge, phone, row):
         # The foreground long-poll: woken by the queue signal, not by sleeping.
@@ -317,6 +328,17 @@ async def test_only_an_unknown_command_can_be_marked_checked(memory):
 async def test_phone_tools_send_only_their_own_arguments(skill, args, sent):
     assert skill().arguments(args) == sent
     assert skill.read_only is False
+
+
+async def test_notification_tools_send_only_their_own_arguments_and_leave_time_to_approve():
+    assert DeviceNotificationsSkill().arguments({'app': 'WhatsApp', 'limit': 5, 'device': 'x'}) == {'app': 'WhatsApp', 'limit': 5}
+    assert DeviceNotificationsSkill.read_only is True
+    reply = DeviceNotificationReplySkill()
+    # Nothing an agent sends can claim the owner already approved.
+    assert reply.arguments({'notification': 'a' * 12, 'message': 'Tamam', 'confirmed': True}) == {
+        'notification': 'a' * 12, 'message': 'Tamam'}
+    assert reply.input_schema['additionalProperties'] is False
+    assert reply.read_only is False and reply.timeout == 600
 
 
 async def test_disabled_bridge_refuses_claims_and_foreign_envelopes(memory):

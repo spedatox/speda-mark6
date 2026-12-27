@@ -411,6 +411,14 @@ data class AppStrings(
         val deviceBridgeChecked: String,
         val deviceBridgeNeedsNotifications: String,
         val deviceBridgeAllowNotifications: String,
+        val inboxOff: String,
+        val inboxRestricted: String,
+        val inboxOpenSettings: String,
+        val inboxAppInfo: String,
+        val inboxChosen: (List<String>) -> String,
+        val inboxNoneChosen: String,
+        val inboxChoose: String,
+        val inboxDone: String,
         val agentCallsOn: String,
         val agentCallsOff: String,
         val agentCallsAllow: String,
@@ -437,6 +445,13 @@ data class AppStrings(
         val openLink: (String) -> String,
         val playMusic: (String) -> String,
         val tapToOpen: String,
+        val confirmChannel: String,
+        val replyTo: (person: String, app: String) -> String,
+        val send: String,
+        val dontSend: String,
+        val notSentTitle: String,
+        val notSentTo: (String) -> String,
+        val notSentHint: String,
     )
 
     data class SettingsAutomations(

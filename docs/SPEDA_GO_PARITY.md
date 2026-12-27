@@ -70,8 +70,9 @@ approvals and separately tracked continuous-voice limitations remain in force.
 
 The device bridge (`docs/architecture/device/BRIDGE_DESIGN.md`) lets agents run
 tools on the owner's phone. Executing them is intentionally phone-only:
-`device_status`, `device_alarm`, `device_media` and `device_open` now, with
-notification reading/replying planned. They are not parity gaps. The shared parts are not phone-only:
+`device_status`, `device_alarm`, `device_media`, `device_open`, `device_call`,
+`device_notifications` and `device_notification_reply`. Which apps' notifications
+agents may read is chosen on the phone and stays there. They are not parity gaps. The shared parts are not phone-only:
 the owner's enable/revoke controls (`/device-bridge/enrollments`) and the
 presentation of a turn waiting on the phone must reach Heartbreaker as well.
 SPEDA Go has its switch under Settings ▸ Connections ▸ This phone; Heartbreaker

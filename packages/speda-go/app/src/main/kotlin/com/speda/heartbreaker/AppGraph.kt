@@ -8,6 +8,8 @@ import com.speda.heartbreaker.bridge.AgentCall
 import com.speda.heartbreaker.bridge.AgentCalls
 import com.speda.heartbreaker.bridge.DeviceBridge
 import com.speda.heartbreaker.bridge.PhoneAlarms
+import com.speda.heartbreaker.bridge.PhoneConfirmations
+import com.speda.heartbreaker.bridge.PhoneInbox
 import com.speda.heartbreaker.data.Downloader
 import com.speda.heartbreaker.data.HealthPoller
 import com.speda.heartbreaker.data.IgorApi
@@ -87,7 +89,9 @@ class AppGraph(context: Context) {
     /** Device bridge — agent tools that run on this phone (docs/architecture/device/BRIDGE_DESIGN.md). */
     val alarms: PhoneAlarms = PhoneAlarms(appContext, settings)
     val calls: AgentCalls = AgentCalls(appContext)
-    val bridge: DeviceBridge = DeviceBridge(appContext, uplink, bridgeClient, settings, alarms, calls)
+    val inbox: PhoneInbox = PhoneInbox(appContext)
+    val confirmations: PhoneConfirmations = PhoneConfirmations(appContext, settings)
+    val bridge: DeviceBridge = DeviceBridge(appContext, uplink, bridgeClient, settings, alarms, calls, inbox, confirmations)
 
     // Outlives the settings page, so leaving it does not hang up a test call.
     private val callScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

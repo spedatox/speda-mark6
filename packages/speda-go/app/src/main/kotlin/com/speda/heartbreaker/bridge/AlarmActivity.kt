@@ -92,7 +92,7 @@ class AlarmActivity : ComponentActivity() {
 
 /** Sized for someone who has just been woken up. */
 @Composable
-private fun Answer(label: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+internal fun Answer(label: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
     Box(Modifier.clip(CircleShape).background(tint.copy(alpha = 0.16f)).clickable(onClick = onClick)
         .widthIn(min = 140.dp).heightIn(min = 72.dp).padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
         HbText(label, style = HbType.read.copy(fontSize = 19.sp), color = tint)

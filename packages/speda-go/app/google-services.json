@@ -1,0 +1,126 @@
+{
+  "project_info": {
+    "project_number": "766256457348",
+    "project_id": "speda-2f6b6",
+    "storage_bucket": "speda-2f6b6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766256457348:android:1001aee367e8df0eb004d1",
+        "android_client_info": {
+          "package_name": "com.speda.heartbreaker"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBr_XifQl5AQmBB16bLdiIBSRP0E2PFn1k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766256457348:android:f86d8d0a6a101a94b004d1",
+        "android_client_info": {
+          "package_name": "com.speda.heartbreaker.debug"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBr_XifQl5AQmBB16bLdiIBSRP0E2PFn1k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766256457348:android:c31836b6e173a067b004d1",
+        "android_client_info": {
+          "package_name": "com.spedatox.speda"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBr_XifQl5AQmBB16bLdiIBSRP0E2PFn1k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766256457348:android:58879ed380e65757b004d1",
+        "android_client_info": {
+          "package_name": "com.spedatox.ultroncore"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBr_XifQl5AQmBB16bLdiIBSRP0E2PFn1k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766256457348-1b4run66s02von92ddi2490305mrpe79.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
