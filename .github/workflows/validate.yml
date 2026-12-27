@@ -126,7 +126,7 @@ jobs:
         run: node scripts/heartbreaker_release.mjs
       - name: Build Heartbreaker
         env:
-          MAIN_VITE_SPEDA_API_BASE: ${{ vars.SPEDA_API_BASE || 'https://speda.spedatox.systems' }}
+          MAIN_VITE_SPEDA_API_BASE: ${{ vars.SPEDA_API_BASE || 'https://speda.spedatox.tech' }}
           VITE_AGENT: speda
         run: npm run heartbreaker:build
       - name: Package the Windows installer

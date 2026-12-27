@@ -117,8 +117,7 @@ function readPersistedConnection(): { apiBase?: string; apiKey?: string } {
   }
 }
 
-/** First non-blank string, left to right — env beats a build-time bake beats
- *  whatever the owner last typed into the connection popup. */
+/** First non-blank string, left to right. */
 function firstNonEmpty(...vals: (string | undefined)[]): string | undefined {
   for (const v of vals) if (v && v.trim()) return v.trim()
   return undefined
@@ -182,12 +181,12 @@ app.whenReady().then(() => {
   // Config IPC — renderer reads API base + key from the main process env.
   // Defaults must match the backend (speda_api_key="dev-key") and the web
   // fallback in App.tsx, otherwise the auth middleware rejects every request 401.
-  // Resolution order: runtime env > value baked at build time (MAIN_VITE_*) >
-  // the connection popup's saved file > localhost default. build-app.ps1 bakes
-  // the server URL + key into the installer for a shipped build; a build that
-  // skipped that step (or `npm run heartbreaker:dev` outside dev, in principle)
-  // falls through to the popup instead of silently pointing at a localhost the
-  // end user's machine will never have.
+  // Resolution order: runtime env > the connection popup's saved file > value
+  // baked at build time (MAIN_VITE_*) > localhost default. The baked value is
+  // only a first-run default: when it outranked the saved one, every restart
+  // and update sent the owner back to whatever address the build was made with.
+  // A build without one falls through to the popup instead of silently pointing
+  // at a localhost the end user's machine will never have.
   ipcMain.handle('get-config', () => {
     const persisted = readPersistedConnection()
     const envBase = process.env.SPEDA_API_BASE
@@ -197,8 +196,8 @@ app.whenReady().then(() => {
     // @ts-ignore
     const bakedKey = import.meta.env.MAIN_VITE_SPEDA_API_KEY as string | undefined
 
-    const resolvedBase = firstNonEmpty(envBase, bakedBase, persisted.apiBase)
-    const resolvedKey = firstNonEmpty(envKey, bakedKey, persisted.apiKey)
+    const resolvedBase = firstNonEmpty(envBase, persisted.apiBase, bakedBase)
+    const resolvedKey = firstNonEmpty(envKey, persisted.apiKey, bakedKey)
 
     return {
       apiBase: resolvedBase ?? 'http://localhost:8000',
