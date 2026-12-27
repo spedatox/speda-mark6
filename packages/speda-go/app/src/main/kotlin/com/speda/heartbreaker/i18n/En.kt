@@ -482,6 +482,8 @@ val En = AppStrings(
         saveFailed = "Could not save — is Igor reachable?",
         recent = "Recent",
         noAnswer = "no answer",
+        snoozeLabel = "LATER BUTTON (optional)",
+        snoozeMinutesLabel = "PAUSE (MIN)",
         defaultDoneLabel = "✅ Done",
     ),
     settingsHealth = AppStrings.SettingsHealth(

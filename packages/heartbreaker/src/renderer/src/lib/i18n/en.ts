@@ -723,6 +723,8 @@ const en = {
     days: 'days',
     answerButtons: 'answer buttons (first should be the expected answer)',
     addButton: '+ button',
+    snoozeButton: 'later button (optional: asks again after the pause)',
+    snoozeMinutes: 'pause (min)',
     saving: 'SAVING…',
     save: 'SAVE',
     cancel: 'CANCEL',

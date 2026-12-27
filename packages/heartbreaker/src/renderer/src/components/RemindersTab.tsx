@@ -254,6 +254,19 @@ export default function RemindersTab({ config }: { config: AppConfig }): React.R
             </div>
           </div>
 
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
+            <div>
+              <span style={label}>{t.remindersTab.snoozeButton}</span>
+              <input style={input} maxLength={40} value={draft.snooze_label ?? ''} placeholder="⏰ Alıcam"
+                onChange={e => setDraft({ ...draft, snooze_label: e.target.value })} />
+            </div>
+            <div>
+              <span style={label}>{t.remindersTab.snoozeMinutes}</span>
+              <input style={input} type="number" min={1} max={1440} value={draft.snooze_minutes ?? 30}
+                onChange={e => setDraft({ ...draft, snooze_minutes: Number(e.target.value) })} />
+            </div>
+          </div>
+
           {error && <div style={{ fontSize: '0.78rem', color: 'var(--hb-danger, #c84a3a)' }}>{error}</div>}
 
           <div style={{ display: 'flex', gap: '0.5rem' }}>

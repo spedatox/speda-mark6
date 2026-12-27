@@ -482,6 +482,8 @@ val Tr = AppStrings(
         saveFailed = "Kaydedilemedi — Igor erişilebilir mi?",
         recent = "Son zamanlarda",
         noAnswer = "yanıt yok",
+        snoozeLabel = "ERTELEME DÜĞMESİ (isteğe bağlı)",
+        snoozeMinutesLabel = "ERTELEME (DK)",
         defaultDoneLabel = "✅ Tamam",
     ),
     settingsHealth = AppStrings.SettingsHealth(

@@ -17,6 +17,9 @@ class ReminderDefinitionIn(BaseModel):
     options:list[ReminderOption|str]=Field(default_factory=list,max_length=6)
     every_minutes:int=Field(default=5,ge=1,le=1440)
     max_asks:int=Field(default=10,ge=1,le=200)
+    # A button that postpones the question instead of answering it; empty means none.
+    snooze_label:str=Field(default='',max_length=40)
+    snooze_minutes:int=Field(default=30,ge=1,le=1440)
     enabled:bool=True
     expected_version:int|None=Field(default=None,ge=0)
 

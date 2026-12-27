@@ -30,6 +30,9 @@ data class ReminderDefinition(
     val options: List<ReminderOption> = emptyList(),
     @SerialName("every_minutes") val everyMinutes: Int = 5,
     @SerialName("max_asks") val maxAsks: Int = 10,
+    /** Postpones the question instead of answering it; empty means no such button. */
+    @SerialName("snooze_label") val snoozeLabel: String = "",
+    @SerialName("snooze_minutes") val snoozeMinutes: Int = 30,
     val enabled: Boolean = true,
     @SerialName("updated_at") val updatedAt: String = "",
 )
@@ -44,13 +47,16 @@ data class ReminderDefinitionBody(
     val options: List<ReminderOption>,
     @SerialName("every_minutes") val everyMinutes: Int,
     @SerialName("max_asks") val maxAsks: Int,
+    @SerialName("snooze_label") val snoozeLabel: String,
+    @SerialName("snooze_minutes") val snoozeMinutes: Int,
     val enabled: Boolean,
 ) {
     companion object {
         fun from(d: ReminderDefinition) = ReminderDefinitionBody(
             text = d.text, agent = d.agent, at = d.at, days = d.days,
             options = d.options, everyMinutes = d.everyMinutes,
-            maxAsks = d.maxAsks, enabled = d.enabled,
+            maxAsks = d.maxAsks, snoozeLabel = d.snoozeLabel,
+            snoozeMinutes = d.snoozeMinutes, enabled = d.enabled,
         )
     }
 }

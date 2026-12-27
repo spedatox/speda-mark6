@@ -210,3 +210,30 @@ async def test_a_plain_reminder_may_still_ask_and_a_stored_question_keeps_the_ow
     await delivery.drain(1)
     assert len([c for c in calls if c[1]=='sendMessage'])==3
     await bits.coordinator.shutdown()
+
+
+async def test_until_is_the_last_day_and_an_asked_reminder_is_not_also_pushed(memory):
+    from datetime import datetime,timedelta
+    from zoneinfo import ZoneInfo
+    from app.models.delivery import Delivery
+    from app.services.delivery import Deliveries
+    bits,service,_=await build(memory)
+    last=(datetime.now(ZoneInfo('Europe/Istanbul'))+timedelta(days=2)).date()
+    spec={'name':'Course','template':'reminder','instruction':'Remind me','until':last.isoformat(),
+        'schedule':{'frequency':'daily','at':'10:00'}}
+    row=await service.create(1,body(spec=spec))
+    end=datetime.fromisoformat(row['expires_at'])
+    assert end.date()==last+timedelta(days=1) and (end.hour,end.minute)==(0,0)
+    await service.sync(1,row['id'])
+    assert row['expires_at'] in str(service.client.flows['native1']['nodes'])
+    with pytest.raises(CoordinationError): await service.create(1,body(request_id='past',spec={**spec,'until':'2020-01-01'}))
+    deliveries=Deliveries(memory.sessions,service.config,bits.coordinator.profiles)
+    async with memory.sessions() as db,db.begin():
+        key=(await db.get(Automation,row['id'])).public_key
+        run=SimpleNamespace(id='run-one',user_id=1,policy={'origin':'n8n','trigger_payload':{'automation_key':key}})
+        assert not await deliveries.asked_instead(db,run)
+        db.add(Delivery(id='d1',user_id=1,dedupe_key='d1',agent_id='sentinel',channel='telegram',payload={'origin_run':'run-one'}))
+        await db.flush()
+        assert await deliveries.asked_instead(db,run)
+        assert not await deliveries.asked_instead(db,SimpleNamespace(id='run-one',user_id=1,policy={'origin':'user','trigger_payload':{}}))
+    await bits.coordinator.shutdown()

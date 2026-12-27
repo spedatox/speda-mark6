@@ -266,6 +266,30 @@ fun RemindersTab(config: AppConfig, graph: AppGraph) {
                     }
                 }
 
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(2f)) {
+                        FieldLabel(t.settingsReminders.snoozeLabel)
+                        GlassField(
+                            value = editing.snoozeLabel,
+                            onValueChange = { draft = editing.copy(snoozeLabel = it.take(40)) },
+                            placeholder = "⏰ Alıcam", singleLine = true,
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        FieldLabel(t.settingsReminders.snoozeMinutesLabel)
+                        GlassField(
+                            value = editing.snoozeMinutes.toString(),
+                            onValueChange = { v ->
+                                draft = editing.copy(
+                                    snoozeMinutes = (v.filter { it.isDigit() }.toIntOrNull() ?: 30).coerceIn(1, 1440),
+                                )
+                            },
+                            placeholder = "30", singleLine = true, mono = true,
+                        )
+                    }
+                }
+
                 if (error.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     HbText(error, style = HbType.readout.copy(fontSize = 12.sp), color = palette.amber)

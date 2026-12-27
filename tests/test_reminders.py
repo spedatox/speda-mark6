@@ -131,3 +131,59 @@ async def test_a_tick_a_moment_early_still_repeats_on_schedule(memory):
     assert not (await reminders.tick(1,'sentinel',now=now+240))['queued']
     assert len((await reminders.tick(1,'sentinel',now=now+300.2))['queued'])==1
     await bits.coordinator.shutdown()
+
+
+async def test_snooze_pauses_restarts_and_uses_the_agents_words_while_answers_keep_working(memory):
+    from types import SimpleNamespace
+    bits,gateway,delivery,calls=await channel(memory)
+    reminders=Reminders(bits.coordinator,delivery); bits.coordinator.reminders=reminders
+    started=[]
+    async def start(owner,agent,body): started.append((agent,body))
+    bits.coordinator.automations=SimpleNamespace(admissions=SimpleNamespace(start=start))
+    await pair(gateway)
+    owner=12345678901
+    async def press(number,sent,index):
+        row=[b for r in sent[2]['reply_markup']['inline_keyboard'] for b in r]
+        async with memory.sessions() as db:
+            from sqlalchemy import select
+            from app.models.delivery import Delivery
+            remote=[d.remote_id for d in await db.scalars(select(Delivery).order_by(Delivery.created_at)) if d.remote_id][sent[3]]
+        return await gateway.receive(1,'sentinel',{'update_id':number,'callback_query':{'id':str(number),'from':{'id':owner},
+            'data':row[index]['callback_data'],'message':{'message_id':int(remote),'chat':{'id':owner,'type':'private'},
+            'text':sent[2]['text'],'reply_markup':sent[2]['reply_markup']}}})
+    def sends(): return [(*c[:3],i) for i,c in enumerate(c for c in calls if c[1]=='sendMessage')]
+    spec={'text':'Did you take it?','options':['taken'],'snooze_label':'later','every_minutes':5,'max_asks':2}
+    await reminders.ask(1,'sentinel','dose',spec); await delivery.drain(1)
+    first=sends()[0]
+    result=await press(30,first,1)
+    assert result['status']=='snoozed' and result['asks']==0
+    edit=[c for c in calls if c[1]=='editMessageText'][-1][2]
+    assert result['again_at'] in edit['text'] and [b['text'] for r in edit['reply_markup']['inline_keyboard'] for b in r]==['taken']
+    agent,body=started[0]
+    assert agent=='sentinel' and body.output_mode=='silent' and body.payload['owner_pressed']=='later'
+    # A redelivered press must not postpone twice.
+    assert not (await press(30,first,1))['accepted'] and len(started)==1
+    cycle=(await reminders.list(1))[0]
+    due=datetime.fromisoformat(cycle['next_ask_at']).timestamp()
+    assert 1700<due-datetime.now(timezone.utc).timestamp()<=1800
+    await reminders.reword(1,'sentinel',cycle['cycle_id'],'Half an hour is up, did you take it?',cycle['version'])
+    assert not (await reminders.tick(1,'sentinel',now=due-120))['queued']
+    for step in (0,300):
+        assert len((await reminders.tick(1,'sentinel',now=due+step))['queued'])==1
+        await delivery.drain(1)
+    assert [s[2]['text'] for s in sends()]==['Did you take it?']+['Half an hour is up, did you take it?']*2
+    # The answer on the postponed copy still closes the question.
+    assert (await press(31,first,0))['answer']=='taken'
+    await bits.coordinator.shutdown()
+
+
+async def test_a_client_that_predates_snoozing_does_not_erase_it(memory):
+    bits,gateway,delivery,calls=await channel(memory)
+    reminders=Reminders(bits.coordinator,delivery)
+    old={'text':'Took it?','agent':'sentinel','options':['taken']}
+    await reminders.save(1,'dose',{**old,'snooze_label':'later','snooze_minutes':20})
+    await reminders.save(1,'dose',{**old,'text':'Did you take it?'})
+    saved=(await reminders.definitions(1))[0]
+    assert (saved['text'],saved['snooze_label'],saved['snooze_minutes'])==('Did you take it?','later',20)
+    with pytest.raises(CoordinationError): await reminders.save(1,'dose',{**old,'snooze_label':'taken'})
+    await bits.coordinator.shutdown()

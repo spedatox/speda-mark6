@@ -2599,7 +2599,11 @@ export interface ReminderDefinition {
   options: ReminderOption[]
   every_minutes: number
   max_asks: number
+  /** Postpones the question instead of answering it; empty means no such button. */
+  snooze_label?: string
+  snooze_minutes?: number
   enabled: boolean
+  version?: number
   updated_at?: string
 }
 export interface ReminderCycleInfo {
@@ -2617,14 +2621,14 @@ export async function saveReminder(
   config: AppConfig,
   def: ReminderDefinition,
 ): Promise<{ status: string; detail?: string }> {
-  const { id, ...body } = def
+  const { id, version, updated_at: _updated, ...body } = def
   const res = await fetch(`${config.apiBase}/reminders/definitions/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: authHeaders(config, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, expected_version: version }),
   })
   if (!res.ok) return { status: 'error', detail: `HTTP ${res.status}` }
-  return await res.json()
+  return { status: 'ok' }
 }
 
 export async function deleteReminder(config: AppConfig, id: string): Promise<void> {

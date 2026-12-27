@@ -625,6 +625,8 @@ const tr: Dict = {
     days: 'günler',
     answerButtons: 'yanıt düğmeleri (ilki beklenen yanıt olmalı)',
     addButton: '+ düğme',
+    snoozeButton: 'erteleme düğmesi (isteğe bağlı, süre dolunca yeniden sorar)',
+    snoozeMinutes: 'erteleme süresi (dk)',
     saving: 'KAYDEDİLİYOR…',
     save: 'KAYDET',
     cancel: 'İPTAL',

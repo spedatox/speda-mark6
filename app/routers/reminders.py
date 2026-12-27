@@ -13,7 +13,9 @@ async def definitions(request:Request,agent:str=''):
 
 @router.put('/reminders/definitions/{identity}')
 async def save(identity:str,request:Request,body:ReminderDefinitionIn):
-    return await request.app.state.reminders.save(1,identity,body.model_dump())
+    # A client that predates snoozing must not erase it by saving without it.
+    unknown={k for k in ('snooze_label','snooze_minutes') if k not in body.model_fields_set}
+    return await request.app.state.reminders.save(1,identity,body.model_dump(exclude=unknown))
 
 
 @router.delete('/reminders/definitions/{identity}')

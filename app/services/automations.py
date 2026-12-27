@@ -3,7 +3,7 @@ import copy
 import asyncio
 import json
 import re
-from datetime import datetime,timedelta,timezone
+from datetime import date,datetime,timedelta,timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
@@ -68,7 +68,7 @@ class Automations:
         spec=copy.deepcopy(raw)
         allowed={'cron','day_flags','domain','every_minutes','expires_at','feed_url','instruction','intent',
             'interval_minutes','kind','label','language','look_for','max_asks','name','options','recipient',
-            'reminder_id','schedule','template','url','voice','webhook_path','duration_days','mail_provider','mail_calendar_create',
+            'snooze_label','snooze_minutes','until','reminder_id','schedule','template','url','voice','webhook_path','duration_days','mail_provider','mail_calendar_create',
             'attention_only','attention_quiet','attention_snoozed_until','attention_shadow','inbox'}
         if set(spec)-allowed: raise CoordinationError('automation_fields','Unsupported automation fields: '+', '.join(sorted(set(spec)-allowed)),422)
         if len(json.dumps(spec,ensure_ascii=False).encode())>16000: raise CoordinationError('automation_size','Automation specification exceeds 16 KiB',422)
@@ -84,6 +84,16 @@ class Automations:
                 spec['expires_at']=(datetime.now(timezone.utc)+timedelta(days=spec['duration_days'])).isoformat()
         if template in templates.SCHEDULE_TEMPLATES: spec['kind']='schedule'
         if template in templates.HOOK_TEMPLATES: spec['kind']='mail_watch' if template=='hook_mail' else 'web_watch'
+        if spec.get('until'):
+            # The last calendar day it may fire, in the owner's timezone.
+            try: last=date.fromisoformat(str(spec['until']))
+            except ValueError: raise CoordinationError('automation_until','until must be a date, YYYY-MM-DD',422)
+            spec['until']=last.isoformat()
+            spec['expires_at']=datetime.combine(last+timedelta(days=1),datetime.min.time(),ZoneInfo(tz)).isoformat()
+        if 'snooze_label' in spec and (not isinstance(spec['snooze_label'],str) or len(spec['snooze_label'])>40):
+            raise CoordinationError('automation_snooze','Use a snooze button label up to 40 characters',422)
+        if 'snooze_minutes' in spec and (type(spec['snooze_minutes']) is not int or not 1<=spec['snooze_minutes']<=1440):
+            raise CoordinationError('automation_snooze','Snooze must be 1 to 1440 minutes',422)
         if spec.get('expires_at'):
             try: expiry=datetime.fromisoformat(str(spec['expires_at']).replace('Z','+00:00'))
             except ValueError: raise CoordinationError('automation_expiry','Expiry must be an ISO timestamp with a timezone offset',422)

@@ -63,8 +63,19 @@ class Deliveries:
             run_id=run_id,dedupe_key=digest(key),channel=channel,payload=payload,status='pending',
             created_at=datetime.utcnow(),updated_at=datetime.utcnow()).on_conflict_do_nothing(index_elements=['user_id','dedupe_key']))
 
+    async def asked_instead(self,db,run):
+        """A reminder automation that asked its question with buttons has already delivered itself."""
+        key=(run.policy.get('trigger_payload') or {}).get('automation_key')
+        if run.policy.get('origin')!='n8n' or not key: return False
+        from app.models.automation import Automation
+        row=await db.scalar(select(Automation).where(Automation.user_id==run.user_id,Automation.public_key==key))
+        if not row or row.spec.get('template')!='reminder': return False
+        return bool(await db.scalar(select(Delivery.id).where(Delivery.user_id==run.user_id,
+            Delivery.payload['origin_run'].as_string()==run.id).limit(1)))
+
     async def enqueue_run(self,db,run,room,step,text):
         if run.policy.get('output_mode')!='push' or step.mode=='consult' or not text.strip(): return
+        if await self.asked_instead(db,run): return
         link=await db.get(TelegramLink,(run.user_id,step.agent_id))
         if not link or not link.chat_id:
             # Explicit fallback only when this agent has no linked bot.

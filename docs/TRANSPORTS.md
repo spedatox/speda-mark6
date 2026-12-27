@@ -42,8 +42,11 @@ stays attached through retries and is available as attributed context. Media
 ingress and live polling are not implemented here.
 
 Reminders have versioned definitions and one open question per stable reminder
-identity. `/reminders/tick` requires both scheduler secrets; it computes due
-times in the owner's timezone. Re-asks reuse exact stored text and options and
+identity. A question may carry a separate snooze button: it postpones the cycle
+(30 minutes by default), restarts its attempts and leaves the real answers
+usable. The owning agent is asked to word the follow-up; the stored text is sent
+if it does not. `/reminders/tick` requires both scheduler secrets; it computes due
+times in the owner's timezone. Re-asks reuse the stored or reworded text and exact options and
 respect explicit attempt/interval limits. Unknown deliveries block later asks,
 including across a day boundary. An answer stops pending sends. Buttons bind
 owner, bot, chat, question version and delivery; stale callbacks cannot answer a

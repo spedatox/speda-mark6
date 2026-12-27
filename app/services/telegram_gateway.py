@@ -177,6 +177,13 @@ class TelegramGateway:
         except CoordinationError as exc:
             await self.settle_button(agent,callback,'This question has changed or closed; it can no longer be answered.',None)
             return {'accepted':False,'status':exc.code}
+        if result.get('status')=='snoozed':
+            # The real answers stay usable during the pause; only the snooze button goes.
+            rows=((callback.get('message') or {}).get('reply_markup') or {}).get('inline_keyboard') or []
+            keep=[kept for row in rows if (kept:=[b for b in row if b.get('callback_data')!=callback.get('data')])]
+            again='\u23f0 '+result['again_at']
+            await self.settle_button(agent,callback,again,f"{self.pressed_label(callback) or ''} {again}".strip(),keep=keep)
+            return {'accepted':True,**result}
         answered=result.get('status')=='answered' and result.get('via')=='telegram'
         await self.settle_button(agent,callback,'Got it' if answered else 'This question was already closed.',
             self.pressed_label(callback) if answered else None)
@@ -191,7 +198,7 @@ class TelegramGateway:
                     return str(button.get('text') or '')[:64] or None
         return None
 
-    async def settle_button(self,agent,callback,toast,answer):
+    async def settle_button(self,agent,callback,toast,answer,keep=()):
         """Stop the spinner, then take the buttons off so the question reads as answered."""
         try:
             await self.deliveries.telegram(agent,'answerCallbackQuery',{'callback_query_id':callback['id'],'text':toast[:200]})
@@ -204,10 +211,11 @@ class TelegramGateway:
         try:
             if answer and isinstance(text,str) and text and len(text)+len(answer)<4000:
                 await self.deliveries.telegram(agent,'editMessageText',{'chat_id':chat,'message_id':identity,
-                    'text':f'{text}\n\n→ {answer}','entities':message.get('entities') or []})
+                    'text':f'{text}\n\n→ {answer}','entities':message.get('entities') or [],
+                    **({'reply_markup':{'inline_keyboard':list(keep)}} if keep else {})})
             else:
                 await self.deliveries.telegram(agent,'editMessageReplyMarkup',{'chat_id':chat,'message_id':identity,
-                    'reply_markup':{'inline_keyboard':[]}})
+                    'reply_markup':{'inline_keyboard':list(keep)}})
         except (ProviderError,TimeoutError):
             pass  # Too old to edit (48h) or already edited: the toast already told the owner.
 

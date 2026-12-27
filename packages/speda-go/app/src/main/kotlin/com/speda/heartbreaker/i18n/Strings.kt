@@ -611,6 +611,8 @@ data class AppStrings(
         val saveFailed: String,
         val recent: String,
         val noAnswer: String,
+        val snoozeLabel: String,
+        val snoozeMinutesLabel: String,
         val defaultDoneLabel: String,
     )
 

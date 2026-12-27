@@ -237,6 +237,10 @@ def _ask_intent(spec: dict, body: str, is_en: bool = False) -> str:
     asks = int(spec.get("max_asks") or 10)
     rid = spec.get("reminder_id") or _slug(spec.get("name") or "", "owner_ask")
     rendered = ", ".join(f"'{o}'" for o in options)
+    snooze = ""
+    if spec.get("snooze_label"):
+        snooze = (f",\n  snooze_label='{spec['snooze_label']}', "
+                  f"snooze_minutes={int(spec.get('snooze_minutes') or 30)}")
 
     if is_en:
         return (
@@ -244,7 +248,7 @@ def _ask_intent(spec: dict, body: str, is_en: bool = False) -> str:
             "THEN — and this is critical — send your message using the `reminders` tool:\n"
             f"  action='ask', reminder_id='{rid}', text=<your message>,\n"
             f"  options=[{rendered}],\n"
-            f"  every_minutes={every}, max_asks={asks}\n\n"
+            f"  every_minutes={every}, max_asks={asks}{snooze}\n\n"
             "This tool sends the message with buttons and RE-ASKS every "
             f"{every} minutes until the owner answers. Do NOT call send_telegram_message "
             "and do NOT write the message as a plain reply — this tool is the only "
@@ -256,7 +260,7 @@ def _ask_intent(spec: dict, body: str, is_en: bool = False) -> str:
         "SONRA — ve bu kritik — yazdığın mesajı `reminders` aracıyla gönder:\n"
         f"  action='ask', reminder_id='{rid}', text=<yazdığın mesaj>,\n"
         f"  options=[{rendered}],\n"
-        f"  every_minutes={every}, max_asks={asks}\n\n"
+        f"  every_minutes={every}, max_asks={asks}{snooze}\n\n"
         "Bu araç mesajı butonlarla gönderir ve owner cevaplayana kadar "
         f"{every} dakikada bir TEKRAR sorar. send_telegram_message ÇAĞIRMA ve "
         "mesajı sadece cevap olarak yazma — tek gönderim yolu bu araçtır. "
