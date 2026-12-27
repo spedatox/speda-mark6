@@ -145,16 +145,19 @@ export function splitSentences(text: string): { sentences: string[]; rest: strin
       if (isNumericBefore(text, i)) continue               // 3. madde
     }
 
-    // Absorb a run of terminators and any closing punctuation ("?!", "…\"").
+    // Absorb a run of terminators and any closing punctuation ("?!", "…\""),
+    // stopping at a line break: what follows one belongs to the next line.
     let end = i
-    while (end + 1 < text.length && (TERMINATORS.has(text[end + 1]) || /["')\]»]/.test(text[end + 1]))) {
+    while (text[end] !== '\n' && end + 1 < text.length && (TERMINATORS.has(text[end + 1]) || /["')\]»]/.test(text[end + 1]))) {
       end++
     }
 
-    // A boundary needs whitespace (or the end of the buffer) after it —
+    // A line break always ends an utterance; without that a whole list travels
+    // as one request, and one failure silences all of it. Any other boundary
+    // needs whitespace (or the end of the buffer) after it —
     // otherwise it is inside a token: a URL, a filename, a version number.
     const next = text[end + 1]
-    if (next !== undefined && !/\s/.test(next)) continue
+    if (text[end] !== '\n' && next !== undefined && !/\s/.test(next)) continue
 
     const piece = text.slice(start, end + 1).trim()
     if (piece) sentences.push(piece)
@@ -172,7 +175,7 @@ export async function synthesize(
   text: string,
   opts: { agentId?: string; voice?: string; locale?: string; signal?: AbortSignal } = {},
 ): Promise<ArrayBuffer | null> {
-  const res = await fetch(`${config.apiBase}/voice/speak`, {
+  const request = () => fetch(`${config.apiBase}/voice/speak`, {
     method: 'POST',
     headers: authHeaders(config, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({
@@ -183,9 +186,20 @@ export async function synthesize(
     }),
     signal: opts.signal,
   })
-  // 503 means voice is unconfigured or Azure refused. One silent sentence is a
-  // far better failure than a dead turn, so this reports nothing and moves on.
-  if (!res.ok) return null
+  // A dropped connection or a server hiccup gets one more try, so it does not
+  // cost the owner a sentence. Asking again is safe: the server returns the
+  // recording it already made and never repeats an uncertain paid request.
+  let res = await request().catch(() => null)
+  if (!opts.signal?.aborted && (!res || res.status >= 500)) {
+    await new Promise(resolve => window.setTimeout(resolve, 1000))
+    if (opts.signal?.aborted) return null
+    res = await request()
+  }
+  // Still refused: one silent sentence is a better failure than a dead turn.
+  if (!res?.ok) {
+    console.warn('A sentence could not be spoken', res?.status)
+    return null
+  }
   return res.arrayBuffer()
 }
 
@@ -792,15 +806,19 @@ export class VoiceSession {
         if (t.startsWith('```')) this.inFence = false
         continue
       }
-      if (t.startsWith('```')) { this.inFence = true; continue }
+      // A fence closed on its own line opens nothing.
+      if (t.startsWith('```')) { this.inFence = !t.slice(3).includes('```'); continue }
       if (this.inMath) {
         if (t.includes('$$') || t.includes('\\]')) this.inMath = false
         continue
       }
       if (t.startsWith('$$') || t.startsWith('\\[')) {
-        // A one-line `$$x$$` opens and closes at once.
-        const closed = t.length > 2 && (t.endsWith('$$') || t.endsWith('\\]'))
-        this.inMath = !closed
+        // A one-line `$$x$$` opens and closes at once, and whatever follows it on
+        // the line is prose. Missing that would silence the rest of the reply.
+        const close = t.indexOf(t.startsWith('$$') ? '$$' : '\\]', 2)
+        this.inMath = close === -1
+        const after = close === -1 ? '' : t.slice(close + 2)
+        if (/[\p{L}\d]/u.test(after)) out += inlineMath(after) + '\n'
         continue
       }
       if (isTableRow(t)) continue

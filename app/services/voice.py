@@ -3,18 +3,28 @@ import asyncio
 import copy
 import io
 import json
+import logging
 import math
 import re
 import wave
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import quote
+from weakref import WeakValueDictionary
 from sqlalchemy import select,update
 from app.models.voice import VoicePreference,SpeechAttempt
 from app.models.user import User
 from app.services.speech_text import prepare_for_speech,build_ssml,parse_voice_ref,MAX_CHARS
 from app.services.coordination_budget import CoordinationError,digest
 from app.services.remote_tools import request_bytes
+from app.schemas.llm import ProviderError
+
+logger=logging.getLogger(__name__)
+
+# Waits before asking again after a refusal that is known to have produced nothing.
+REFUSAL_WAITS=(1,2,4)
+# How long a sentence waits for a paid-call slot while other agents hold them all.
+SLOT_WAIT_SECONDS=20
 
 DEFAULT_VOICES={
     'speda':'pNInz6obpgDQGcFmaJgB','ultron':'TxGEqnHWrfWFTfGW9XjX','optimus':'AZnzlk1XvdvUeBnXmlld',
@@ -24,9 +34,14 @@ TUNING={'stability','similarity_boost','style','speed','use_speaker_boost'}
 OPENAI_VOICES={'alloy','ash','ballad','cedar','coral','echo','fable','marin','nova','onyx','sage','shimmer','verse'}
 
 
+class SpeechRefused(CoordinationError):
+    """The provider definitely produced nothing, so the sentence may be asked for again."""
+
+
 class Voice:
     def __init__(self,sessions,profiles,budget,config,client=None):
         self.sessions,self.profiles,self.budget,self.config,self.client=sessions,profiles,budget,config,client
+        self.speaking=WeakValueDictionary()
 
     def providers(self):
         return [provider for provider,key in [('azure',self.config.azure_speech_key),('openai',self.config.openai_api_key),('elevenlabs',self.config.elevenlabs_api_key)] if key]
@@ -107,7 +122,16 @@ class Voice:
             row.settings=settings; row.version+=1
         return next(a for a in (await self.agents(owner))['agents'] if a['agent_id']==aid)
 
-    async def execute(self,owner,request_hash,request_id,route,units,operation):
+    async def reserve(self,owner,route,units,purpose):
+        """Wait briefly for a slot: a busy moment must not cost the owner a sentence."""
+        deadline=asyncio.get_running_loop().time()+SLOT_WAIT_SECONDS
+        while True:
+            try: return await self.budget.reserve_external(owner,route,units,purpose)
+            except CoordinationError as exc:
+                if exc.code!='global_concurrency' or asyncio.get_running_loop().time()>=deadline: raise
+            await asyncio.sleep(.5)
+
+    async def execute(self,owner,request_hash,request_id,route,units,operation,usable=lambda result:True):
         identity=request_id or request_hash
         async with self.sessions() as db,db.begin():
             await db.execute(update(User).where(User.id==owner).values(name=User.name))
@@ -117,13 +141,17 @@ class Voice:
                 prior=await db.scalar(select(SpeechAttempt).where(SpeechAttempt.user_id==owner,SpeechAttempt.request_hash==request_hash,
                     SpeechAttempt.status.in_(['started','unknown','complete','admitted'])).limit(1))
             if prior:
-                if prior.status=='complete': return prior.result
-                if prior.status=='rejected' and not prior.budget_id: prior.status='admitted'
+                identity=prior.request_id
+                if prior.status=='complete' and usable(prior.result): return prior.result
+                # A finished recording whose file was cleaned up is a known
+                # outcome: making it again is a new request, not a blind replay.
+                if prior.status=='complete' or (prior.status=='rejected' and not prior.budget_id):
+                    prior.status='admitted'; prior.budget_id=None; prior.result={}
                 else: raise CoordinationError('speech_held','Speech attempt is '+prior.status+'; no paid request was replayed')
             else: db.add(SpeechAttempt(user_id=owner,request_id=identity,request_hash=request_hash,status='admitted'))
         budget_id=None
         try:
-            budget_id=await self.budget.reserve_external(owner,route,units,'speech:'+identity[:64])
+            budget_id=await self.reserve(owner,route,units,'speech:'+identity[:64])
             async with self.sessions() as db,db.begin():
                 await db.execute(update(SpeechAttempt).where(SpeechAttempt.user_id==owner,SpeechAttempt.request_id==identity).values(status='started',budget_id=budget_id))
             result=await operation()
@@ -132,11 +160,15 @@ class Voice:
             await self.budget.finish(budget_id,'complete')
             return result
         except BaseException as exc:
+            refused=isinstance(exc,SpeechRefused) or getattr(exc,'code',None)=='remote_not_dispatched'
+            logger.warning('speech_attempt_failed',extra={'route':route,'refused':refused,
+                'error_type':type(exc).__name__,'error_code':getattr(exc,'code',None),'error':str(exc)[:300]})
             async def settle():
                 async with self.sessions() as db,db.begin():
                     await db.execute(update(SpeechAttempt).where(SpeechAttempt.user_id==owner,SpeechAttempt.request_id==identity,
-                        SpeechAttempt.status!='complete').values(status='unknown' if budget_id else 'rejected'))
-                if budget_id: await self.budget.finish(budget_id,'unknown')
+                        SpeechAttempt.status!='complete').values(
+                            **({'status':'unknown'} if budget_id and not refused else {'status':'rejected','budget_id':None})))
+                if budget_id: await self.budget.finish(budget_id,'rejected' if refused else 'unknown')
             await asyncio.shield(settle())
             raise
 
@@ -176,16 +208,27 @@ class Voice:
             speech_input['scope']=cache_scope
         fingerprint=digest(speech_input)
         async def generate():
-            status,audio=await request_bytes('POST',url,maximum=12*1024*1024,timeout=45,**kwargs)
+            for wait in (*REFUSAL_WAITS,None):
+                try: status,audio=await request_bytes('POST',url,maximum=12*1024*1024,timeout=45,**kwargs)
+                except ProviderError as exc:
+                    if exc.code!='remote_not_dispatched' or wait is None: raise
+                else:
+                    if status!=429 or wait is None: break
+                await asyncio.sleep(wait)
+            if 400<=status<500: raise SpeechRefused('voice_refused',f'Speech provider refused the request ({status})',503)
             if status>=300 or not audio or not (audio.startswith(b'ID3') or (len(audio)>1 and audio[0]==255 and audio[1]&224==224)):
                 raise CoordinationError('voice_response','Speech provider did not return verifiable MP3 audio',503)
             folder=Path(self.config.temp_outputs_dir); folder.mkdir(parents=True,exist_ok=True)
             path=folder/(uuid4().hex+'.mp3')
             await asyncio.to_thread(path.write_bytes,audio)
             return {'path':str(path.resolve()),'content_type':'audio/mpeg','voice':resolved['voice'],'spoken_text':spoken}
-        result=await self.execute(owner,fingerprint,body.request_id,'speech:tts:'+p+':'+m,units,generate)
-        path=Path(result['path'])
-        if not path.is_relative_to(Path(self.config.temp_outputs_dir).resolve()) or not path.is_file():
+        def present(result):
+            path=Path(result['path'])
+            return path.is_relative_to(Path(self.config.temp_outputs_dir).resolve()) and path.is_file()
+        # The same sentence asked for twice at once waits for the first recording.
+        async with self.speaking.setdefault((owner,fingerprint),asyncio.Lock()):
+            result=await self.execute(owner,fingerprint,body.request_id,'speech:tts:'+p+':'+m,units,generate,usable=present)
+        if not present(result):
             raise CoordinationError('speech_result_missing','The recorded audio artifact is unavailable; no paid request was replayed',409)
         return result
 

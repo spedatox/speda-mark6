@@ -7,7 +7,7 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 
-function harness() {
+function harness(respond = () => ({ ok: true, status: 200 })) {
   const contexts = [], sockets = [], requests = [], timers = new Map()
   let timerId = 0
   class Buffer {
@@ -46,9 +46,9 @@ function harness() {
   }).outputText
   vm.runInNewContext(source, {
     exports, require: () => ({ authHeaders: () => ({}) }),
-    window: { AudioContext: Context, setTimeout: callback => { timers.set(++timerId, callback); return timerId }, clearTimeout: id => timers.delete(id) },
-    WebSocket: Socket, ArrayBuffer, Uint8Array, Float32Array, DataView, AbortController,
-    fetch: async (_url, options) => { requests.push(JSON.parse(options.body)); return { ok: true, arrayBuffer: async () => new ArrayBuffer(2) } },
+    window: { AudioContext: Context, setTimeout: (callback, ms) => { timers.set(++timerId, callback); if (ms === 1000) setImmediate(callback); return timerId }, clearTimeout: id => timers.delete(id) },
+    WebSocket: Socket, ArrayBuffer, Uint8Array, Float32Array, DataView, AbortController, console: { warn() {} },
+    fetch: async (_url, options) => { requests.push(JSON.parse(options.body)); return { ...respond(requests.length), arrayBuffer: async () => new ArrayBuffer(2) } },
   })
   return { VoiceSession: exports.VoiceSession, contexts, sockets, requests, timers }
 }
@@ -136,4 +136,31 @@ test('audio that finishes before the text stream ends becomes replayable on fini
   assert.ok(recording)
   assert.equal(state, 'idle')
   live.stop()
+})
+
+async function spoken(text, respond) {
+  const h = harness(respond)
+  const live = new h.VoiceSession(config)
+  h.sockets[0].message({ type: 'unsupported' })
+  live.feed(text)
+  live.finish()
+  for (let i = 0; i < 5; i++) await tick()
+  live.stop()
+  return h.requests.map(request => request.text)
+}
+
+test('every line of a list is spoken as its own utterance', async () => {
+  assert.deepEqual(await spoken('Heading\n\n- First point.\n- Second point.\n- "Quoted" point 3.\nLast. Done'),
+    ['Heading', 'First point.', 'Second point.', '"Quoted" point 3.', 'Last.', 'Done'])
+})
+
+test('a one-line formula or fence never silences the text after it', async () => {
+  assert.deepEqual(await spoken('$$x^2$$ is the area.\nNext line.\n```code```\nStill speaking.\n$$\ny\n$$\nThe end.'),
+    ['is the area.', 'Next line.', 'Still speaking.', 'The end.'])
+})
+
+test('a server hiccup costs one retry, not the sentence', async () => {
+  assert.deepEqual(await spoken('Only sentence.', n => n === 1 ? { ok: false, status: 503 } : { ok: true, status: 200 }),
+    ['Only sentence.', 'Only sentence.'])
+  assert.deepEqual(await spoken('Held sentence.', () => ({ ok: false, status: 409 })), ['Held sentence.'])
 })

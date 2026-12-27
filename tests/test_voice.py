@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import wave
+from pathlib import Path
 import pytest
 from sqlalchemy import select,func
 from app.models.voice import SpeechAttempt
@@ -70,6 +71,57 @@ async def test_unknown_speech_not_replayed_even_with_new_request_id(memory,tmp_p
     async with memory.sessions() as db:
         assert (await db.scalar(select(GlobalCall))).status=='unknown'
         assert (await db.scalar(select(SpeechAttempt))).status=='unknown'
+    await bits.coordinator.shutdown()
+
+
+async def test_refused_sentence_is_asked_again_and_never_held(memory,tmp_path,monkeypatch):
+    bits,voice,budget=await service(memory,tmp_path); await enable(budget)
+    monkeypatch.setattr('app.services.voice.REFUSAL_WAITS',(0,0))
+    answers=[(429,b''),(200,b'ID3first')]
+    async def transport(*args,**kwargs): return answers.pop(0)
+    monkeypatch.setattr('app.services.voice.request_bytes',transport)
+    body=SpeakRequest(text='Very doable.',voice='openai:gpt-4o-mini-tts:nova')
+    assert Path((await voice.speak(1,body))['path']).read_bytes()==b'ID3first'
+    later=SpeakRequest(text='In other words, a pass.',voice='openai:gpt-4o-mini-tts:nova')
+    answers[:]=[(429,b'')]*3+[(200,b'ID3second')]
+    with pytest.raises(CoordinationError,match='refused'): await voice.speak(1,later)
+    async with memory.sessions() as db:
+        assert sorted(await db.scalars(select(GlobalCall.status)))==['complete','rejected']
+    assert Path((await voice.speak(1,later))['path']).read_bytes()==b'ID3second'
+    await bits.coordinator.shutdown()
+
+
+async def test_repeated_sentence_is_spoken_after_its_old_audio_was_cleaned_up(memory,tmp_path,monkeypatch):
+    bits,voice,budget=await service(memory,tmp_path); await enable(budget)
+    calls=0
+    async def transport(*args,**kwargs):
+        nonlocal calls
+        calls+=1; await asyncio.sleep(.01)
+        return 200,b'ID3audio'
+    monkeypatch.setattr('app.services.voice.request_bytes',transport)
+    body=SpeakRequest(text='Afternoon, sir.',voice='openai:gpt-4o-mini-tts:nova')
+    first,twin=await asyncio.gather(voice.speak(1,body),voice.speak(1,body))
+    assert first==twin and calls==1
+    Path(first['path']).unlink()
+    again=await voice.speak(1,body.model_copy(update={'request_id':'later-turn'}))
+    assert calls==2 and Path(again['path']).is_file()
+    assert await voice.speak(1,body)==again and calls==2
+    await bits.coordinator.shutdown()
+
+
+async def test_sentence_waits_for_a_busy_paid_slot(memory,tmp_path,monkeypatch):
+    bits,voice,budget=await service(memory,tmp_path); await enable(budget)
+    async def transport(*args,**kwargs): return 200,b'ID3audio'
+    monkeypatch.setattr('app.services.voice.request_bytes',transport)
+    real,tries=budget.reserve_external,0
+    async def busy(*args):
+        nonlocal tries
+        tries+=1
+        if tries==1: raise CoordinationError('global_concurrency','Paid call slots are occupied')
+        return await real(*args)
+    monkeypatch.setattr(budget,'reserve_external',busy)
+    await voice.speak(1,SpeakRequest(text='Hello owner',voice='openai:gpt-4o-mini-tts:nova'))
+    assert tries==2
     await bits.coordinator.shutdown()
 
 

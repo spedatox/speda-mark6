@@ -92,18 +92,21 @@ fun splitSentences(text: String): Utterances {
             if (isNumericBefore(text, i)) { i++; continue }         // 3. madde
         }
 
-        // Absorb a run of terminators and any closing punctuation ("?!", "…\"").
+        // Absorb a run of terminators and any closing punctuation ("?!", "…\""),
+        // stopping at a line break: what follows one belongs to the next line.
         var end = i
-        while (end + 1 < text.length &&
+        while (text[end] != '\n' && end + 1 < text.length &&
             (text[end + 1] in TERMINATORS || text[end + 1] in "\"')]»")
         ) {
             end++
         }
 
-        // A boundary needs whitespace (or the end of the buffer) after it —
+        // A line break always ends an utterance; without that a whole list
+        // travels as one request, and one failure silences all of it. Any other
+        // boundary needs whitespace (or the end of the buffer) after it —
         // otherwise it is inside a token: a URL, a filename, a version number.
         val after = text.getOrNull(end + 1)
-        if (after != null && !after.isWhitespace()) { i++; continue }
+        if (text[end] != '\n' && after != null && !after.isWhitespace()) { i++; continue }
 
         val piece = text.substring(start, end + 1).trim()
         if (piece.isNotEmpty()) sentences.add(piece)
@@ -217,15 +220,20 @@ class SpeakableFilter {
                 if (t.startsWith("```")) inFence = false
                 continue
             }
-            if (t.startsWith("```")) { inFence = true; continue }
+            // A fence closed on its own line opens nothing.
+            if (t.startsWith("```")) { inFence = !t.drop(3).contains("```"); continue }
             if (inMath) {
                 if (t.contains("$$") || t.contains("""\]""")) inMath = false
                 continue
             }
             if (t.startsWith("$$") || t.startsWith("""\[""")) {
-                // A one-line `$$x$$` opens and closes at once.
-                val closed = t.length > 2 && (t.endsWith("$$") || t.endsWith("""\]"""))
-                inMath = !closed
+                // A one-line `$$x$$` opens and closes at once, and whatever follows
+                // it on the line is prose. Missing that would silence the rest of
+                // the reply.
+                val close = t.indexOf(if (t.startsWith("$$")) "$$" else """\]""", 2)
+                inMath = close == -1
+                val after = if (close == -1) "" else t.substring(close + 2)
+                if (after.any { it.isLetterOrDigit() }) out.append(inlineMath(after)).append('\n')
                 continue
             }
             if (isTableRow(t)) continue

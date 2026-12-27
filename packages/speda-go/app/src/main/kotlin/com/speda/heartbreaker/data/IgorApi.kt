@@ -24,6 +24,7 @@ import com.speda.heartbreaker.i18n.AppStrings
 import com.speda.heartbreaker.i18n.Tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
@@ -54,6 +55,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * The backend transport — a Kotlin port of lib/api.ts. Streaming (chat/attach)
@@ -67,6 +69,14 @@ class IgorApi(
     private val streamClient: OkHttpClient,
     private val restClient: OkHttpClient,
 ) {
+    /** The server prepares the text and records it before answering, which takes
+     *  longer than an ordinary call. With the ordinary limit, slow sentences were
+     *  recorded on the server and silently dropped here. */
+    private val speechClient = restClient.newBuilder()
+        .readTimeout(90, TimeUnit.SECONDS)
+        .callTimeout(100, TimeUnit.SECONDS)
+        .build()
+
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
@@ -1645,6 +1655,10 @@ class IgorApi(
      * Null on failure, deliberately quiet. The backend answers 503 when voice is
      * unconfigured or the engine refused, and one silent sentence is a far better
      * outcome than a dead turn — the reply is on screen either way.
+     *
+     * A dropped connection or a server hiccup gets one more try first. Asking
+     * again is safe: the server returns the recording it already made and never
+     * repeats an uncertain paid request.
      */
     suspend fun speak(
         config: AppConfig,
@@ -1663,9 +1677,20 @@ class IgorApi(
                 .header("X-API-Key", config.apiKey)
                 .post(body.toString().toRequestBody(jsonMedia))
                 .build()
-            restClient.newCall(request).execute().use { res ->
-                if (!res.isSuccessful) null else res.body?.bytes()
+            var audio: ByteArray? = null
+            for (attempt in 0..1) {
+                if (attempt > 0) delay(1000)
+                val status = try {
+                    speechClient.newCall(request).execute().use { res ->
+                        if (res.isSuccessful) audio = res.body?.bytes()
+                        res.code
+                    }
+                } catch (e: IOException) {
+                    null
+                }
+                if (status != null && status < 500) break
             }
+            audio
         }.getOrNull()
     }
 
