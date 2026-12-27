@@ -33,8 +33,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import * as maplibregl from 'maplibre-gl'
-import 'maplibre-gl/dist/maplibre-gl.css'
+import * as maplibregl from '../lib/maplibre'
 import { looksIncomplete } from '../lib/partialJson'
 import { useChatContext } from '../store/chat'
 import { Skeleton, SkeletonText } from './Skeleton'
