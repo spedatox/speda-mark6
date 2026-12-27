@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.Tone
 
 /**
@@ -34,7 +35,8 @@ import com.speda.heartbreaker.designsystem.theme.Tone
  *   [Finish.Flat]   solid accent. Dense lists and small chips.
  *   [Finish.Glass]  accent body, sheen down the top-left, specular bloom and a
  *                   lit rim. Use at 28.dp and up — below that the bloom eats
- *                   the geometry.
+ *                   the geometry. Stark's material: every other theme gets the
+ *                   solid mark instead.
  *   [Finish.Etched] hairline outline, for already-lit surfaces.
  *
  * Agents with no art (warroom) draw nothing; callers should test
@@ -77,8 +79,10 @@ fun AgentMark(
                 addPath(path)
                 transform(Matrix().apply { scale(k, k) })
             }
-            when (finish) {
-                Finish.Flat -> drawPath(scaled, color)
+            val solid = finish == Finish.Glass && !Look.stark
+            when (if (solid) Finish.Flat else finish) {
+                // Modern's ground is the agent's own colour, so its mark is white there.
+                Finish.Flat -> drawPath(scaled, if (solid && Look.id == "modern") Tone.white else color)
                 // Only the outer half of the stroke is kept, so the seams where a
                 // mark's own shapes overlap never show.
                 Finish.Etched -> clipPath(scaled, ClipOp.Difference) {

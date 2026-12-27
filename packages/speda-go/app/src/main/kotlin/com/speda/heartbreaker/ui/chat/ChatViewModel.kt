@@ -590,7 +590,7 @@ class ChatViewModel(
     /**
      * [onUnsent] is for composer sends: when the backend refuses the turn
      * before accepting it (no `start`), nothing was stored, so the local pair is
-     * dropped, the reason shown above the composer, and the draft handed back.
+     * dropped, the reason shown at the end of the conversation, and the draft handed back.
      */
     fun send(text: String, opts: IgorApi.StreamOpts = IgorApi.StreamOpts(), onUnsent: (() -> Unit)? = null): Boolean {
         val cfg = state.value.config ?: return false

@@ -10,7 +10,8 @@
  *   flat   — solid `currentColor`. Use inside buttons and dense lists where the
  *            surrounding text colour should carry the mark.
  *   glass  — the .hb-holo treatment: accent body, sheen down the top-left,
- *            specular bloom, lit rim, accent glow. Use at 24px and up.
+ *            specular bloom, lit rim, accent glow. Use at 24px and up. This is
+ *            Stark's material: looks.css strips it to the solid mark in the others.
  *   etched — hairline outline only. Use on top of an already-lit surface.
  *
  * Agents with no art (warroom) fall back to a monogram in the same box,
@@ -115,7 +116,7 @@ export default function AgentMark({
                         floodColor={accent} floodOpacity={0.45} />
         </filter>
       </defs>
-      <g filter={`url(#${uid}-lift)`}>
+      <g className="agent-mark-glass" filter={`url(#${uid}-lift)`}>
         <path d={d} fill={accent} fillOpacity={0.92} fillRule={fillRule} />
         <g clipPath={`url(#${uid}-clip)`}>
           <rect width="100" height="100" fill={`url(#${uid}-sheen)`} />

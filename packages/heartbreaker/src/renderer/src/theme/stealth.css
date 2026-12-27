@@ -8,9 +8,9 @@
 
 /* ── The outline ─────────────────────────────────────────────────────────── */
 .hb-edge { display: none; }
-[data-theme='stealth'] .hb-edge { display: block; position: fixed; z-index: 0; left: max(47vw + 190px, 100vw - 98vh); top: 50%; translate: 0 -50%; width: 118vh; height: 118vh; pointer-events: none; opacity: 0.2; transition: opacity 0.9s ease; }
+[data-theme='stealth'] .hb-edge { display: block; position: fixed; z-index: 0; left: calc(50vw + var(--sidebar-width) / 2 + 430px); top: 50%; translate: 0 -50%; width: 118vh; height: 118vh; pointer-events: none; opacity: 0.2; transition: opacity 0.9s ease, left 0.9s ease; }
 [data-theme='stealth'] .hb-edge .agent-mark-edge { stroke-opacity: 0.85; stroke-width: 0.36; }
-[data-theme='stealth']:has(.hb-welcome):not(:has(.hb-away)) .hb-edge { opacity: 1; }
+[data-theme='stealth']:has(.hb-welcome):not(:has(.hb-away)) .hb-edge { left: max(47vw + 190px, 100vw - 98vh); opacity: 1; }
 
 /* ── The sidebar: a list on black ────────────────────────────────────────── */
 [data-theme='stealth'] body aside.hb-island:not(.hb-telemetry) { margin: 0 !important; background: none !important; border: 0; border-right: 1px solid var(--st-rule); border-radius: 0 !important; }
@@ -54,9 +54,12 @@
 [data-theme='stealth'] .hb-welcome-greeting { min-height: 0 !important; font-size: 1.9rem !important; font-weight: 500 !important; letter-spacing: 0.02em !important; line-height: 1.25; }
 [data-theme='stealth'] .hb-welcome-remark { max-width: 34rem !important; margin-top: 0.3rem !important; font-size: 1.05rem !important; letter-spacing: 0 !important; }
 
+[data-theme='stealth'] .hb-column:has(.hb-welcome) .hb-notice { margin: 0 var(--st-left) 8px; }
+
 /* ── The composer ────────────────────────────────────────────────────────── */
 [data-theme='stealth'] .hb-composer { padding: 0.5rem var(--st-left) 0.875rem !important; }
-[data-theme='stealth'] .hb-composer > div { margin: 0 !important; }
+/* On the welcome screen it hangs from the name's edge; in a conversation it is centred under it. */
+[data-theme='stealth'] .hb-column:has(.hb-welcome) .hb-composer > div { margin: 0 !important; }
 [data-theme='stealth'] body .hb-composer .hb-holo { border-radius: var(--r-card) !important; background: var(--hb-void) !important; border-color: rgba(var(--tone-white-rgb), 0.22) !important; }
 [data-theme='stealth'] body .hb-composer .hb-holo:focus-within { border-color: var(--hb-cyan) !important; }
 [data-theme='stealth'] .hb-composer .hb-tools { border-top: 0 !important; }
@@ -66,9 +69,8 @@
 [data-theme='stealth'] body .hb-composer .hb-send:not(:disabled) { background: var(--hb-cyan) !important; color: var(--tone-black) !important; }
 [data-theme='stealth'] .hb-strip { justify-content: flex-start !important; }
 
-/* ── The conversation: one column on the same edge ───────────────────────── */
+/* ── The conversation: one centred column, read from its left edge ───────────────────────── */
 [data-theme='stealth'] .hb-scroll { padding: 1.5rem var(--st-left) 0.5rem !important; }
-[data-theme='stealth'] .hb-scroll > div { margin: 0 !important; }
 [data-theme='stealth'] .hb-turn-user { justify-content: flex-start !important; margin: 1.6rem 0 0.9rem !important; }
 [data-theme='stealth'] .hb-turn-user > div { max-width: 100% !important; align-items: flex-start !important; }
 [data-theme='stealth'] body .hb-bubble-user { position: relative; padding: 1px 0 1px 18px !important; border: 0; border-radius: 0 !important; background: none !important; font-size: 1.2rem !important; font-weight: 500; line-height: 1.45 !important; color: var(--tone-white) !important; }

@@ -72,3 +72,9 @@ body::after { content: ''; position: fixed; inset: 0; z-index: 2147483000; point
 .hb-theme-field b { position: absolute; right: 4px; top: 4px; width: 16px; height: 16px; border-radius: min(var(--r-tile), 6px) !important; background: var(--hb-cyan); }
 .hb-theme-label { font-size: 0.9375rem; color: var(--hb-text); }
 .hb-theme-desc { margin-top: 2px; font-size: 0.8125rem; color: var(--hb-text-dim); }
+
+/* The lit glass agent marks are Stark's. Elsewhere only the solid shape stays. */
+:root:not([data-theme='stark']) .agent-mark-glass { filter: none; }
+:root:not([data-theme='stark']) .agent-mark-glass > :not(:first-child) { display: none; }
+/* On a ground of the agent's own colour, its mark is white. */
+:root[data-theme='modern'] .agent-mark-glass > path:first-child, :root[data-theme='mark1'] aside .agent-mark-glass > path:first-child { fill: var(--tone-white); }

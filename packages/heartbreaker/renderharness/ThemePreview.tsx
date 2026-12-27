@@ -26,6 +26,14 @@ const messages: ChatMessage[] = [
     files: [{ name: 'sunum.pptx', title: 'Yarınki sunum', kind: 'PPTX', size: 482_000, url: '/files/workspace-brief.pdf' }] },
   { id: 'q2', role: 'user', content: 'Harika, bütçeyi de ekle.', tools: [], isStreaming: false, isError: false },
 ]
+const step = (id: string, result: string) => ({ id, name: 'collaborate', display_name: 'Collaborate', result, afterChars: 0 })
+const room: ChatMessage[] = [
+  messages[0],
+  { id: 'r1', role: 'assistant', speaker: 'scourge', roomSequence: 2, createdAt: '2026-12-27T15:40:00Z', isStreaming: false, isError: false,
+    tools: [step('t1', '{"status": "queued"}'), step('t2', '{"status": "queued"}')], content: "Optimus'a soruyu ilettim; `butce.xlsx` dosyasını depodan doğrulayacak." },
+  { id: 'r2', role: 'assistant', roomNotice: { action: 'invite', agent_id: 'optimus' }, content: '', tools: [], isStreaming: false, isError: false },
+  { id: 'r3', role: 'assistant', speaker: 'optimus', roomSequence: 4, createdAt: '2026-12-27T15:40:00Z', isStreaming: false, isError: false, tools: [], content: 'Doğruladım, dosya güncel.' },
+]
 const sessions = ['Yarınki sunum', 'Haftalık bütçe', 'Sunucu bakımı', 'Tatil planı'].map((title, i) => ({ id: i + 1, title, started_at: '2026-12-27T09:00:00Z' }))
 
 const roster = Object.values(BRANDS)
@@ -38,7 +46,7 @@ export default function ThemePreview() {
   useLayoutEffect(() => { selectTheme(theme); applyTheme(profile.accent) }, [theme, profile])
   const [state, dispatch] = useReducer(chatReducer, {
     ...initialState, config: firstConfig, sessionsLoaded: true, sessions,
-    activeSessionId: view === 'chat' ? 1 : null, messages: view === 'chat' ? messages : [],
+    activeSessionId: view === 'chat' || view === 'room' ? 1 : null, messages: view === 'chat' ? messages : view === 'room' ? room : [],
   })
   const switchAgent = (id: string) => {
     const next = { ...config, agentId: id }

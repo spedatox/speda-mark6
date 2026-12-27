@@ -51,6 +51,9 @@ object Look {
     /** Sentence case and natural spacing instead of the HUD's wide capitals. */
     val plain: Boolean get() = spec.plainType
 
+    /** The lit glass material belongs to Stark alone. */
+    val stark: Boolean get() = id == "stark"
+
     /** Stealth lays its screens out as lists on black, with no panels. */
     val stealth: Boolean get() = id == "stealth"
 

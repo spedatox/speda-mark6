@@ -12,9 +12,11 @@ import AgentMark from './AgentMark'
 
 export const roomName = (id: string) => BRANDS[id]?.name ?? id
 
-export default function RoomConversation({ config, party, voiceMode, reply, onClearReply, children }: {
+export default function RoomConversation({ config, party, voiceMode, reply, onClearReply, onNotice, children }: {
   config: AppConfig; party: boolean; engaged?: boolean; voiceMode?: boolean
   reply: ChatMessage | null; onClearReply: () => void; children: ReactNode
+  /** What went wrong with the room; the conversation shows it as its last line. */
+  onNotice: (text: string) => void
 }) {
   const { state, dispatch } = useChatContext()
   const t = useT().room
@@ -30,6 +32,7 @@ export default function RoomConversation({ config, party, voiceMode, reply, onCl
   const sid = state.activeSessionId
 
   useEffect(() => { setControlsOpen(false) }, [scope])
+  useEffect(() => { onNotice(error || connection) }, [error, connection, onNotice])
   useEffect(() => {
     const open = () => { if (!party && sid != null) setControlsOpen(true) }
     window.addEventListener('speda:room-actions', open)
@@ -139,6 +142,5 @@ export default function RoomConversation({ config, party, voiceMode, reply, onCl
       <span>{t.replying(roomName(reply.speaker ?? room.lead))}</span>
       <button aria-label={t.clearReply} onClick={onClearReply}>×</button>
     </div>}
-    {(error || connection) && <div className="hb-room-error" role={error ? 'alert' : 'status'}>{error || connection}</div>}
   </>
 }

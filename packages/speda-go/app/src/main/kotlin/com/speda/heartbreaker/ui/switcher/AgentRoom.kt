@@ -6,8 +6,12 @@ package com.speda.heartbreaker.ui.switcher
 import com.speda.heartbreaker.designsystem.theme.dosCells
 import com.speda.heartbreaker.designsystem.theme.dosWindow
 import com.speda.heartbreaker.designsystem.theme.DosPanel
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,10 +91,16 @@ fun AgentRoom(currentAgentId: String, onSelect: (String) -> Unit, onClose: () ->
     val tap = { i: Int -> if (i == focused) choose() else focused = i }
 
     Box(
-        Modifier.fillMaxSize().clipToBounds()
+        Modifier.fillMaxSize().clipToBounds().background(Tone.black)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
     ) {
-        Crossfade(focused, animationSpec = tween(300), label = "room") { i ->
+        // The next room fades in over the last one, which stays solid until it is
+        // covered. A crossfade thins both at once and lets the chat show through.
+        AnimatedContent(
+            focused,
+            transitionSpec = { fadeIn(tween(ROOM_FADE_MS)) togetherWith fadeOut(snap(ROOM_FADE_MS)) using null },
+            label = "room",
+        ) { i ->
             InPaletteOf(roster[i]) { AmbientBackground() }
         }
         InPaletteOf(roster[focused]) {
@@ -102,6 +112,8 @@ fun AgentRoom(currentAgentId: String, onSelect: (String) -> Unit, onClose: () ->
         }
     }
 }
+
+private const val ROOM_FADE_MS = 300
 
 @Composable
 private fun InPaletteOf(agentId: String, content: @Composable () -> Unit) {
@@ -124,7 +136,12 @@ private fun SetupRoom(roster: List<String>, focused: Int, tap: (Int) -> Unit, ch
         )
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 18.dp)) {
             HbText(t.title, Modifier.padding(horizontal = 8.dp), style = HbType.read.copy(fontSize = 15.sp), color = palette.textDim)
-            Crossfade(id, Modifier.weight(1f), animationSpec = tween(220), label = "agent") { SetupAgent(brandOf(it), this@BoxWithConstraints.maxHeight > 640.dp) }
+            // One name leaves before the next arrives, so they never print over each other.
+            AnimatedContent(
+                id, Modifier.weight(1f),
+                transitionSpec = { fadeIn(tween(190, delayMillis = 90)) togetherWith fadeOut(tween(90)) using null },
+                label = "agent",
+            ) { SetupAgent(brandOf(it), this@BoxWithConstraints.maxHeight > 640.dp) }
             for (row in roster.indices.chunked(4)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (i in row) {

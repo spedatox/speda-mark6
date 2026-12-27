@@ -333,6 +333,16 @@ fun ChatScreen(
         }
     }
 
+    // A problem that belongs to no single answer stands as the conversation's last
+    // line. A refused send always comes into view; the rest only for a reader at the end.
+    val notice = roomError ?: roomConnection ?: workerStatus
+    val noticeInView = remember(notice) { atBottom }
+    LaunchedEffect(notice) {
+        if (notice != null && !voiceOn && state.messages.isNotEmpty() && (noticeInView || roomError != null)) {
+            listState.scrollToItem(state.messages.size, SCROLL_TO_END)
+        }
+    }
+
     // While text streams in, follow the TAIL — and only while the owner is
     // already at the bottom. Scrolling to the item index alone parks the
     // viewport on the message's FIRST line, so every chunk threw the reader back
@@ -508,14 +518,19 @@ fun ChatScreen(
                                                 } else null,
                                             )
                                         }
+                                        notice?.let { TurnError(it, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
                                     }
                                 } else if (state.messages.isEmpty()) {
-                                    WelcomeView(
-                                        brand = brand,
-                                        config = config,
-                                        api = graph.api,
-                                        userName = settings.userName,
-                                    )
+                                    Column(Modifier.fillMaxSize()) {
+                                        WelcomeView(
+                                            brand = brand,
+                                            config = config,
+                                            api = graph.api,
+                                            userName = settings.userName,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        notice?.let { TurnError(it, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) }
+                                    }
                                 } else {
                                     LazyColumn(
                                         state = listState,
@@ -542,6 +557,7 @@ fun ChatScreen(
                                                 )
                                             }
                                         }
+                                        notice?.let { item(key = "notice") { TurnError(it, Modifier.fillMaxWidth().padding(vertical = 8.dp)) } }
                                     }
                                 }
                     }
@@ -558,7 +574,6 @@ fun ChatScreen(
                         // Skyfall gets its own screen: the decision is answered by a button,
                         // not by scrolling to find it.
                         val fastArrivalAsk by vm.pendingAsk.collectAsStateWithLifecycle()
-                        (roomError ?: roomConnection ?: workerStatus)?.let { HbText(it, style = HbType.read, color = palette.textDim, modifier = Modifier.padding(horizontal = 12.dp)) }
                         replyTarget?.let { target ->
                             HbGlassButton((if (settings.locale == "tr") "Yanıt: " else "Replying to: ") + roomName(target.speaker ?: state.room?.lead ?: agentId) + " ×", onClick = { replyTarget = null })
                         }

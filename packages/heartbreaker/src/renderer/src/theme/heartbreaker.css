@@ -24,6 +24,9 @@
 @import './stealth.css';
 @import './dos.css';
 
+/* A button writes in the theme's reading font unless it asks for another; browsers give it Arial. */
+:where(button, input, select, textarea) { font-family: var(--font-read); }
+
 /* Coordinator rooms: one public transcript, attributed speakers and real membership. */
 .hb-mention-input { width:100%; min-height:25px; max-height:200px; overflow-y:auto; background:transparent; border:0; outline:0; color:var(--hb-text); font:0.9375rem/1.65 var(--font-chat); white-space:pre-wrap; overflow-wrap:anywhere; caret-color:var(--hb-cyan); user-select:text; }
 .hb-mention-input[data-empty="true"]:before { content:attr(data-placeholder); color:var(--hb-text-dim); pointer-events:none; position:absolute; }
@@ -63,6 +66,7 @@
 .hb-room-party-heading { color:var(--hb-amber-bright); }
 .hb-room-reply-context { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:7px 20px; font-size:.75rem; color:var(--hb-text-dim); flex-shrink:0; }
 .hb-room-error { padding:8px 20px; font-size:.8rem; color:var(--hb-amber-bright); overflow-wrap:anywhere; flex-shrink:0; }
+.hb-notice { width:min(760px,100% - 40px); margin:0 auto 8px; }
 .hb-room-speaker { display:flex; align-items:center; gap:9px; margin-bottom:10px; font-size:.85rem; }
 .hb-room-speaker strong { font-weight:500; }
 .hb-room-speaker time { color:var(--hb-text-dim); font-size:.7rem; }

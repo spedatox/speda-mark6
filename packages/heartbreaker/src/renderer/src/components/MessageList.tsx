@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { TurnError } from './TurnError'
 import { useEffect, useRef, useCallback, memo } from 'react'
 import { useChatContext } from '../store/chat'
 import Message from './Message'
@@ -10,6 +11,8 @@ import { roomName } from './RoomConversation'
 import { useT } from '../lib/i18n'
 
 interface Props {
+  /** Problems that belong to no single answer, shown as the last lines. */
+  notices?: string[]
   onReply?: (message: ChatMessage) => void
   onDelete: (id: string) => void
   onRegenerate: (assistantId: string) => void
@@ -70,7 +73,7 @@ const MemoMessage = memo(function MemoMessage({
   )
 })
 
-export default function MessageList({ onDelete, onRegenerate, onEditAndResend, onReply }: Props) {
+export default function MessageList({ onDelete, onRegenerate, onEditAndResend, onReply, notices = [] }: Props) {
   const { state } = useChatContext()
   // A room ID alone does not make a private chat a shared conversation.
   // Keep past speakers identifiable even after a summoned participant leaves.
@@ -81,6 +84,16 @@ export default function MessageList({ onDelete, onRegenerate, onEditAndResend, o
   const scrollRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const scrollRaf = useRef<number>(0)
+  // Is he following the end? Only his own scroll upwards ends that; a glide on its way down does not.
+  const following = useRef(true)
+  const lastTop = useRef(0)
+  const trackScroll = () => {
+    const view = scrollRef.current
+    if (!view) return
+    if (view.scrollHeight - view.scrollTop - view.clientHeight < 80) following.current = true
+    else if (view.scrollTop < lastTop.current) following.current = false
+    lastTop.current = view.scrollTop
+  }
 
   // Scroll to bottom — throttled to one rAF per frame, instant (not smooth)
   // during streaming to avoid stacking smooth-scroll animations at 60fps.
@@ -96,13 +109,19 @@ export default function MessageList({ onDelete, onRegenerate, onEditAndResend, o
     scrollToBottom(!state.isStreaming)
   }, [state.messages.length, scrollToBottom, state.isStreaming])
 
+  // A problem lands on the last line. Bring it into view unless he has scrolled up to read.
+  const notice = notices.join('\n')
+  useEffect(() => {
+    if (notice && following.current) scrollToBottom(true)
+  }, [notice, scrollToBottom])
+
   // Instant scroll while streaming (content growing).
   useEffect(() => {
     if (state.isStreaming) scrollToBottom(false)
   })
 
   return (
-    <div ref={scrollRef} className="hb-scroll" style={{ flex: 1, overflowY: 'auto', padding: '1.5rem 1rem 0.5rem' }}>
+    <div ref={scrollRef} onScroll={trackScroll} className="hb-scroll" style={{ flex: 1, overflowY: 'auto', padding: '1.5rem 1rem 0.5rem' }}>
       <div style={{ maxWidth: 760, margin: '0 auto' }}>
         {state.messages.map(msg => (
           <MemoMessage
@@ -115,6 +134,7 @@ export default function MessageList({ onDelete, onRegenerate, onEditAndResend, o
             onReply={onReply}
           />
         ))}
+        {notices.map(text => <TurnError key={text} error={text} style={{ marginTop: '0.75rem' }} />)}
         <div ref={bottomRef} style={{ height: '1rem' }} />
       </div>
     </div>

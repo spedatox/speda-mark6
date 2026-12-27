@@ -9,6 +9,7 @@ import { useSettings } from '../store/settings'
 import type { SSEEvent } from '../lib/types'
 import { streamChat, fetchSessions, attachStream, fetchActiveRuns, cancelRun, fetchWelcome, answerAsk, newRequestId, AttachGone, type ActiveRun } from '../lib/api'
 import { useProfile } from './Sidebar'
+import { TurnError } from './TurnError'
 import MessageList from './MessageList'
 import RoomConversation from './RoomConversation'
 import { addressedAgent } from '../lib/rooms'
@@ -375,6 +376,7 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
   const profile = useProfile()
   const [reply, setReply] = useState<ChatMessage | null>(null)
   const [sendError, setSendError] = useState('')
+  const [roomNotice, setRoomNotice] = useState('')
   useEffect(() => { setReply(null); setSendError('') }, [state.activeSessionId, config.agentId])
   const replyTo = useCallback((message: ChatMessage) => { setReply(message) }, [])
   // One card at a time: the peer parks the ask inside a single tool dispatch,
@@ -1009,7 +1011,7 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
     }
     // The backend never took this turn. From the composer, put the draft back
     // there (InputBar restores text and files) and drop the dead local pair;
-    // the reason stays visible above the composer.
+    // the reason stays visible at the end of the conversation.
     if (unsentError !== null && opts.fromComposer && !opts.regenerate && stateRef.current.viewEpoch === sendEpoch) {
       dispatch({ type: 'TRUNCATE_FROM', payload: { id: userMessageId } })
       setSendError(unsentError)
@@ -1420,6 +1422,10 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
     if (ask) await answerAsk(config, ask.ask_id, approved, remember)
   }, [pendingAsk, config])
 
+  // Problems that belong to no single answer. They stand in the conversation, never over the message box.
+  const workerError = state.messages.some(message => message.subagents?.length) ? workerFeed.error : ''
+  const notices = [...new Set([sendError, roomNotice, workerError].filter((text): text is string => !!text))]
+
   return (
     <div style={{
       flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden',
@@ -1427,7 +1433,7 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
       '--hb-prompt': JSON.stringify(`C:\\${(profile?.name ?? 'Speda').toUpperCase()}>`),
     } as React.CSSProperties}>
       <RoomConversation config={config} party={profile?.agentId === 'warroom'} engaged={partyEngaged} voiceMode={voiceOpen}
-        reply={reply} onClearReply={() => setReply(null)}>
+        reply={reply} onClearReply={() => setReply(null)} onNotice={setRoomNotice}>
       {voiceOpen ? (
         <VoiceMode
           state={orbState}
@@ -1473,15 +1479,16 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
             onRegenerate={handleRegenerate}
             onEditAndResend={handleEditAndResend}
             onReply={replyTo}
+            notices={notices}
           />
         )
       }
       </RoomConversation>
-      {sendError && <div className="hb-room-error" role="alert">{sendError}</div>}
+      {(voiceOpen || isEmpty) && notices.map(text => <div key={text} className="hb-notice"><TurnError error={text} /></div>)}
       {pendingAsk && <PermissionPrompt ask={pendingAsk} onResolve={resolveAsk} />}
-      {state.messages.some(message => message.subagents?.length) && (workerFeed.status !== 'connected' || workerFeed.error) &&
+      {state.messages.some(message => message.subagents?.length) && workerFeed.status !== 'connected' && !workerFeed.error &&
         <div role="status" aria-live="polite" style={{ padding: '4px 16px', color: 'var(--hb-text-dim)', fontSize: '0.78rem' }}>
-          {workerFeed.error || 'Connecting to recorded worker activity…'}
+          Connecting to recorded worker activity…
         </div>}
       <InputBar
         onValidateMessage={text => {
