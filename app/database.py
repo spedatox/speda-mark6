@@ -17,6 +17,9 @@ engine = create_async_engine(
     settings.database_url,
     echo=settings.debug,
     pool_pre_ping=True,
+    # One turn reads memory over several sessions at once. Past the pool size every session
+    # opens and discards its own connection, which costs about 0.3 s each under load.
+    **({"pool_size": 20, "max_overflow": 10} if settings.database_url.startswith("postgresql") else {}),
 )
 
 if engine.dialect.name == "sqlite":
@@ -68,9 +71,11 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
         # create_all only installs model indexes when creating the table.
         # Existing stores need the same owner/session lookup paths.
+        from app.models.coordination import RoomEvent
+        from app.models.memory_serving import MemoryChange
         from app.models.message import Message
         from app.models.session import Session
-        for table in (Message.__table__, Session.__table__):
+        for table in (Message.__table__, Session.__table__, MemoryChange.__table__, RoomEvent.__table__):
             for index in table.indexes:
                 await conn.run_sync(index.create, checkfirst=True)
         if engine.dialect.name == "sqlite":

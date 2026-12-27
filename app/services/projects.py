@@ -781,12 +781,16 @@ class Projects:
                     {**worker_metadata(task), "project_id": project.id,
                      "reason": "Newer checkpoint retained; result recorded separately"})
             if protocol:
-                event = {"failed": "forge_execution_failed", "cancelled": "forge_execution_interrupted"}.get(result.status)
+                event = {"failed": "forge_execution_failed"}.get(result.status)
                 protocol.finish(incident, event)
         except BaseException as exc:
             if protocol:
-                event = "forge_execution_interrupted" if isinstance(exc, asyncio.CancelledError) else "forge_execution_error"
-                if incident:
+                # A stopped worker is a decision, not a fault.
+                stopped = isinstance(exc, asyncio.CancelledError)
+                event = None if stopped else "forge_execution_error"
+                if stopped:
+                    protocol.finish(incident)
+                elif incident:
                     protocol.finish(incident, event, **exception_facts(exc))
                 else:
                     protocol.capture({"event": event, "job_id": task_id, "ended_turn": True,

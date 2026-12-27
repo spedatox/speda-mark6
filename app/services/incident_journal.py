@@ -15,7 +15,9 @@ _fingerprint = "json_array(" + ", ".join(
         "event", "agent", "worker", "tool", "service", "component", "code", "error_code",
         "exception", "kind", "impact", "ended_turn", "provider", "server", "outlet", "endpoint",
     )
-) + ", CASE WHEN json_extract(facts, '$.event') = 'runtime_log' THEN json_extract(facts, '$.site') END)"
+) + (", CASE json_extract(facts, '$.event') WHEN 'runtime_log' THEN json_extract(facts, '$.site')"
+     # An agent's own words are the only thing that tells two of its reports apart.
+     " WHEN 'agent_observed_incident' THEN json_extract(facts, '$.summary') END)")
 _events = f"""SELECT incidents.*, {_fingerprint} AS fingerprint,
     inspection.reviewed_at, inspection.assessment_state, inspection.assessment, inspection.assessed_at,
     CASE

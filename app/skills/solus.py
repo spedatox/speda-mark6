@@ -34,9 +34,15 @@ def compact(result):
     if result['payee']: result['payee'] = {**result['payee'],'names':result['payee']['names'][:20]}
     if result['groups'] and len(result['groups'])>60:
         result['groups'],result['groups_omitted'] = result['groups'][:60],len(result['groups'])-60
-    while len(result['items'])>1 and len(json.dumps(result,ensure_ascii=False).encode())>31000:
-        result['items'].pop()
-        result['next_cursor'] = result['items'][-1]['id']
+    return fit_page(result)
+
+
+def fit_page(result):
+    """Shorten a page to the tool preview and continue from its last row, never refuse it."""
+    items = result['items']
+    while len(items)>1 and len(json.dumps(result,ensure_ascii=False).encode())>31000:
+        items.pop()
+        result['next_cursor'] = items[-1]['id']
     return result
 
 
@@ -50,7 +56,7 @@ class SolusAccountingSkill(Skill):
     description = (
         'Record owner financial occurrences in Solus or read its exact ledger reports. '
         'Use capture with the transaction facts (kind, amount in any common format such as 1.166,33, date in any common format, accounts by name or id, optional quote of the source line); it posts immediately and the server builds balanced postings, installments and duplicate identities, so the same line captured twice records once. '
-        'To find transactions by person, merchant, subject, category, account, amount or date use search: it reads the whole history at once. events only pages through the latest entries, so never conclude from it that something is absent. '
+        'To find transactions by person, merchant, subject, category, account, amount or date use search: it reads the whole history at once. events only pages through the latest entries (of one month when period is set), so never conclude from it that something is absent. '
         'Ledger lines carry printed names, not relations: for my sister, kardeşim or my landlord take the name from context or memory_lookup, then pass its full forms together in search.terms (e.g. maiden and married name). '
         'Report count and totals from the result, follow next_cursor for the rest, and mention possible matches separately; when those are plainly the same person, search once more with the form they use for an exact total. For per-month, per-person or per-category questions set search.group_by; never add up items yourself. If nothing is found, say which names were searched. '
         'A payee is a saved set of printed names and IBANs for one party. When the owner confirms that a printed name or a possible match is someone, save it with configure payee_put (name, add_names, confirm_events, reject_events) so it counts from then on; never save one on your own guess. '
@@ -168,7 +174,9 @@ class SolusAccountingSkill(Skill):
                 if op=='export': return await self.export(await find(db,context.user_id,book.id,query),args,context)
                 return compact(await search(db,context.user_id,book.id,query,cursor=args.get('cursor'),
                     limit=10 if query.get('group_by') else 40))
-            if op=='events': return await reports.events(db,context.user_id,book.id,before=args.get('cursor'))
+            if op=='events':
+                return fit_page(await reports.events(db,context.user_id,book.id,before=args.get('cursor'),
+                    between=reports.period_bounds(args['period']) if args.get('period') else None))
             if op=='schedules': return await reports.schedules(db,context.user_id,book.id,period=period,after=args.get('cursor'))
             if op=='plans': return await reports.plans(db,context.user_id,book.id)
             if op=='summary': return await reports.summary(db,context.user_id,book.id,period)

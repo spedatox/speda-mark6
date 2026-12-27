@@ -166,6 +166,24 @@ async def test_a_full_page_of_long_lines_fits_the_tool_preview(accounting):
     assert result["count"] == 55 and len(result["items"]) == 40 and result["next_cursor"]
 
 
+async def test_events_page_through_everything_and_respect_the_month(accounting):
+    _, owner, book, ids, turn = accounting
+    for index in range(45):
+        await run_financial_command(owner, {"operation": "post", "command_key": uuid4().hex, "book_id": book,
+            "occurrence_key": uuid4().hex, "kind": "expense", "description": "ş" * 480,
+            "occurred_on": "2026-07-31" if index % 9 == 0 else "2026-08-01",
+            "lines": [{"account_id": ids["Clothing"], "side": "debit", "amount": "1"}, {"account_id": ids["Bank"], "side": "credit", "amount": "1"}]})
+    ctx, seen, cursor, pages = await turn("List them"), [], None, 0
+    while pages < 20:
+        args = {"operation": "events", "period": "2026-08", **({"cursor": cursor} if cursor else {})}
+        page = json.loads(await SolusAccountingSkill().execute(args, ctx))
+        seen += [(item["id"], item["occurred_on"]) for item in page["items"]]
+        pages, cursor = pages + 1, page["next_cursor"]
+        if not cursor:
+            break
+    assert pages > 1 and len(seen) == len(set(seen)) == 40 and {day for _, day in seen} == {"2026-08-01"}
+
+
 async def payee(state, **changes):
     ctx, _, book, _ = state
     return (await run_financial_command(ctx, {"operation": "payee_put", "command_key": str(uuid4()), "book_id": book, **changes}))["payee"]

@@ -374,6 +374,12 @@ class AgentOrchestrator:
         from app.schemas.llm import SystemPrompt
         return SystemPrompt(system), wire
 
+    def _file_tool_crash(self, context, tool, exc):
+        """A tool that broke is a bug worth fixing. A refusal, a provider fault or a timeout is an answer."""
+        if self.incidents and not isinstance(exc, (ProviderError, TimeoutError)):
+            self.incidents.capture({**turn_facts(context), **exception_facts(exc), "event": "tool_error_as_context",
+                                    "tool": tool, "ended_turn": False})
+
     async def run(self, context: AgentContext) -> AsyncGenerator[SSEEvent, None]:
         # Transport/protocol errors terminate honestly and retain completed tool exchanges.
         context.llm = self._client
@@ -431,7 +437,8 @@ class AgentOrchestrator:
                            session_id=context.session_id, request_id=context.request_id)
         finally:
             if protocol and not completed:
-                protocol.finish(incident, "turn_interrupted")
+                # The owner stopped the turn or a newer message replaced it. Not a fault.
+                protocol.finish(incident)
 
     async def _run(self, context: AgentContext) -> AsyncGenerator[SSEEvent, None]:
         """
@@ -752,9 +759,10 @@ class AgentOrchestrator:
                 dynamic += "\n<remembered_context>\n" + packet_json(context.memory_packet) + "\n</remembered_context>"
             if self.incidents and not context.extra.get("incident_instructions"):
                 stable += (
-                    "\nIf you observe an error or unexpected event while working, use report_incident promptly, "
-                    "even if you can continue. Report only what you directly observed. The runtime separately "
-                    "records terminal failures and interruptions."
+                    "\nUse report_incident only when a fault in SPEDA itself stops you from doing the task and you "
+                    "have no other way, or leaves you unable to tell whether an action happened. If you recovered, "
+                    "found another way, or the input was wrong, do not report it. State only what you directly "
+                    "observed. The runtime records failed turns and tool crashes itself."
                 )
                 context.extra["incident_instructions"] = True
             # Instructions first, per-turn data after: the stable prefix stays byte-identical
@@ -769,9 +777,10 @@ class AgentOrchestrator:
                                               "sha256": hashlib.sha256((stable + owner_text).encode("utf-8")).hexdigest()}
         if self.incidents and not context.extra.get("incident_instructions"):
             context.system_prompt += (
-                "\nIf you observe an error or unexpected event while working, use report_incident promptly, "
-                "even if you can continue. Report only what you directly observed. The runtime separately "
-                "records terminal failures and interruptions."
+                "\nUse report_incident only when a fault in SPEDA itself stops you from doing the task and you "
+                "have no other way, or leaves you unable to tell whether an action happened. If you recovered, "
+                "found another way, or the input was wrong, do not report it. State only what you directly "
+                "observed. The runtime records failed turns and tool crashes itself."
             )
             context.extra["incident_instructions"] = True
         if built_prompt and context.coordination and context.task_role != "worker":
@@ -1109,9 +1118,7 @@ class AgentOrchestrator:
                                 log.warning("tool_error_as_context", extra={"request_id": context.request_id,
                                     "tool": tool_block.name, "error_type": type(outcome).__name__,
                                     "damage_control_handled": True})
-                                if self.incidents:
-                                    self.incidents.capture({**turn_facts(context), "event": "tool_error_as_context",
-                                        "tool": tool_block.name, "error_type": type(outcome).__name__, "ended_turn": False})
+                                self._file_tool_crash(context, tool_block.name, outcome)
                                 text = _tool_error_text(tool_block.name, outcome,
                                                         self._registry.call_is_read_only(tool_block.name, tool_block.input))
                                 yield SSEEvent(type=SSEEventType.TOOL_RESULT, data={'id': tool_block.id, 'result': text},
@@ -1123,11 +1130,6 @@ class AgentOrchestrator:
                             if observation:
                                 context.extra.setdefault("tool_observation_status", {})[tool_block.id] = observation.status
                             result_text = outcome.text if isinstance(outcome, CompletedToolResult) else outcome
-                            if self.incidents and tool_block.name != "report_incident":
-                                details = tool_error_details(result_text)
-                                if details is not None:
-                                    self.incidents.capture({**turn_facts(context), **details, "event": "tool_returned_error",
-                                                            "tool": tool_block.name, "ended_turn": False})
                             yield SSEEvent(type=SSEEventType.TOOL_RESULT,
                                 data={'id': tool_block.id, 'result': tool_text(result_text)[:8000]},
                                 session_id=context.session_id, request_id=context.request_id)
@@ -1195,16 +1197,9 @@ class AgentOrchestrator:
                             log.warning("tool_error_as_context", extra={"request_id": context.request_id,
                                 "tool": tool_block.name, "error_type": type(exc).__name__,
                                 "damage_control_handled": True}, exc_info=not isinstance(exc, (ProviderError, TimeoutError)))
-                            if self.incidents:
-                                self.incidents.capture({**turn_facts(context), "event": "tool_error_as_context",
-                                    "tool": tool_block.name, "error_type": type(exc).__name__, "ended_turn": False})
+                            self._file_tool_crash(context, tool_block.name, exc)
                             result = _tool_error_text(tool_block.name, exc,
                                                       self._registry.call_is_read_only(tool_block.name, tool_block.input))
-                        if self.incidents and tool_block.name != "report_incident":
-                            details = tool_error_details(result)
-                            if details is not None:
-                                self.incidents.capture({**turn_facts(context), **details, "event": "tool_returned_error",
-                                                        "tool": tool_block.name, "ended_turn": False})
                         yield SSEEvent(type=SSEEventType.TOOL_RESULT,
                             data={'id':tool_block.id, 'result':tool_text(result)[:8000]}, session_id=context.session_id, request_id=context.request_id)
                         for file in context.extra.get('produced_files', [])[files_before:]:
@@ -1245,9 +1240,6 @@ class AgentOrchestrator:
                     extra={"request_id": context.request_id, "iteration": iterations,
                            "damage_control_handled": True},
                 )
-                if self.incidents:
-                    self.incidents.capture({**turn_facts(context), "event": "model_output_truncated",
-                                            "ended_turn": False})
                 messages.append(
                     {
                         "role": "user",

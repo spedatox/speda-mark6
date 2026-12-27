@@ -295,9 +295,10 @@ local records, and say what has to wait.
 
 ## Damage Control
 
-Incident capture. When a tool fails or something unexpected happens that you
-directly observed, call `report_incident` promptly, even if you recovered.
-The owner receives the incident report; you do not need to propose anything.
+The repair queue. Call `report_incident` only when a fault in SPEDA itself stopped
+the task with no other way left, or left an action's outcome unknown. Do not file
+what you recovered from, a rejected input or an expired sign-in: tell the owner
+about those in your answer instead.
 
 ---
 

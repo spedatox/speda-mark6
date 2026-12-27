@@ -16,10 +16,12 @@ import logging
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.models.iacon import IaconSourceRetirement
 from app.models.memory_serving import MemoryChange, MemoryServingState, MemoryServingUnit
 from app.schemas.memory_runtime import Deadline, EvidenceSection
+from app.services.standing_build import BUILD_SECONDS, StandingBuild
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,7 @@ class OwnerModel:
         self.settings = settings
         self.cache: OrderedDict[tuple, OwnerModelBlock] = OrderedDict()
         self.cache_size = cache_size
+        self.builds = StandingBuild()
 
     @property
     def enabled(self) -> bool:
@@ -92,12 +95,13 @@ class OwnerModel:
         if not self.enabled:
             return None
         seconds = self.settings.memory_owner_model_deadline_ms / 1000
-        deadline = Deadline.after(seconds)
         try:
             async with asyncio.timeout(seconds):
-                return await self._build(context, deadline)
+                return await self.builds.get((context.user_id, context.timezone),
+                                             lambda: self._build(context, Deadline.after(BUILD_SECONDS)))
         except (TimeoutError, asyncio.TimeoutError):
-            logger.warning("owner_model_deadline", extra={"user_id": context.user_id})
+            # The agent answers without knowing its owner: worth a report, unlike other warnings.
+            logger.warning("owner_model_deadline", extra={"user_id": context.user_id, "incident": True})
         except Exception:
             logger.warning("owner_model_failed", exc_info=True, extra={"user_id": context.user_id})
         return None
@@ -123,12 +127,16 @@ class OwnerModel:
             if key in self.cache:
                 self.cache.move_to_end(key)
                 return self.cache[key]
-            units = (await db.execute(select(MemoryServingUnit).where(
+            units = (await db.execute(select(MemoryServingUnit).options(load_only(
+                MemoryServingUnit.stable_key, MemoryServingUnit.kind, MemoryServingUnit.title,
+                MemoryServingUnit.aliases, MemoryServingUnit.sections, MemoryServingUnit.dependencies,
+                MemoryServingUnit.published_at, raiseload=True)).where(
                 MemoryServingUnit.user_id == context.user_id,
                 MemoryServingUnit.kind.in_(("core", *ENTITY_KINDS)),
             ).order_by(MemoryServingUnit.id).limit(self.settings.memory_owner_model_max_units))).scalars().all()
             dep_ids = {d["source_id"] for u in units for d in u.dependencies}
-            deps = {s.id: s for s in (await db.execute(select(MemoryChange).where(
+            deps = {s.id: s for s in (await db.execute(select(MemoryChange).options(load_only(
+                MemoryChange.content_hash, MemoryChange.provenance, raiseload=True)).where(
                 MemoryChange.user_id == context.user_id, MemoryChange.id.in_(dep_ids),
                 MemoryChange.revoked.is_(False)))).scalars()} if dep_ids else {}
             retired = set((await db.execute(select(IaconSourceRetirement.source_id).where(

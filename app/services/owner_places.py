@@ -98,7 +98,7 @@ async def save(db: AsyncSession, user_id: int, *, name: str, lat: float, lng: fl
     row.radius_m = int(min(max(radius_m or 150, 30), 3000))
     row.updated_at = datetime.utcnow()
     await db.commit()
-    logger.info("owner_place_saved", extra={"created": created})
+    logger.info("owner_place_saved", extra={"place_created": created})
     return _record(row), created
 
 

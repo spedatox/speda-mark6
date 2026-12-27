@@ -38,10 +38,11 @@ async def search_archive(
         if len(words) > 1 and words[-1].strip("@,.:;!?()").casefold() in agents:
             query = " ".join(words[:-1])
     retired = select(IaconSourceRetirement.source_id).where(IaconSourceRetirement.user_id == context.user_id)
-    withdrawn = select(MemoryChange.message_id).where(
-        MemoryChange.user_id == context.user_id, MemoryChange.message_id.is_not(None),
-        MemoryChange.revoked.is_(True) | MemoryChange.id.in_(retired),
-    )
+    # Two lookups, not one OR: each has an index, the OR reads every source.
+    sources_of_messages = select(MemoryChange.message_id).where(
+        MemoryChange.user_id == context.user_id, MemoryChange.message_id.is_not(None))
+    withdrawn = sources_of_messages.where(MemoryChange.revoked.is_(True))
+    superseded = sources_of_messages.where(MemoryChange.id.in_(retired))
     event_message_id = RoomEvent.payload["message_id"].as_integer()
     input_event = None
     if context.run_id:
@@ -62,6 +63,7 @@ async def search_archive(
         ClientSession.hidden.is_(None) | ClientSession.hidden.is_(False),
         Message.id.not_in(select(HiddenMessage.message_id)),
         Message.id.not_in(withdrawn),
+        Message.id.not_in(superseded),
         Message.id.not_in(consult_messages),
     )
     if continuity or context.run_id or context.project_id is not None:

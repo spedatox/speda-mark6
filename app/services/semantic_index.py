@@ -163,31 +163,24 @@ def mmr_order(
         return [c[0] for c in candidates[:limit]]
     scores = [max(0.0, float(c[1])) for c in candidates]
     hi = max(scores)
-    norm_scores = [(s / hi) if hi > 0.0 else 0.0 for s in scores]
-
-    remaining = list(range(len(candidates)))
-    selected_indices: list[int] = []
-    selected_vecs: list[np.ndarray] = []
-
-    while remaining and len(selected_indices) < limit:
-        best_pos = 0
-        best_val = -1e9
-        for pos, idx in enumerate(remaining):
-            rel = norm_scores[idx]
-            vec = candidates[idx][2]
-            if selected_vecs and vec is not None:
-                max_sim = max(float(np.dot(vec, sv)) for sv in selected_vecs)
-            else:
-                max_sim = 0.0
-            val = lambda_mult * rel - (1.0 - lambda_mult) * max_sim
-            if val > best_val:
-                best_val = val
-                best_pos = pos
-        chosen = remaining.pop(best_pos)
-        selected_indices.append(chosen)
-        if candidates[chosen][2] is not None:
-            selected_vecs.append(candidates[chosen][2])
-    return [candidates[i][0] for i in selected_indices]
+    relevance = lambda_mult * np.array([(s / hi) if hi > 0.0 else 0.0 for s in scores])
+    embedded = [i for i, c in enumerate(candidates) if c[2] is not None]
+    vectors = np.stack([candidates[i][2] for i in embedded]) if embedded else None
+    row_of = {i: row for row, i in enumerate(embedded)}
+    # Closest similarity to anything already selected; candidates without a vector stay at 0.
+    closest = None
+    redundancy = np.zeros(len(candidates))
+    available = np.ones(len(candidates), dtype=bool)
+    selected: list[int] = []
+    for _ in range(min(limit, len(candidates))):
+        chosen = int(np.argmax(np.where(available, relevance - (1.0 - lambda_mult) * redundancy, -np.inf)))
+        available[chosen] = False
+        selected.append(chosen)
+        if chosen in row_of:
+            similarity = vectors @ vectors[row_of[chosen]]
+            closest = similarity if closest is None else np.maximum(closest, similarity)
+            redundancy[embedded] = closest
+    return [candidates[i][0] for i in selected]
 
 
 class _MatrixBucket:
@@ -323,12 +316,16 @@ class SemanticIndex:
         bucket = self._bucket(user_id, target_kind)
         if bucket.loaded:
             return bucket
-        rows = (await db.execute(select(MemoryEmbedding).where(
+        # Plain rows: building thousands of mapped objects blocks the event loop.
+        rows = (await db.execute(select(
+            MemoryEmbedding.target_id, MemoryEmbedding.section_idx,
+            MemoryEmbedding.content_hash, MemoryEmbedding.vector,
+        ).where(
             MemoryEmbedding.user_id == user_id,
             MemoryEmbedding.target_kind == target_kind,
             MemoryEmbedding.model_id == self.model_id,
             MemoryEmbedding.dims == self.dims,
-        ))).scalars().all()
+        ))).all()
         def assemble():
             parsed = []
             for row in rows:

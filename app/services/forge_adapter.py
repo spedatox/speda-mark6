@@ -144,9 +144,6 @@ class ForgeEffects:
                 db.add(WorkerCheck(id=check_id, task_id=task.id, call_id=call.id,
                     before_revision=revision, command=call.input))
         result = await execute()
-        if self.protocol and result.is_error:
-            self.protocol.capture({**turn_facts(ctx), "event": "forge_tool_returned_error",
-                                   "tool": call.name, "ended_turn": False})
         async with write_session(self.sessions) as db:
             receipt = (await db.execute(select(ToolExecutionReceipt).where(
                 ToolExecutionReceipt.user_id == ctx.user_id, ToolExecutionReceipt.request_id == ctx.request_id,

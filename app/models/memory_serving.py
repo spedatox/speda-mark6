@@ -1,7 +1,7 @@
 """Original source intake and disposable, revision-fenced serving projections."""
 from datetime import datetime, timezone
 
-from sqlalchemy import ForeignKey, Index, JSON, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, JSON, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
@@ -31,6 +31,10 @@ class MemoryChange(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "source_key", name="uq_memory_change_source"),
         Index("ix_memory_changes_pending", "user_id", "outcome", "id"),
+        # Recall maps messages to sources and leaves out withdrawn ones on every turn.
+        Index("ix_memory_changes_message", "user_id", "message_id"),
+        Index("ix_memory_changes_revoked", "user_id", postgresql_where=text("revoked IS TRUE"),
+              sqlite_where=text("revoked IS 1")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

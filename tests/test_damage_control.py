@@ -10,7 +10,7 @@ from app.core.orchestrator import AgentOrchestrator
 from app.models.delivery import TelegramLink, TelegramOwner
 from app.schemas.llm import Block, LLMMessage, ProviderError
 from app.schemas.sse import SSEEvent, SSEEventType
-from app.services.damage_control import DamageControl
+from app.services.damage_control import DamageControl, IncidentJournal
 from app.services.llm_client import LLMClient
 from app.skills.damage_control import ReportIncidentSkill
 
@@ -27,7 +27,8 @@ async def test_automatic_terminal_capture_and_agent_report(tmp_path, memory):
 
     orchestrator._run = stream
     events = [event async for event in orchestrator.run(context)]
-    assert events[-1].type == SSEEventType.ERROR
+    # The owner gets a readable answer; the error travels with it.
+    assert events[-1].type == SSEEventType.DONE and events[-1].data["error"]["code"] == "interrupted"
     terminal = protocol.journal.next()
     assert "secret" not in terminal["facts"]
     facts = json.loads(terminal["facts"])
@@ -37,14 +38,12 @@ async def test_automatic_terminal_capture_and_agent_report(tmp_path, memory):
 
     async with aclosing(orchestrator.run(context)) as events:
         assert (await anext(events)).type == SSEEventType.START
-    terminal = protocol.journal.next()
-    assert json.loads(terminal["facts"])["event"] == "turn_interrupted"
-    protocol.journal.transition(terminal["id"], "pending", "sent")
+    assert protocol.journal.next() is None  # a stopped turn is not a fault
 
     result = await ReportIncidentSkill(protocol).execute(
-        {"kind": "inconsistent_state", "impact": "continuing"}, context)
+        {"kind": "inconsistent_state", "impact": "blocked"}, context)
     assert protocol.journal.next()["id"] in result
-    assert json.loads(protocol.journal.next()["facts"])["impact"] == "continuing"
+    assert json.loads(protocol.journal.next()["facts"])["impact"] == "blocked"
 
 
 async def test_journal_recovers_stopped_execution_and_never_resends_uncertain_send(tmp_path, memory):
@@ -143,3 +142,42 @@ def test_diagnostic_details_keep_only_bounded_evidence():
     assert tool_error_details('{"status":"failed","detail":"Search exceeded deadline"}') == {
         "tool_status": "failed", "diagnostic_message": "Search exceeded deadline",
     }
+
+
+async def test_journal_files_faults_and_leaves_warnings_and_refusals_in_the_log(tmp_path, memory):
+    protocol = DamageControl(tmp_path / "incidents.sqlite3")
+    orchestrator = AgentOrchestrator(None, None, None)
+    orchestrator.incidents = protocol
+    context = memory.context(agent_id="speda")
+
+    def record(level, **extra):
+        entry = logging.LogRecord("app.news.collector", level, __file__, 1, "news_feed_failed", (), None)
+        entry.__dict__.update(extra)
+        protocol.handle(entry)
+
+    record(logging.WARNING)
+    orchestrator._file_tool_crash(context, "gmail_search", ProviderError("not_connected", "Sign in again"))
+    orchestrator._file_tool_crash(context, "places", TimeoutError())
+    assert protocol.journal.next() is None
+
+    try:
+        raise KeyError("Attempt to overwrite 'created' in LogRecord")
+    except KeyError as exc:
+        orchestrator._file_tool_crash(context, "save_place", exc)
+    record(logging.WARNING, incident=True)
+    record(logging.ERROR)
+    with protocol.journal.connect() as db:
+        facts = [json.loads(row[0]) for row in db.execute("SELECT facts FROM incidents ORDER BY rowid")]
+    assert len(facts) == 3
+    assert (facts[0]["tool"], facts[0]["exception"]) == ("save_place", "KeyError") and facts[0]["stack"]
+
+
+def test_different_agent_reports_are_never_merged(tmp_path):
+    from app.services.incident_journal import JournalView
+
+    journal = IncidentJournal(tmp_path / "journal.sqlite3")
+    base = {"event": "agent_observed_incident", "agent": "atomix", "kind": "tool_failure", "impact": "blocked"}
+    for summary in ("The reminder was rejected", "The reminder was rejected", "The calendar lost an event"):
+        journal.add({**base, "summary": summary}, "held_pending")
+    listed = JournalView(journal).list(reviewed=False, severity=None, search="", limit=10, offset=0)["incidents"]
+    assert sorted(row["occurrences"] for row in listed) == [1, 2]

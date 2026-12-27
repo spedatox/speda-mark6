@@ -192,33 +192,42 @@ class MemoryRuntime:
         started = monotonic()
         try:
             async with asyncio.timeout(deadline.remaining()):
-                async with self.store.reader(deadline) as db:
-                    if reference_ids:
-                        result = await search_archive(db, context, query, index=self.store.archive,
-                            limit=len(reference_ids), continuity=True, reference_ids=reference_ids, deadline=deadline)
-                        return (result.get("results", []), result.get("coverage", result["status"]),
-                                (monotonic() - started) * 1000)
+                async def search(text, **scope):
+                    async with self.store.reader(deadline) as db:
+                        return await search_archive(db, context, text, continuity=True, deadline=deadline, **scope)
+
+                if reference_ids:
+                    result = await search(query, index=self.store.archive, limit=len(reference_ids),
+                                          reference_ids=reference_ids)
+                    return (result.get("results", []), result.get("coverage", result["status"]),
+                            (monotonic() - started) * 1000)
+
+                async def latest_conversation():
                     tail_size = self.settings.memory_recent_tail_messages
-                    tail = []
-                    if tail_size:
-                        now = (datetime.fromisoformat(context.prompt_datetime.replace("Z", "+00:00"))
-                               if context.prompt_datetime else datetime.now(utc_zone.utc))
-                        if now.tzinfo is None:
-                            now = now.replace(tzinfo=utc_zone.utc)
-                        since = now - timedelta(hours=self.settings.memory_recent_tail_hours)
-                        latest = await search_archive(db, context, "", limit=tail_size, continuity=True,
-                                                      since=since, deadline=deadline)
-                        # Newest first from the archive; the agent reads a conversation in order.
-                        tail = list(reversed(latest.get("results", [])))
-                        for item in tail:
-                            item["continuity"] = "latest_conversation"
-                    related = await search_archive(db, context, query, index=self.store.archive,
-                                                   limit=4, continuity=True, deadline=deadline) if query.strip() else {}
-                    seen = {item["message_id"] for item in tail}
-                    merged = tail + [item for item in related.get("results", []) if item["message_id"] not in seen]
-                    coverage = ("recent_episodes" if tail else
-                                related.get("coverage", related.get("status", "not_requested")))
-                    return merged, coverage, (monotonic() - started) * 1000
+                    if not tail_size:
+                        return []
+                    now = (datetime.fromisoformat(context.prompt_datetime.replace("Z", "+00:00"))
+                           if context.prompt_datetime else datetime.now(utc_zone.utc))
+                    if now.tzinfo is None:
+                        now = now.replace(tzinfo=utc_zone.utc)
+                    since = now - timedelta(hours=self.settings.memory_recent_tail_hours)
+                    latest = await search("", limit=tail_size, since=since)
+                    # Newest first from the archive; the agent reads a conversation in order.
+                    tail = list(reversed(latest.get("results", [])))
+                    for item in tail:
+                        item["continuity"] = "latest_conversation"
+                    return tail
+
+                async def related_messages():
+                    return await search(query, index=self.store.archive, limit=4) if query.strip() else {}
+
+                # Neither search needs the other's result, so the turn waits for one, not both.
+                tail, related = await asyncio.gather(latest_conversation(), related_messages())
+                seen = {item["message_id"] for item in tail}
+                merged = tail + [item for item in related.get("results", []) if item["message_id"] not in seen]
+                coverage = ("recent_episodes" if tail else
+                            related.get("coverage", related.get("status", "not_requested")))
+                return merged, coverage, (monotonic() - started) * 1000
         except Exception as exc:
             logger.info("recent_context_unavailable", extra={"request_id": context.request_id,
                 "error_type": type(exc).__name__})

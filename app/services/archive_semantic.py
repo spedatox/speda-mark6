@@ -16,6 +16,9 @@ from app.services.semantic_index import _digest, pack_vector, unpack_vector
 PASSAGE_SIZE = 640
 PASSAGE_STEP = 480
 ARCHIVE_KIND = "archive"
+# Must hold every passage of the 24 newest messages for several agents. When it did not, long
+# replies pushed each other out and were embedded again on every turn. About 1.5 KB each.
+RECENT_VECTORS = 4096
 
 
 def message_text(content):
@@ -153,15 +156,17 @@ class SemanticArchive:
                 break
 
         # Recent messages can precede the next scheduled indexing pass.
-        indexed = select(MemoryEmbedding.target_id).where(*self._generation(owner),
-                                                           MemoryEmbedding.section_idx == 0)
-        tail = scoped_messages.with_only_columns(Message.id, Message.content).order_by(Message.id.desc()).limit(25).subquery()
-        rows = (await db.execute(select(tail, tail.c.id.in_(indexed).label("indexed")).order_by(tail.c.id.desc()))).all()
-        fresh = [(identity, start, text) for identity, content, indexed_row in rows[:24] if not indexed_row
-                 for start, text in passages(content)]
+        tail = list(await db.scalars(scoped_messages.with_only_columns(Message.id).order_by(Message.id.desc()).limit(25)))
+        indexed = set(await db.scalars(select(MemoryEmbedding.target_id).where(*self._generation(owner),
+            MemoryEmbedding.section_idx == 0, MemoryEmbedding.target_id.in_(tail)))) if tail else set()
+        unindexed = [identity for identity in tail[:24] if identity not in indexed]
+        contents = dict((await db.execute(select(Message.id, Message.content).where(
+            Message.id.in_(unindexed)))).all()) if unindexed else {}
+        fresh = [(identity, start, text) for identity in unindexed if identity in contents
+                 for start, text in passages(contents[identity])]
         missing = {(owner, identity, start): text for identity, start, text in fresh
                    if (owner, identity, start) not in self.recent_vectors}
-        incomplete = len(rows) == 25 and (owner not in self.backfill_complete or not rows[-1].indexed)
+        incomplete = len(tail) == 25 and (owner not in self.backfill_complete or tail[-1] not in indexed)
         if missing:
             try:
                 async with asyncio.timeout(deadline.remaining() / 2 if deadline else None):
@@ -176,7 +181,7 @@ class SemanticArchive:
             score = float(passage_vector @ vector)
             if score >= min_similarity and (identity not in eligible_scores or score > eligible_scores[identity][1]):
                 eligible_scores[identity] = (start, score)
-        while len(self.recent_vectors) > 128:
+        while len(self.recent_vectors) > RECENT_VECTORS:
             self.recent_vectors.popitem(last=False)
         ordered = sorted(eligible_scores, key=lambda identity: (eligible_scores[identity][1], identity), reverse=True)
         return {identity: eligible_scores[identity][0] for identity in ordered[:limit]}, incomplete

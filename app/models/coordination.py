@@ -27,7 +27,7 @@ class RoomEvent(Base):
     run_id: Mapped[str | None] = mapped_column(String(32), index=True)
     step_id: Mapped[str | None] = mapped_column(String(32))
     speaker: Mapped[str] = mapped_column(String(64))
-    kind: Mapped[str] = mapped_column(String(48))
+    kind: Mapped[str] = mapped_column(String(48), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
 

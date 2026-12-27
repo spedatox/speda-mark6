@@ -12,7 +12,7 @@ class IncidentObservation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["tool_failure", "unexpected_output", "missing_expected_data", "inconsistent_state",
                   "unexpected_side_effect", "service_unavailable", "other_unexpected_event"]
-    impact: Literal["continuing", "blocked", "outcome_uncertain"]
+    impact: Literal["blocked", "outcome_uncertain"]
     observation: str | None = Field(default=None, max_length=650, description=(
         "Briefly state the failed operation, expected behavior, actual result and impact you directly observed. "
         "Omit credentials, private message contents, input payloads and speculation."
@@ -22,9 +22,10 @@ class IncidentObservation(BaseModel):
 class ReportIncidentSkill(Skill):
     name = "report_incident"
     description = (
-        "Queue a Damage Control incident for an error or unexpected event you directly observed. "
-        "Call promptly even if you can recover and continue. "
-        "Choose the closest category and impact; omit conjecture and incidents already captured by the runtime. "
+        "File a fault in SPEDA itself that stopped you from doing the task with no other way left, or that "
+        "leaves an action's outcome unknown. Each report is a repair job for Optimus, so name the tool, what you "
+        "called and the exact error. Do not file what you recovered from or worked around, a rejected input, a "
+        "missing sign-in, or a website that is down. Omit conjecture and failures the runtime already records. "
         "The returned ID confirms local capture for the owner's incident report."
     )
     input_schema = IncidentObservation.model_json_schema()

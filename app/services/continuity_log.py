@@ -21,10 +21,12 @@ import logging
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import literal, select
+from sqlalchemy.orm import load_only
 
 from app.models.iacon import IaconRecord, IaconSourceRetirement
 from app.models.memory_serving import MemoryChange, MemoryServingState, MemoryServingUnit
 from app.schemas.memory_runtime import Deadline
+from app.services.standing_build import BUILD_SECONDS, StandingBuild
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,7 @@ class ContinuityLog:
         self.settings = settings
         self.cache: OrderedDict[tuple, ContinuityBlock] = OrderedDict()
         self.cache_size = cache_size
+        self.builds = StandingBuild()
 
     @property
     def enabled(self) -> bool:
@@ -74,7 +77,8 @@ class ContinuityLog:
         seconds = self.settings.memory_owner_model_deadline_ms / 1000
         try:
             async with asyncio.timeout(seconds):
-                return await self._build(context, Deadline.after(seconds))
+                return await self.builds.get((context.user_id, context.timezone),
+                                             lambda: self._build(context, Deadline.after(BUILD_SECONDS)))
         except (TimeoutError, asyncio.TimeoutError):
             logger.warning("continuity_log_deadline", extra={"user_id": context.user_id})
         except Exception:
@@ -111,14 +115,16 @@ class ContinuityLog:
                 self.cache.move_to_end(key)
                 return self.cache[key]
             rows = (await db.execute(select(MemoryServingUnit, IaconRecord).join(IaconRecord,
-                MemoryServingUnit.stable_key == literal("iacon:") + IaconRecord.id).where(
+                MemoryServingUnit.stable_key == literal("iacon:") + IaconRecord.id).options(load_only(
+                MemoryServingUnit.sections, MemoryServingUnit.dependencies, raiseload=True)).where(
                 MemoryServingUnit.user_id == context.user_id, IaconRecord.user_id == context.user_id,
                 IaconRecord.kind == "state", IaconRecord.status == "accepted",
                 IaconRecord.updated_at >= cutoff,
             ).order_by(IaconRecord.updated_at.desc(), IaconRecord.id).limit(
                 self.settings.memory_continuity_log_max_items))).all()
             dep_ids = {d["source_id"] for unit, _ in rows for d in unit.dependencies}
-            deps = {s.id: s for s in (await db.execute(select(MemoryChange).where(
+            deps = {s.id: s for s in (await db.execute(select(MemoryChange).options(load_only(
+                MemoryChange.content_hash, MemoryChange.created_at, raiseload=True)).where(
                 MemoryChange.user_id == context.user_id, MemoryChange.id.in_(dep_ids),
                 MemoryChange.revoked.is_(False)))).scalars()} if dep_ids else {}
             retired = set((await db.execute(select(IaconSourceRetirement.source_id).where(

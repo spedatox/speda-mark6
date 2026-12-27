@@ -208,11 +208,13 @@ class DamageControl(logging.Handler):
             return
         if record.name == __name__ or not record.name.startswith(("app.", "forge.", "uvicorn.", "asyncio")):
             return
-        if record.levelno < logging.ERROR and not record.name.startswith(("app.", "forge.")):
-            return
-        if self.security_enabled and record.name == "app.middleware.auth" and record.msg == "auth_rejected":
-            # Caddy 401 bursts have their own incident path. Retain the application
-            # log without queuing a model call and Telegram report for each request.
+        # Bursts of rejected logins reach the journal through the security watchdog. Without
+        # one, each rejection is the only security signal there is, so it is filed.
+        unwatched = (not self.security_enabled and record.name == "app.middleware.auth"
+                     and record.msg == "auth_rejected")
+        if record.levelno < logging.ERROR and not unwatched and not getattr(record, "incident", False):
+            # A warning means SPEDA carried on. It stays in the application log; the journal
+            # holds only what stopped work. A call site opts in with extra={"incident": True}.
             return
         record.damage_control_handled = True
         facts = {"event": "runtime_log", "component": record.name, "severity": record.levelname,
@@ -291,7 +293,7 @@ class DamageControl(logging.Handler):
                         pass
                     await process.communicate()
             if not unavailable:
-                self.capture({"event": "container_event_monitor_disconnected"})
+                logger.warning("container_event_monitor_disconnected")
                 unavailable = True
             await asyncio.sleep(15)
 

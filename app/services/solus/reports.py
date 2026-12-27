@@ -49,12 +49,14 @@ def brief(evidence, limit=2000):
     return evidence
 
 
-async def events(db, user_id, book_id, *, before=None, limit=50, event_id=None):
+async def events(db, user_id, book_id, *, before=None, limit=50, event_id=None, between=None):
     await book_for(db, user_id, book_id)
     from sqlalchemy.orm import undefer
     query = select(SolusEvent).options(undefer(SolusEvent.evidence)).where(SolusEvent.book_id == book_id, SolusEvent.posted.is_(True))
     if event_id:
         query = query.where(SolusEvent.id == event_id)
+    if between:
+        query = query.where(SolusEvent.occurred_on.between(*between))
     if before:
         # Stable cursor uses persisted (created_at,id); dates are never user supplied cursors.
         anchor = await db.get(SolusEvent, before)
