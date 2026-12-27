@@ -65,6 +65,12 @@ def _source_passage_text(source: MemoryChange) -> str:
     return body[:1500]
 
 
+# Measured on the four-core production host: with every core the threads wait on each other, a
+# message takes 102 ms instead of 38 and bulk work starves the rest of SPEDA. Same vectors.
+EMBED_THREADS = 2
+EMBED_BATCH = 16
+
+
 class NeuralEmbedder:
     """Process-wide lazy-loaded multilingual ONNX embedder (`multilingual-e5-small`)."""
 
@@ -94,7 +100,7 @@ class NeuralEmbedder:
             if self._model is not None:
                 return self._model
             from fastembed import TextEmbedding
-            kwargs = {"model_name": self.model_name}
+            kwargs = {"model_name": self.model_name, "threads": min(EMBED_THREADS, os.cpu_count() or 1)}
             if self.cache_dir:
                 kwargs["cache_dir"] = self.cache_dir
             self._model = TextEmbedding(**kwargs)
@@ -108,7 +114,11 @@ class NeuralEmbedder:
             return np.zeros((0, self.dims), dtype=np.float32)
         model = self._ensure_model()
         clipped = [t[:1500] for t in texts]
-        vectors = list(model.embed(clipped))
+        # Texts of similar length share a batch, so short ones are not padded to the longest.
+        order = sorted(range(len(clipped)), key=lambda index: len(clipped[index]))
+        vectors = [None] * len(clipped)
+        for index, vector in zip(order, model.embed([clipped[index] for index in order], batch_size=EMBED_BATCH), strict=True):
+            vectors[index] = vector
         mat = np.asarray(vectors, dtype=np.float32)
         norms = np.linalg.norm(mat, axis=1, keepdims=True)
         norms = np.where(norms > 0.0, norms, 1.0)

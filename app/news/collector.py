@@ -115,6 +115,8 @@ async def poll_all(app=None, *, prune: bool = True) -> dict:
             if item["url"] in seen_urls:
                 continue
             seen_urls.add(item["url"])
+            if item["url"] in _folded:
+                continue
             stored = (
                 await db.execute(select(NewsItem.id).where(NewsItem.url == item["url"]))
             ).scalar_one_or_none()
@@ -136,6 +138,9 @@ async def poll_all(app=None, *, prune: bool = True) -> dict:
                 _add_also_in(row, item["outlet"])
                 resolved[index] = row
                 await db.commit()
+                _folded[item["url"]] = None
+                while len(_folded) > _FOLDED_LIMIT:
+                    _folded.pop(next(iter(_folded)))
                 continue
 
             # A genuinely new story.
@@ -177,6 +182,11 @@ _STORY_WINDOW = timedelta(hours=48)
 # loose floor goes to the model, which decides in one batched call per poll.
 _SHORTLIST_FLOOR = 0.45
 _vectors: dict[int, object] = {}   # NewsItem.id → embedding; rows are immutable once stored
+
+# Links already folded into another outlet's story. They have no row of their own, so without
+# this every poll embeds them and asks the model about them again.
+_folded: dict[str, None] = {}
+_FOLDED_LIMIT = 5000
 
 SAME_STORY_JUDGE = (
     "You deduplicate a news feed. Each pair holds a new headline and the closest earlier headline. Decide for "
