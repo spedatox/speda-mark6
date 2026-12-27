@@ -30,7 +30,7 @@ COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
 
 ENV RUSTUP_HOME=/usr/local/rustup PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    PATH=/home/worker/.local/bin:/usr/local/cargo/bin:/usr/local/go/bin:/usr/lib/postgresql/15/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH=/workspace/.autobot-cache/python/bin:/home/worker/.local/bin:/usr/local/cargo/bin:/usr/local/go/bin:/usr/lib/postgresql/15/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN npm install -g --force pnpm@10 yarn@1 typescript \
  && pip install --no-cache-dir uv ruff mypy pytest pytest-cov virtualenv playwright \
  && playwright install --with-deps chromium \
@@ -45,6 +45,7 @@ RUN useradd --uid 1000 --create-home --shell /bin/bash worker \
  && chown -R worker /ms-playwright
 
 ENV HOME=/home/worker \
+    PYTHONUSERBASE=/workspace/.autobot-cache/python \
     PIP_CACHE_DIR=/workspace/.autobot-cache/pip UV_CACHE_DIR=/workspace/.autobot-cache/uv \
     npm_config_cache=/workspace/.autobot-cache/npm npm_config_store_dir=/workspace/.autobot-cache/pnpm \
     GOPATH=/workspace/.autobot-cache/go GOCACHE=/workspace/.autobot-cache/go-build \
