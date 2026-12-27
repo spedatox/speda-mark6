@@ -55,6 +55,3 @@ Thumbs.db
 *.db-shm
 *.db-wal
 *.sqlite3
-
-# Forge runtime activity (root-owned, not source)
-.forge/
