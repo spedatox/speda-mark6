@@ -22,6 +22,7 @@ from app.models.news_desk import NewsEdition
 from app.models.news_item import NewsItem
 from app.models.news_watch import NewsWatch
 from app.news import collector, desk
+from app.news.feeds import GENERAL
 from app.services.n8n import validate_n8n_secret
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ async def news_items(
     if flagged:
         stmt = stmt.where(NewsItem.flagged.is_(True))
     if category:
-        stmt = stmt.where(NewsItem.category == category)
+        stmt = stmt.where(NewsItem.category.in_(GENERAL if category == "gundem" else (category,)))
     rows = (await db.execute(stmt)).scalars().all()
     return [
         {

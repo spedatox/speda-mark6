@@ -91,14 +91,10 @@ fun nearestCorner(centerX: Float, centerY: Float, width: Float, height: Float): 
 fun promptBefore(messages: List<Pair<Boolean, String>>, answerIndex: Int): String {
     if (answerIndex < 0) return ""
     val before = messages.take(answerIndex.coerceAtMost(messages.size))
-    var said = before.lastOrNull { it.first }?.second.orEmpty()
+    val said = before.lastOrNull { it.first }?.second.orEmpty()
     // A reply sent with quoted excerpts carries them as a preamble; the line
     // shows what the owner actually said, not what they quoted.
-    if (said.startsWith(REPLY_CONTEXT)) said = said.substringAfterLast("\n\n")
-    return said.replace(WHITESPACE, " ").trim()
+    return readQuotes(said).text.replace(WHITESPACE, " ").trim()
 }
-
-/** The preamble ChatScreen puts in front of a message sent with reply quotes. */
-const val REPLY_CONTEXT = "Reply context (selected chat excerpts):"
 
 private val WHITESPACE = Regex("\\s+")

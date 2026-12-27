@@ -89,12 +89,17 @@ fun newsDay(day: String, turkish: Boolean): String = runCatching {
     LocalDate.parse(day).format(DateTimeFormatter.ofPattern("d MMMM EEEE", if (turkish) Locale.forLanguageTag("tr") else Locale.UK))
 }.getOrDefault(day)
 
+/** The page's own topics, in page order. */
+fun newsSections(stories: List<NewsStory>): List<String> = stories.map { it.section }.filter { it.isNotBlank() }.distinct()
+
 /** What Friday reads aloud: each line, then what they have to say about it. */
 fun newsScript(edition: NewsEdition): String =
     edition.stories.filterNot { it.muted }.joinToString("\n\n") { "${it.take} ${it.sub.ifBlank { it.say }}" }
 
-/** The owner's question, with the story it is about. Plain text: chat bubbles do not render the owner's Markdown. */
+/** The owner's question, quoting the story it is about. */
 fun newsQuestion(question: String, story: NewsStory): String {
-    val links = story.sources.filter { it.url != null }.take(4).map { "${it.outlet}: ${it.url}" }
-    return (listOf("${question.trim()}\n", story.headline, story.take) + links).joinToString("\n")
+    val links = story.sources.filter { it.url != null }.take(4)
+        .joinToString(", ") { "[${it.outlet}](${it.url!!.replace("(", "%28").replace(")", "%29")})" }
+    val quote = listOf("**${story.headline}**", story.take, links).filter { it.isNotEmpty() }.joinToString("\n")
+    return withQuotes(listOf(quote), question.trim())
 }

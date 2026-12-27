@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AppConfig } from '../lib/types'
 import {
-  newsApi, newsQuestion, newsScript, newsTime,
+  newsApi, newsQuestion, newsSections, newsScript, newsTime,
   type NewsDeskData, type NewsHeadline, type NewsStory, type NewsTopic,
 } from '../lib/news'
 import { useT } from '../lib/i18n'
@@ -73,7 +73,11 @@ export default function NewsDesk({ config, desk, offline, reload, topicId, onTop
   const edition = desk?.edition
   // A story muted a moment ago stays open so muting it can be undone.
   const stories = useMemo(() => edition?.stories.filter(s => !s.muted) ?? [], [edition])
-  const open = edition?.stories.find(s => s.id === picked) ?? stories[0]
+  const [wanted, setSection] = useState<string | null>(null)
+  const sections = newsSections(stories)
+  const section = wanted && sections.includes(wanted) ? wanted : null
+  const shown = section ? stories.filter(s => s.section === section) : stories
+  const open = edition?.stories.find(s => s.id === picked) ?? shown[0]
   const full = picked !== null || topicId !== null
   useEffect(() => { setPicked(null) }, [edition?.id])
   useEffect(() => { void reload() }, [reload])
@@ -96,12 +100,13 @@ export default function NewsDesk({ config, desk, offline, reload, topicId, onTop
     </div></div>
   }
 
-  const [lead, ...others] = stories
+  const [lead, ...others] = shown
   return <div className={full ? 'news-desk news-open' : 'news-desk'}><div className="news-columns">
     <div className="news-page">
       {rest ? <Rest config={config} desk={desk} onBack={() => setRest(false)}
           onUnmute={id => void act(newsApi.drop(config, id))} />
         : <>
+          {sections.length > 1 && <Filter options={sections.map(s => [s, s])} value={section} onChange={s => { back(); setSection(s) }} />}
           {lead && <button className="news-lead" aria-current={topicId === null && open?.id === lead.id} onClick={() => pick(lead.id)}>
             <h2>{lead.take}</h2>
             {lead.sub && <p>{lead.sub}</p>}
@@ -205,10 +210,33 @@ function TopicPane({ config, id, onBack, onDrop, onSeen }: {
   </>
 }
 
+/** One topic at a time; pressing the chosen one again shows everything. */
+function Filter({ options, value, onChange }: { options: [string, string][]; value: string | null; onChange: (v: string | null) => void }) {
+  const t = useT().news
+  return <div className="news-filter" role="group" aria-label={t.filter}>
+    <button aria-pressed={value === null} onClick={() => onChange(null)}>{t.all}</button>
+    {options.map(([id, name]) => <button key={id} aria-pressed={value === id} onClick={() => onChange(value === id ? null : id)}>{name}</button>)}
+  </div>
+}
+
 /** Every other headline of the last two days, and what has been muted. */
 function Rest({ config, desk, onBack, onUnmute }: {
   config: AppConfig; desk: NewsDeskData; onBack: () => void; onUnmute: (id: number) => void
 }) {
+  const t = useT().news
+  const [topic, setTopic] = useState<string | null>(null)
+  return <>
+    <button className="news-back news-always" onClick={onBack}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>{t.frontPage}
+    </button>
+    <Filter options={Object.entries(t.topics)} value={topic} onChange={setTopic} />
+    {desk.muted.length > 0 && <div className="news-mutes"><span className="news-meta">{t.mutedTopics}</span>
+      {desk.muted.map(m => <button key={m.id} className="news-pill" onClick={() => onUnmute(m.id)} title={t.unmute(m.name)} aria-label={t.unmute(m.name)}>{m.name} ×</button>)}</div>}
+    <Headlines key={topic} config={config} desk={desk} topic={topic} />
+  </>
+}
+
+function Headlines({ config, desk, topic }: { config: AppConfig; desk: NewsDeskData; topic: string | null }) {
   const t = useT().news
   const locale = useSettings().settings.locale
   const [rows, setRows] = useState<NewsHeadline[]>([])
@@ -217,18 +245,13 @@ function Rest({ config, desk, onBack, onUnmute }: {
   const load = useCallback(async (before?: number) => {
     setState('loading')
     try {
-      const page = await newsApi.headlines(config, before)
+      const page = await newsApi.headlines(config, before, topic)
       setRows(old => before ? [...old, ...page] : page)
       setState(page.length < 60 ? 'end' : 'more')
     } catch { setState('failed') }
-  }, [config])
+  }, [config, topic])
   useEffect(() => { void load() }, [load])
   return <>
-    <button className="news-back news-always" onClick={onBack}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>{t.frontPage}
-    </button>
-    {desk.muted.length > 0 && <div className="news-mutes"><span className="news-meta">{t.mutedTopics}</span>
-      {desk.muted.map(m => <button key={m.id} className="news-pill" onClick={() => onUnmute(m.id)} title={t.unmute(m.name)} aria-label={t.unmute(m.name)}>{m.name} ×</button>)}</div>}
     {rows.filter(r => !onPage.has(r.id)).map(r => <button key={r.id} className="news-row news-row-small" onClick={() => openLink(r.url)}>
       <h3>{r.title}</h3><span className="news-meta"><em>{r.outlet}</em> <span>{newsTime(r.at, locale)}</span></span>
     </button>)}

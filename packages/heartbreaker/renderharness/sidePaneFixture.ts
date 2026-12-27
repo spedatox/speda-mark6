@@ -50,7 +50,7 @@ export function sidePaneFixture(): Plugin {
         const body = path === `/legion/executions/${executionId}` ? execution
           : path === '/legion/executions' ? [execution]
           : path === '/news/desk' ? newsDesk
-          : path === '/news/items' ? newsHeadlines
+          : path === '/news/items' ? newsHeadlines.filter(h => !url.searchParams.get('category') || h.category === url.searchParams.get('category'))
           : path.startsWith('/news/topics/') ? newsTopic
           : /^\/sessions\/\d+\/room$/.test(path) ? null
           : path.endsWith('/snapshot') ? { session_id: 1, sequence: 2, omitted: 0, cards: [

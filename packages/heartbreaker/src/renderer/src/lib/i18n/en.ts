@@ -86,6 +86,7 @@ const en = {
     ask: 'Ask Friday about this', send: 'Send', isNew: 'New', quiet: 'Nothing new on this yet.',
     loading: 'Loading…', offline: "Couldn't reach the server.", none: "Today's page isn't written yet.",
     writing: "Friday is writing today's page…", failed: "Friday couldn't finish today's page.", writeNow: 'Write it now',
+    all: 'All', filter: 'Filter by topic', topics: { gundem: 'General', dunya: 'World', ekonomi: 'Economy', teknoloji: 'Technology', ai: 'AI', security: 'Cybersecurity', saglik: 'Health' },
     actionFailed: "That didn't go through. Try again.",
   },
   projects: {

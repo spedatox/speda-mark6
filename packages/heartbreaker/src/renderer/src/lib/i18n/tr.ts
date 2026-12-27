@@ -80,6 +80,7 @@ const tr: Dict = {
     ask: "Bu haberi Friday'e sor", send: 'Gönder', isNew: 'Yeni', quiet: 'Bu konuda henüz yeni bir şey yok.',
     loading: 'Yükleniyor…', offline: 'Sunucuya ulaşılamadı.', none: 'Bugünün sayfası henüz yazılmadı.',
     writing: 'Friday bugünün sayfasını yazıyor…', failed: 'Friday bugünün sayfasını tamamlayamadı.', writeNow: 'Şimdi yaz',
+    all: 'Tümü', filter: 'Konuya göre süz', topics: { gundem: 'Gündem', dunya: 'Dünya', ekonomi: 'Ekonomi', teknoloji: 'Teknoloji', ai: 'Yapay zeka', security: 'Siber güvenlik', saglik: 'Sağlık' },
     actionFailed: 'İşlem tamamlanamadı. Tekrar dene.',
   },
   projects: {

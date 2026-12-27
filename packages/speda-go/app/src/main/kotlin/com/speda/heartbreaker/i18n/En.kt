@@ -184,6 +184,8 @@ val En = AppStrings(
         fromDay = { day -> "This page is from $day." },
         mutedNote = { topic -> "“$topic” will stay off your front page." },
         unmute = { topic -> "Show $topic again" },
+        all = "All",
+        topics = listOf("gundem" to "General", "dunya" to "World", "ekonomi" to "Economy", "teknoloji" to "Technology", "ai" to "AI", "security" to "Cybersecurity", "saglik" to "Health"),
     ),
     projects = AppStrings.Projects(
         title = "Projects",

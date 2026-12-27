@@ -49,11 +49,11 @@ async def news(tmp_path, monkeypatch):
     await engine.dispose()
 
 
-async def store(news, title, *, outlet="NTV", also=(), hours=1, summary=""):
+async def store(news, title, *, outlet="NTV", also=(), hours=1, summary="", category="gundem"):
     async with news.db() as db:
         at = datetime.utcnow() - timedelta(hours=hours)
         item = NewsItem(url=f"https://{outlet}.test/{abs(hash((title, outlet)))}", title=title, title_hash=title[:60],
-                        outlet=outlet, category="gundem", summary=summary, published_at=at, fetched_at=at,
+                        outlet=outlet, category=category, summary=summary, published_at=at, fetched_at=at,
                         also_in=json.dumps(list(also)))
         db.add(item)
         await db.commit()
@@ -168,6 +168,17 @@ async def test_older_headlines_come_in_pages(news):
     assert [r["id"] for r in page] == ids[:2:-1]
     page = (await news.http.get("/news/items", params={"limit": 9, "before_id": page[-1]["id"], "since_hours": 48})).json()
     assert [r["id"] for r in page] == ids[2::-1]
+
+
+async def test_headlines_filter_by_topic_and_front_pages_count_as_general(news):
+    kinds = ["security", "anasayfa", "gundem", "", "ekonomi"]
+    ids = [await store(news, f"Story {k}", category=k) for k in kinds]
+
+    async def only(category):
+        rows = (await news.http.get("/news/items", params={"category": category})).json()
+        return {r["id"] for r in rows}
+    assert await only("security") == {ids[0]}
+    assert await only("gundem") == set(ids[1:4])
 
 
 async def test_chat_can_follow_and_mute(news, monkeypatch):

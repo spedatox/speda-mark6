@@ -37,6 +37,8 @@ import type { Dict } from '../lib/i18n/en'
 import AgentMark from './AgentMark'
 import { BRANDS } from '../profile/brands'
 import AgentMentionText from './AgentMentionText'
+import ReplyQuotes from './ReplyQuotes'
+import { readQuotes } from '../lib/replyQuote'
 import { black, fade, tones, white } from '../profile/theme'
 
 const RENDERABLE_LANGS = new Set(['html', 'htm', 'widget', 'svg'])
@@ -1164,7 +1166,9 @@ export default function Message({ message, showAttribution = true, onDelete, onR
   const [thumbDown, setThumbDown] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [editValue, setEditValue] = useState(message.content)
+  // Edit and Copy touch the owner's own words; what they quoted stays as it was.
+  const said = useMemo(() => message.role === 'user' ? readQuotes(message.content) : { quotes: [], text: message.content, prefix: '' }, [message.role, message.content])
+  const [editValue, setEditValue] = useState(said.text)
   const pane = useSidePane()
   const selectSubagent = pane ? (run: SubagentRun) => pane.openWorker(run, { scope: message.id }) : undefined
   useEffect(() => { pane?.updateWorkers(message.id, message.subagents) }, [pane, message.id, message.subagents])
@@ -1319,7 +1323,7 @@ export default function Message({ message, showAttribution = true, onDelete, onR
   )
 
   const copy = () => {
-    navigator.clipboard.writeText(message.content).then(() => {
+    navigator.clipboard.writeText(said.text).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     })
@@ -1341,8 +1345,8 @@ export default function Message({ message, showAttribution = true, onDelete, onR
 
   const saveEdit = () => {
     setEditing(false)
-    if (editValue.trim() && editValue.trim() !== message.content) {
-      onEditAndResend?.(editValue.trim())
+    if (editValue.trim() && editValue.trim() !== said.text) {
+      onEditAndResend?.(said.prefix + editValue.trim())
     }
   }
 
@@ -1361,7 +1365,7 @@ export default function Message({ message, showAttribution = true, onDelete, onR
                 autoFocus
                 value={editValue}
                 onChange={e => setEditValue(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit() } if (e.key === 'Escape') { setEditing(false); setEditValue(message.content) } }}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit() } if (e.key === 'Escape') { setEditing(false); setEditValue(said.text) } }}
                 rows={3}
                 className="hb-glass-xs"
                 style={{
@@ -1377,7 +1381,7 @@ export default function Message({ message, showAttribution = true, onDelete, onR
               <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
                 <button
                   className="hb-btn"
-                  onClick={() => { setEditing(false); setEditValue(message.content) }}
+                  onClick={() => { setEditing(false); setEditValue(said.text) }}
                   style={{ padding: '0.35rem 0.875rem', fontSize: '0.8rem' }}
                 >
                   {t.common.cancel}
@@ -1444,14 +1448,15 @@ export default function Message({ message, showAttribution = true, onDelete, onR
                   // inside the bubble instead of stretching it past its max-width.
                   overflowWrap: 'anywhere', wordBreak: 'break-word', maxWidth: '100%',
                 }}>
-                  <AgentMentionText text={message.content} />
+                  <ReplyQuotes quotes={said.quotes} />
+                  <AgentMentionText text={said.text} />
                 </div>
               )}
               <div style={{ opacity: hovered ? 1 : 0, transition: 'opacity 0.15s', display: 'flex', alignItems: 'center', gap: '0.125rem' }}>
                 {onEditAndResend && !message.trigger && (
                   // An automation's seed turn isn't editable: resending it would
                   // re-file it as the owner's own message and lose the origin.
-                  <ActionBtn title={t.message.editMessage} onClick={() => { setEditValue(message.content); setEditing(true) }}>
+                  <ActionBtn title={t.message.editMessage} onClick={() => { setEditValue(said.text); setEditing(true) }}>
                     <IconEdit />
                   </ActionBtn>
                 )}

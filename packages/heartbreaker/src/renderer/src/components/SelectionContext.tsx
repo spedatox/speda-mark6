@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Ahmet Erol Bayrak
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { withQuotes } from '../lib/replyQuote'
 import { useEffect, useState } from 'react'
 
 /** Capture only selections wholly inside one transcript message. */
@@ -39,6 +40,6 @@ export function useSelectionContext(scope: string, locale: string, focus: () => 
   return {
     panel,
     clear: () => setQuotes([]),
-    withContext: (text: string) => quotes.length ? `Reply context (selected chat excerpts):\n${quotes.map(q => q.split('\n').map(line => '> ' + line).join('\n')).join('\n\n')}\n\n${text}` : text,
+    withContext: (text: string) => withQuotes(quotes, text),
   }
 }

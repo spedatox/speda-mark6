@@ -12,6 +12,7 @@ from app.models.client_compat import HiddenMessage
 from app.models.coordination import Room
 from app.models.message import Message
 from app.models.session import Session
+from app.services.memory_query import strip_reply_quote_prefix
 from app.services.memory_store import source_text
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ class SessionTitles:
                 if placeholder is not None and not reply_text.strip():
                     return
 
-            seed = user_text.strip() or reply_text.strip()
+            seed = strip_reply_quote_prefix(user_text).strip() or reply_text.strip()
             fallback = " ".join(seed.split()[:8]).strip("[] .,!?:;")
             if len(fallback) > 60:
                 fallback = fallback[:60].rstrip() + "…"

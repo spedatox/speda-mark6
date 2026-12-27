@@ -416,9 +416,10 @@ class IgorApi(
     suspend fun dropNewsTopic(config: AppConfig, id: Int): Boolean = news { deleteRequest(config, "/news/topics/$id") } != null
 
     /** Headlines of the last two days, newest first, [NEWS_PAGE] at a time. */
-    suspend fun fetchNewsHeadlines(config: AppConfig, before: Int?): List<NewsHeadline>? = news {
+    suspend fun fetchNewsHeadlines(config: AppConfig, before: Int?, category: String? = null): List<NewsHeadline>? = news {
         val page = before?.let { "&before_id=$it" }.orEmpty()
-        getString(config, "/news/items?since_hours=48&limit=$NEWS_PAGE$page")?.let { json.decodeFromString<List<NewsHeadline>>(it) }
+        val topic = category?.let { "&category=$it" }.orEmpty()
+        getString(config, "/news/items?since_hours=48&limit=$NEWS_PAGE$page$topic")?.let { json.decodeFromString<List<NewsHeadline>>(it) }
     }
 
     /** Null when the server refused or could not be reached. */

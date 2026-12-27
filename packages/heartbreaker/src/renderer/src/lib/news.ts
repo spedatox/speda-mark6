@@ -4,6 +4,7 @@
 /** The news desk's data (app/news/desk.py). SPEDA Go's twin is domain/NewsDesk.kt. */
 import { useCallback, useEffect, useState } from 'react'
 import { authHeaders } from './api'
+import { withQuotes } from './replyQuote'
 import type { AppConfig } from './types'
 
 export interface NewsStory {
@@ -57,8 +58,8 @@ export const newsApi = {
   topic: (c: AppConfig, id: number) => call<NewsTopic>(c, `/topics/${id}`),
   seen: (c: AppConfig, id: number) => call(c, `/topics/${id}/seen`, 'POST'),
   drop: (c: AppConfig, id: number) => call(c, `/topics/${id}`, 'DELETE'),
-  headlines: (c: AppConfig, before?: number) =>
-    call<NewsHeadline[]>(c, `/items?since_hours=48&limit=60${before ? `&before_id=${before}` : ''}`),
+  headlines: (c: AppConfig, before?: number, category?: string | null) =>
+    call<NewsHeadline[]>(c, `/items?since_hours=48&limit=60${before ? `&before_id=${before}` : ''}${category ? `&category=${category}` : ''}`),
 }
 
 /** The desk, kept current: the sidebar's counts need it even while the desk is closed. */
@@ -99,13 +100,16 @@ export function newsTime(iso: string, locale: 'en' | 'tr', now = new Date()): st
   return `${locale === 'en' ? day.replace(/^[mtwfs]/, c => (day === 'today' || day === 'yesterday' ? c : c.toUpperCase())) : day} ${time}`
 }
 
+/** The page's own topics, in page order. */
+export const newsSections = (stories: NewsStory[]) => [...new Set(stories.map(s => s.section).filter(Boolean))]
+
 /** What Friday reads aloud: each line, then what they have to say about it. */
 export function newsScript(edition: NewsEdition): string {
   return edition.stories.filter(s => !s.muted).map(s => [s.take, s.sub || s.say].join(' ')).join('\n\n')
 }
 
-/** The owner's question, with the story it is about. Plain text: chat bubbles do not render the owner's Markdown. */
+/** The owner's question, quoting the story it is about. */
 export function newsQuestion(question: string, story: NewsStory): string {
-  const links = story.sources.filter(s => s.url).slice(0, 4).map(s => `${s.outlet}: ${s.url}`)
-  return [`${question.trim()}\n`, story.headline, story.take, ...links].join('\n')
+  const links = story.sources.filter(s => s.url).slice(0, 4).map(s => `[${s.outlet}](${s.url!.replace(/\(/g, '%28').replace(/\)/g, '%29')})`)
+  return withQuotes([[`**${story.headline}**`, story.take, links.join(', ')].filter(Boolean).join('\n')], question.trim())
 }

@@ -263,6 +263,23 @@
 }
 
 /* ── Embedded widgets opt out of code typography ────────────────────────────
+/* What the owner's message is about: a story or a chat excerpt, above their words. */
+.hb-reply-quote {
+  margin: 0 -8px 10px;
+  padding: 10px 14px;
+  border-radius: calc(12px * var(--r-k));
+  background: rgba(var(--tone-black-rgb), 0.2);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  white-space: normal;
+}
+.hb-reply-quote > div + div { margin-top: 4px; }
+.hb-reply-quote strong { font-weight: 600; font-size: 0.9375rem; }
+.hb-reply-quote span { opacity: 0.85; }
+.hb-reply-quote-sources { font-size: 0.8125rem; }
+.hb-reply-quote a { color: inherit; opacity: 0.75; text-decoration: none; }
+.hb-reply-quote a:hover { opacity: 1; text-decoration: underline; }
+
    Rich blocks (calendar, map, chart) are returned from react-markdown's `code`
    component, so they are mounted INSIDE `.prose code` and silently inherit
    JetBrains Mono at 0.82em. Correct for a code span, wrong for a rendered

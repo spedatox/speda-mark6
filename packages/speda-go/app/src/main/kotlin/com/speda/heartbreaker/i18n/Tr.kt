@@ -187,6 +187,8 @@ val Tr = AppStrings(
         fromDay = { day -> "Bu sayfa $day gününden." },
         mutedNote = { topic -> "“$topic” artık ön sayfanda çıkmayacak." },
         unmute = { topic -> "$topic konusunu yeniden göster" },
+        all = "Tümü",
+        topics = listOf("gundem" to "Gündem", "dunya" to "Dünya", "ekonomi" to "Ekonomi", "teknoloji" to "Teknoloji", "ai" to "Yapay zeka", "security" to "Siber güvenlik", "saglik" to "Sağlık"),
     ),
     projects = AppStrings.Projects(
         title = "Projeler",

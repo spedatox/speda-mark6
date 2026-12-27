@@ -80,6 +80,7 @@ import com.speda.heartbreaker.designsystem.glass.hbHazeSource
 import com.speda.heartbreaker.designsystem.glass.rememberHbHazeState
 import com.speda.heartbreaker.designsystem.brand.Brands
 import com.speda.heartbreaker.domain.AppConfig
+import com.speda.heartbreaker.domain.withQuotes
 import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.HudStrip
 import com.speda.heartbreaker.ui.HbGlassButton
@@ -341,8 +342,7 @@ fun ChatScreen(
 
     /** One turn, from the composer or from the hands-free mic. */
     val sendTurn: (String, List<ImageBlock>, List<DocBlock>, (() -> Unit)?) -> Boolean = { text, images, docs, onUnsent ->
-        val contextualText = if (replyQuotes.isEmpty()) text else
-            "Reply context (selected chat excerpts):\n" + replyQuotes.joinToString("\n\n") { quote -> quote.lines().joinToString("\n") { "> $it" } } + "\n\n" + text
+        val contextualText = withQuotes(replyQuotes, text)
         val accepted = vm.send(
             contextualText,
             IgorApi.StreamOpts(

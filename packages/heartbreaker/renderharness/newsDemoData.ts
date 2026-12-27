@@ -410,5 +410,5 @@ export const newsTopic = { id: 1, name: 'Van depremi', items: [
 
 export const newsHeadlines = Array.from({ length: 12 }, (_, i) => ({
   id: 40 - i, title: ['Asgari ücret için gözler toplantıda', 'İstanbul’da kar beklentisi', 'Yeni yıl için tren seferleri artırıldı'][i % 3],
-  url: 'https://example.com', outlet: ['NTV', 'Sabah', 'Milliyet'][i % 3], at: '2026-12-27T07:00:00Z',
+  url: 'https://example.com', outlet: ['NTV', 'Sabah', 'Milliyet'][i % 3], category: ['ekonomi', 'gundem', 'gundem'][i % 3], at: '2026-12-27T07:00:00Z',
 }))

@@ -64,6 +64,9 @@ FEEDS: list[tuple[str, str, str]] = [
     ("OpenAI", "ai", "https://openai.com/news/rss.xml"),
 ]
 
+# Front pages, mixed feeds and owner extras: general news to someone filtering by topic.
+GENERAL = ("gundem", "anasayfa", "news", "")
+
 
 def enabled_feeds() -> list[tuple[str, str, str]]:
     """The active feed list: the curated registry plus any owner extras.

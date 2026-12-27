@@ -54,6 +54,12 @@ import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -77,6 +83,8 @@ import com.speda.heartbreaker.domain.ToolBadge
 import com.speda.heartbreaker.domain.ToolStatus
 import com.speda.heartbreaker.domain.buildSegments
 import com.speda.heartbreaker.domain.liveStatus
+import com.speda.heartbreaker.domain.QuotePart
+import com.speda.heartbreaker.domain.readQuotes
 import com.speda.heartbreaker.domain.showTurnProgress
 import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.HbText
@@ -176,7 +184,9 @@ private fun UserRow(
     val t = LocalStrings.current
     var showActions by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
-    var editValue by remember(message.id) { mutableStateOf(message.content) }
+    // Edit and Copy touch the owner's own words; what they quoted stays as it was.
+    val said = remember(message.content) { readQuotes(message.content) }
+    var editValue by remember(message.id) { mutableStateOf(said.text) }
 
     // Inline edit-and-resend: the bubble becomes a glass textarea with
     // Cancel / Save & Send (Message.tsx user-edit branch).
@@ -184,11 +194,11 @@ private fun UserRow(
         Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.End) {
             EditBox(value = editValue, onValueChange = { editValue = it })
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(t.common.cancel, tint = null) { editing = false; editValue = message.content; showActions = false }
+                PillButton(t.common.cancel, tint = null) { editing = false; editValue = said.text; showActions = false }
                 PillButton(t.message.saveAndSend, tint = palette.accentBright) {
                     val v = editValue.trim()
                     editing = false; showActions = false
-                    if (v.isNotEmpty() && v != message.content) onEditAndResend?.invoke(v)
+                    if (v.isNotEmpty() && v != said.text) onEditAndResend?.invoke(said.prefix + v)
                 }
             }
         }
@@ -258,7 +268,10 @@ private fun UserRow(
                     .noRippleClick { showActions = !showActions }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                MentionText(message.content, style = HbType.read, color = palette.text)
+                Column {
+                    said.quotes.forEach { ReplyQuote(it) }
+                    MentionText(said.text, style = HbType.read, color = palette.text)
+                }
             }
         }
 
@@ -268,11 +281,45 @@ private fun UserRow(
             ActionBar {
                 if (onReply != null) HbGlassButton(replyLabel, onClick = onReply)
                 if (onEditAndResend != null) {
-                    ActionBtn({ HbGlyphs.Edit(it) }) { editValue = message.content; editing = true }
+                    ActionBtn({ HbGlyphs.Edit(it) }) { editValue = said.text; editing = true }
                 }
-                CopyBtn(message.content)
+                CopyBtn(said.text)
                 if (onDelete != null) ActionBtn({ HbGlyphs.Trash(it) }) { onDelete() }
             }
+        }
+    }
+}
+
+/** What the owner's message is about, as a card above their words (ReplyQuotes.tsx). */
+@Composable
+private fun ReplyQuote(lines: List<List<QuotePart>>) {
+    val palette = LocalHbPalette.current
+    Column(
+        Modifier
+            .padding(bottom = 8.dp)
+            .clip(hbCorner(10.dp))
+            .background(Color.Black.copy(alpha = 0.2f))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        lines.forEach { line ->
+            val sources = line.any { it.url != null }
+            BasicText(
+                buildAnnotatedString {
+                    line.forEach { part ->
+                        val url = part.url
+                        when {
+                            url != null -> withLink(LinkAnnotation.Url(url)) { append(part.text) }
+                            part.bold -> withStyle(SpanStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.text)) { append(part.text) }
+                            else -> append(part.text)
+                        }
+                    }
+                },
+                style = HbType.read.copy(
+                    fontSize = if (sources) 13.sp else 14.sp, lineHeight = 20.sp,
+                    color = palette.text.copy(alpha = if (sources) 0.75f else 0.85f),
+                ),
+            )
         }
     }
 }

@@ -50,7 +50,7 @@ class NewsDeskTest {
         val edition = desk.edition!!
         assertEquals(2, desk.topics.single().new)
         assertEquals("Take. Why.", newsScript(edition))
-        assertEquals("Doğru mu?\n\nHead\nTake.\nNTV: https://n.test", newsQuestion(" Doğru mu? ", edition.stories[0]))
+        assertEquals("$REPLY_CONTEXT\n> **Head**\n> Take.\n> [NTV](https://n.test)\n\nDoğru mu?", newsQuestion(" Doğru mu? ", edition.stories[0]))
     }
 
     @Test
@@ -70,5 +70,12 @@ class NewsDeskTest {
     fun aRefusalIsReportedAsOne() = runBlocking {
         assertNull(api(code = 500).fetchNewsDesk(config))
         assertFalse(api(code = 503).writeNewsEdition(config))
+    }
+
+    @Test
+    fun `the page offers its own topics once each, in page order`() {
+        val story = NewsStory(0, take = "T", headline = "H", subject = "S", say = "x", at = "")
+        val page = listOf("Kripto", "", "Dünya", "Kripto").map { story.copy(section = it) }
+        assertEquals(listOf("Kripto", "Dünya"), newsSections(page))
     }
 }

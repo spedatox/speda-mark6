@@ -7,12 +7,16 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 
-const file = path.join(__dirname, '../src/renderer/src/lib/news.ts')
-const mod = { exports: {} }
-new Function('exports', 'require', ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText)(mod.exports, (name) => (name === './api' ? { authHeaders: (c, extra) => ({ 'X-API-Key': c.apiKey, ...extra }) } : {}))
-const { newsApi, newsTime, newsScript, newsQuestion } = mod.exports
+const load = (name, require) => {
+  const mod = { exports: {} }
+  new Function('exports', 'require', ts.transpileModule(fs.readFileSync(path.join(__dirname, `../src/renderer/src/lib/${name}.ts`), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText)(mod.exports, require)
+  return mod.exports
+}
+const deps = { './api': { authHeaders: (c, extra) => ({ 'X-API-Key': c.apiKey, ...extra }) }, './replyQuote': load('replyQuote') }
+const news = load('news', (name) => deps[name] ?? {})
+const { newsApi, newsTime, newsScript, newsQuestion, newsSections } = news
 const now = new Date('2026-12-27T15:00:00+03:00')
 
 // The same cases as SPEDA Go's NewsDeskTest.kt, so both apps say a time the same way.
@@ -33,7 +37,7 @@ test('Friday reads the page without the muted stories', () => {
 })
 
 test('a question carries the story it is about', () => {
-  assert.equal(newsQuestion(' Is it true? ', story), 'Is it true?\n\nHead\nTake.\nNTV: https://n.test')
+  assert.equal(newsQuestion(' Is it true? ', story), 'Reply context (selected chat excerpts):\n> **Head**\n> Take.\n> [NTV](https://n.test)\n\nIs it true?')
 })
 
 test('muting, unfollowing and paging ask for exactly that', async () => {
@@ -49,4 +53,8 @@ test('muting, unfollowing and paging ask for exactly that', async () => {
     ['DELETE', 'http://x/news/topics/9', undefined],
     ['GET', 'http://x/news/items?since_hours=48&limit=60&before_id=120', undefined],
   ])
+})
+
+test('the page offers its own topics once each, in page order', () => {
+  assert.deepEqual(newsSections([{ section: 'Kripto' }, { section: '' }, { section: 'Dünya' }, { section: 'Kripto' }]), ['Kripto', 'Dünya'])
 })

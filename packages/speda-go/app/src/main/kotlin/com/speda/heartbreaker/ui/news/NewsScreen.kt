@@ -31,6 +31,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +86,7 @@ import com.speda.heartbreaker.domain.NewsStory
 import com.speda.heartbreaker.domain.NewsTopic
 import com.speda.heartbreaker.domain.newsDay
 import com.speda.heartbreaker.domain.newsQuestion
+import com.speda.heartbreaker.domain.newsSections
 import com.speda.heartbreaker.domain.newsScript
 import com.speda.heartbreaker.domain.newsTime
 import com.speda.heartbreaker.i18n.LocalStrings
@@ -150,6 +155,7 @@ fun NewsScreen(
     val edition = desk?.edition
     var picked by remember(edition?.id) { mutableStateOf<Int?>(null) }
     var rest by remember { mutableStateOf(false) }
+    var section by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
     val pageScroll = rememberLazyListState()
     LaunchedEffect(news) { news.reload() }
@@ -205,7 +211,7 @@ fun NewsScreen(
                     RestPage(desk, config, api, turkish, onBack = { rest = false }) { id -> act { api.dropNewsTopic(config, id) } }
                 }
                 edition == null -> Empty(desk, news.offline, failed) { act { api.writeNewsEdition(config) } }
-                else -> FrontPage(desk, turkish, pageScroll, onOpen = { picked = it }, onRest = { rest = true })
+                else -> FrontPage(desk, turkish, pageScroll, section, onSection = { section = it }, onOpen = { picked = it }, onRest = { rest = true })
             }
         }
     }
@@ -244,6 +250,30 @@ private fun Pill(label: String, quiet: Boolean = false, onClick: () -> Unit) {
             .clickable(onClick = onClick).heightIn(min = 40.dp).padding(horizontal = 15.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) { Words(label, 14.sp, FontWeight.SemiBold, color = if (quiet) palette.textDim else palette.text) }
+}
+
+/** One topic at a time; tapping the chosen one again shows everything. */
+@Composable
+private fun Filter(options: List<Pair<String, String>>, value: String?, onChange: (String?) -> Unit) {
+    val t = LocalStrings.current.news
+    val palette = LocalHbPalette.current
+    // The row runs past the page's margins, so it scrolls off the screen's edge.
+    val bleed = Modifier.layout { measurable, constraints ->
+        val margin = 20.dp.roundToPx()
+        val row = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + 2 * margin, maxWidth = constraints.maxWidth + 2 * margin))
+        layout(constraints.maxWidth, row.height) { row.place(-margin, 0) }
+    }
+    Row(bleed.horizontalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        (listOf<Pair<String?, String>>(null to t.all) + options).forEach { (id, name) ->
+            val on = id == value
+            Box(
+                Modifier.clip(hbPill()).background(if (on) palette.glassTintHi else Color.Transparent)
+                    .selectable(selected = on, role = Role.Button) { onChange(if (on) null else id) }
+                    .heightIn(min = 40.dp).padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Words(name, 14.5.sp, FontWeight.SemiBold, color = if (on) palette.text else palette.textDim) }
+        }
+    }
 }
 
 @Composable
@@ -312,14 +342,21 @@ private fun Empty(desk: NewsDesk?, offline: Boolean, failed: Boolean, onWrite: (
 }
 
 @Composable
-private fun FrontPage(desk: NewsDesk, turkish: Boolean, scroll: LazyListState, onOpen: (Int) -> Unit, onRest: () -> Unit) {
+private fun FrontPage(
+    desk: NewsDesk, turkish: Boolean, scroll: LazyListState, wanted: String?, onSection: (String?) -> Unit,
+    onOpen: (Int) -> Unit, onRest: () -> Unit,
+) {
     val t = LocalStrings.current.news
     val palette = LocalHbPalette.current
     val edition = desk.edition ?: return
     val stories = edition.stories.filterNot { it.muted }
+    val sections = newsSections(stories)
+    val section = wanted?.takeIf { it in sections }
+    val shown = if (section == null) stories else stories.filter { it.section == section }
     fun sources(s: NewsStory) = "${t.sources(s.sources.size)}, ${newsTime(s.at, turkish)}"
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = scroll) {
-        itemsIndexed(stories, key = { _, s -> s.id }) { index, s ->
+        if (sections.size > 1) item { Filter(sections.map { it to it }, section, onSection) }
+        itemsIndexed(shown, key = { _, s -> s.id }) { index, s ->
             if (index == 0) {
                 Column(Modifier.fillMaxWidth().clickable { onOpen(s.id) }.padding(bottom = 22.dp)) {
                     Words(s.take, 34.sp, FontWeight.Bold, line = 1.06, spacing = if (Look.plain) (-0.025).em else 0.em, balanced = true)
@@ -489,19 +526,21 @@ private fun RestPage(desk: NewsDesk, config: AppConfig, api: IgorApi, turkish: B
     val t = LocalStrings.current.news
     val links = LocalUriHandler.current
     val scope = rememberCoroutineScope()
-    var rows by remember { mutableStateOf<List<NewsHeadline>>(emptyList()) }
-    var state by remember { mutableStateOf(Page.Loading) }
+    var topic by remember { mutableStateOf<String?>(null) }
+    var rows by remember(topic) { mutableStateOf<List<NewsHeadline>>(emptyList()) }
+    var state by remember(topic) { mutableStateOf(Page.Loading) }
     val onPage = remember(desk.edition) { desk.edition?.stories.orEmpty().flatMap { it.itemIds }.toSet() }
     suspend fun load() {
         state = Page.Loading
-        val next = api.fetchNewsHeadlines(config, before = rows.lastOrNull()?.id)
+        val next = api.fetchNewsHeadlines(config, before = rows.lastOrNull()?.id, category = topic)
         if (next != null) rows = rows + next
         state = when { next == null -> Page.Failed; next.size < IgorApi.NEWS_PAGE -> Page.End; else -> Page.More }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(topic) { load() }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         item {
             Back(t.frontPage, onBack)
+            Filter(t.topics, topic) { topic = it }
             if (desk.muted.isNotEmpty()) {
                 Meta(t.mutedTopics, Modifier.padding(top = 6.dp, bottom = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -276,6 +276,9 @@ data class AppStrings(
         val fromDay: (String) -> String,
         val mutedNote: (String) -> String,
         val unmute: (String) -> String,
+        val all: String,
+        /** Feed category to its name, in the order offered. */
+        val topics: List<Pair<String, String>>,
     )
 
     data class Projects(
