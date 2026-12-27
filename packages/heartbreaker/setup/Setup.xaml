@@ -1,0 +1,186 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="880" Height="540" WindowStyle="None" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" Background="#2468E6" Foreground="White"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="15"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="0" ResizeBorderThickness="0" CornerRadius="0" GlassFrameThickness="0,0,0,1"/>
+  </WindowChrome.WindowChrome>
+
+  <Window.Resources>
+    <Style x:Key="Focus">
+      <Setter Property="Control.Template">
+        <Setter.Value><ControlTemplate>
+          <Rectangle Margin="-4" RadiusX="16" RadiusY="16" Stroke="White" StrokeThickness="2"/>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- The one solid control in the window: white, like the mark. -->
+    <Style x:Key="Primary" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Foreground" Value="#1650C8"/>
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Height" Value="50"/>
+      <Setter Property="MinWidth" Value="148"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="B" CornerRadius="14" Background="White" Padding="28,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#E4EFFF"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="Background" Value="#CBDFFF"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="Quiet" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Height" Value="50"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="B" CornerRadius="14" Background="#00FFFFFF" Padding="20,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#26FFFFFF"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="Background" Value="#3DFFFFFF"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="Chrome" TargetType="Button" BasedOn="{StaticResource Quiet}">
+      <Setter Property="Width" Value="40"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="B" CornerRadius="10" Background="#00FFFFFF">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#33FFFFFF"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.35"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="Switch" TargetType="CheckBox">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <DockPanel Background="Transparent">
+            <Border x:Name="T" DockPanel.Dock="Right" Width="42" Height="24" CornerRadius="12" Background="#33FFFFFF">
+              <Ellipse x:Name="K" Width="18" Height="18" Fill="White" HorizontalAlignment="Left" Margin="3,0"/>
+            </Border>
+            <ContentPresenter VerticalAlignment="Center"/>
+          </DockPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="T" Property="Background" Value="White"/>
+              <Setter TargetName="K" Property="Fill" Value="#1F62E0"/>
+              <Setter TargetName="K" Property="HorizontalAlignment" Value="Right"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid x:Name="Root" ClipToBounds="True">
+    <!-- The app icon's own sky-to-cobalt field, deepest where the text sits. -->
+    <Grid.Background>
+      <LinearGradientBrush StartPoint="1,0" EndPoint="0.12,1">
+        <GradientStop Color="#62BCEF" Offset="0"/>
+        <GradientStop Color="#3F93EA" Offset="0.38"/>
+        <GradientStop Color="#2468E6" Offset="0.72"/>
+        <GradientStop Color="#1B54D2" Offset="1"/>
+      </LinearGradientBrush>
+    </Grid.Background>
+
+    <!-- The same mark again, enormous and barely there, so the field has depth. -->
+    <Viewbox Width="1180" Height="1180" Margin="150,-330,-450,-310" HorizontalAlignment="Right" IsHitTestVisible="False">
+      <Canvas Width="100" Height="100"><Path x:Name="Ghost" Fill="#0DFFFFFF"/></Canvas>
+    </Viewbox>
+
+    <Viewbox x:Name="Hero" Width="350" Height="350" HorizontalAlignment="Right" Margin="0,0,72,0" IsHitTestVisible="False"
+             RenderTransformOrigin="0.5,0.5">
+      <Viewbox.RenderTransform><TransformGroup><ScaleTransform x:Name="HeroScale"/><TranslateTransform x:Name="HeroShift"/></TransformGroup></Viewbox.RenderTransform>
+      <Canvas Width="100" Height="100">
+        <Path x:Name="Shade" Fill="#0B3FA8" Opacity="0.45" Canvas.Top="4"><Path.Effect><BlurEffect Radius="9"/></Path.Effect></Path>
+        <Path x:Name="Glass" Fill="#2EFFFFFF" Stroke="#80FFFFFF" StrokeThickness="0.45" StrokeLineJoin="Round"/>
+        <Path x:Name="Light" Stroke="#FFFFFFFF" StrokeThickness="0.45" StrokeLineJoin="Round">
+          <Path.Fill>
+            <LinearGradientBrush StartPoint="0.2,0" EndPoint="0.8,1">
+              <GradientStop Color="#FFFFFFFF" Offset="0"/>
+              <GradientStop Color="#F2F4FAFF" Offset="0.5"/>
+              <GradientStop Color="#E0CFE4FF" Offset="1"/>
+            </LinearGradientBrush>
+          </Path.Fill>
+        </Path>
+      </Canvas>
+    </Viewbox>
+
+    <TextBlock x:Name="Version" Margin="48,26,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" FontSize="13" Opacity="0.85"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,16,16,0">
+      <Button x:Name="Min" Style="{StaticResource Chrome}"><Path Data="M0 0 H11" Stroke="White" StrokeThickness="1.4"/></Button>
+      <Button x:Name="Close" Style="{StaticResource Chrome}"><Path Data="M0 0 L10 10 M10 0 L0 10" Stroke="White" StrokeThickness="1.4"/></Button>
+    </StackPanel>
+
+    <!-- Welcome -->
+    <StackPanel x:Name="Welcome" Width="370" Margin="48,0,0,44" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+      <TextBlock x:Name="Name1" FontFamily="{DynamicResource Display}" FontWeight="Bold" FontSize="104" LineHeight="84" LineStackingStrategy="BlockLineHeight" Margin="-5,0,0,0" Text="SPEDA"/>
+      <TextBlock FontFamily="{DynamicResource Display}" FontWeight="Light" FontSize="60" LineHeight="58" LineStackingStrategy="BlockLineHeight" Margin="-3,0,0,18" Text="Mark VI"/>
+      <TextBlock x:Name="Lead" TextWrapping="Wrap" LineHeight="23" Opacity="0.94"/>
+      <StackPanel x:Name="Options" Visibility="Collapsed">
+        <Border CornerRadius="14" Background="#24FFFFFF" Padding="16,0,8,0" Height="58">
+          <DockPanel>
+            <Button x:Name="Browse" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Height="40"/>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="PathLabel" FontSize="12" Opacity="0.85"/>
+              <TextBlock x:Name="PathText" FontSize="14" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+        <Border CornerRadius="14" Background="#24FFFFFF" Padding="16,0" Height="50" Margin="0,8,0,0">
+          <CheckBox x:Name="Desktop" Style="{StaticResource Switch}" IsChecked="True" VerticalAlignment="Center"/>
+        </Border>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Margin="0,26,0,0">
+        <Button x:Name="Install" Style="{StaticResource Primary}" IsDefault="True"/>
+        <Button x:Name="More" Style="{StaticResource Quiet}" Margin="8,0,0,0"/>
+      </StackPanel>
+    </StackPanel>
+
+    <!-- Working -->
+    <StackPanel x:Name="Working" Width="370" Margin="48,0,0,44" HorizontalAlignment="Left" VerticalAlignment="Bottom" Visibility="Collapsed">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock x:Name="Percent" FontFamily="{DynamicResource Display}" FontWeight="Light" FontSize="168" LineHeight="128" LineStackingStrategy="BlockLineHeight" Margin="-8,0,0,0" Text="0"/>
+        <TextBlock x:Name="Sign" FontFamily="{DynamicResource Display}" FontWeight="Light" FontSize="56" VerticalAlignment="Top" Margin="8,-2,0,0" Text="%"/>
+      </StackPanel>
+      <TextBlock x:Name="Stage" FontSize="17" Margin="0,20,0,30" AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel x:Name="Team" Orientation="Horizontal"/>
+    </StackPanel>
+
+    <!-- Done / failed share one shape -->
+    <StackPanel x:Name="Result" Width="370" Margin="48,0,0,44" HorizontalAlignment="Left" VerticalAlignment="Bottom" Visibility="Collapsed">
+      <TextBlock x:Name="ResultTitle" FontFamily="{DynamicResource Display}" FontWeight="SemiBold" FontSize="62" LineHeight="56" LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" Margin="-3,0,0,16"/>
+      <TextBlock x:Name="ResultBody" TextWrapping="Wrap" LineHeight="23" Opacity="0.94"/>
+      <StackPanel Orientation="Horizontal" Margin="0,26,0,0">
+        <Button x:Name="ResultGo" Style="{StaticResource Primary}"/>
+        <Button x:Name="ResultClose" Style="{StaticResource Quiet}" Margin="8,0,0,0"/>
+      </StackPanel>
+    </StackPanel>
+  </Grid>
+</Window>

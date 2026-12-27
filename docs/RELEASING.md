@@ -108,8 +108,18 @@ screen. Heartbreaker saves this private connection under Electron's user-data
 directory. The installed application can edit it through its connection settings.
 
 Windows installers are currently unsigned. Code signing requires a separate
-certificate configuration. The NSIS installer preserves the normal per-user
+certificate configuration. The NSIS package preserves the normal per-user
 installation and offers a destination-directory choice.
+
+What the owner sees is `packages/heartbreaker/setup`: a native window that embeds
+the NSIS package and runs it silently. `setup/build.cjs` compiles it after
+packaging with the C# compiler included in Windows. `/S` installs still work.
+To review the design without installing anything, run
+`node setup/build.cjs --preview` in `packages/heartbreaker` and open
+`dist/setup-preview.exe`; `--snapshots <folder>` saves every screen as a PNG.
+
+To release a chosen version, tag the commit and push both together:
+`git push --atomic origin main v3.1.0`. CI reuses the tag on the commit it builds.
 
 Backend image archives are retained as Actions artifacts for three days.
 Verification reports and Windows installers are also retained as workflow

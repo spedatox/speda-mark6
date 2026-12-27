@@ -10,7 +10,9 @@ files:
   - out/**
   - package.json
 
-# Windows installer (NSIS) — lets you pick the install dir.
+# Windows installer. NSIS does the installing; setup/ wraps it in SPEDA's own
+# window, under the same file name (see setup/build.cjs).
+afterAllArtifactBuild: setup/build.cjs
 win:
   target:
     - nsis
