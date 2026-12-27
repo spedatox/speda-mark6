@@ -64,7 +64,6 @@ val Tr = AppStrings(
     ),
     composer = AppStrings.Composer(
         placeholder = "Bugün size nasıl yardımcı olabilirim?",
-        canMakeMistakes = { name -> "$name hata yapabilir" },
         photos = "Fotoğraflar",
         files = "Dosyalar",
         voiceInput = "Sesli giriş",
@@ -241,8 +240,9 @@ val Tr = AppStrings(
     ),
     agentSwitcher = AppStrings.AgentSwitcher(
         eyebrow = "Cephanelik // Speda MARK VI",
-        title = "AJANINI SEÇ",
+        title = "Ajanını seç",
         hint = "SEÇMEK İÇİN DOKUN · ONAYLAMAK İÇİN TEKRAR DOKUN",
+        select = "Seç",
     ),
     settingsTabs = AppStrings.SettingsTabs(
         title = "Ayarlar",
@@ -753,7 +753,7 @@ val Tr = AppStrings(
             "stark" to ("Stark" to "Holografik cam, keskin yazılar"),
             "modern" to ("Modern" to "Derin renk, iri yazı, yumuşak köşeler"),
             "stealth" to ("Stealth" to "Mat siyah; cam yok, parıltı yok"),
-            "mark1" to ("Mark I" to "Ajanın renginde eski bir terminal"),
+            "mark1" to ("Mark I" to "MS-DOS: piksel yazı, çift çizgili pencereler"),
         ),
         locationAwareness = "Konum farkındalığı",
         showThinking = "Düşünmeyi göster",

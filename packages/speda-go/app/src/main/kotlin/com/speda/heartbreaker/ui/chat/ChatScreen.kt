@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.DosPanel
+import com.speda.heartbreaker.ui.shell.StealthEdge
+import com.speda.heartbreaker.designsystem.theme.Look
 import androidx.activity.compose.BackHandler
 import com.speda.heartbreaker.ui.projects.ProjectsScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -408,6 +411,7 @@ fun ChatScreen(
     val listUnderComposer = glass && !voiceOn && state.messages.isNotEmpty()
 
     Box(modifier.fillMaxSize()) {
+        if (Look.stealth && tab == HomeTab.Chat) StealthEdge(brand.agentId, lit = state.messages.isEmpty() && !voiceOn)
         Column(Modifier.fillMaxSize().then(if (tab == HomeTab.Chat) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}).imePadding()) {
             HudStrip(
                 health = health,
@@ -515,7 +519,7 @@ fun ChatScreen(
                                 } else {
                                     LazyColumn(
                                         state = listState,
-                                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = if (Look.stealth) 20.dp else 14.dp),
                                         contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp + if (listUnderComposer) bottomStackHeight else 0.dp),
                                     ) {
                                         items(state.messages, key = { it.id }, contentType = { it.role }) { message ->
@@ -547,7 +551,7 @@ fun ChatScreen(
                         Modifier
                             .fillMaxWidth()
                             .onSizeChanged { bottomStackPx = it.height }
-                            .then(if (listUnderComposer) Modifier.hbHazeBlur(transcriptHaze, palette, fill = COMPOSER_FROST) else Modifier),
+                            .then(if (listUnderComposer) if (Look.dos) Modifier.background(palette.void) else Modifier.hbHazeBlur(transcriptHaze, palette, fill = COMPOSER_FROST) else Modifier),
                     ) {
                         // A peer's safety gate is waiting on an irreversible operation.
                         // Above the composer, never inside the transcript — the same reason
@@ -672,7 +676,7 @@ fun ChatScreen(
         }
 
         // The drawer slides over the transcript, so with glass on it refracts it.
-        CompositionLocalProvider(LocalHazeState provides if (glass) transcriptHaze else null) {
+        CompositionLocalProvider(LocalHazeState provides if (glass) transcriptHaze else null) { DosPanel {
         SidebarDrawer(
             open = drawerOpen,
             brand = brand,
@@ -698,7 +702,7 @@ fun ChatScreen(
             // Moved off the header (note #3) — these live in the profile menu now.
             onToggleComms = { drawerOpen = false; commsOpen = true },
         )
-        }
+        } }
         if (roomActions) RoomActions(state.room, state.isStreaming || membershipBusy, roomError, settings.locale == "tr",
             { action, id -> vm.changeMember(action, id) }, { roomActions = false })
 

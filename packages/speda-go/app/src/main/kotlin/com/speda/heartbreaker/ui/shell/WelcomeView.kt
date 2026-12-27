@@ -3,6 +3,9 @@
 
 package com.speda.heartbreaker.ui.shell
 
+import com.speda.heartbreaker.designsystem.theme.dosCells
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
 import com.speda.heartbreaker.designsystem.theme.tracked
 import com.speda.heartbreaker.designsystem.theme.hud
 import androidx.compose.animation.core.RepeatMode
@@ -113,7 +116,7 @@ fun WelcomeView(
         // wrong only for this greeting, the one string here that's actually
         // Turkish text rather than a fixed HUD/brand term.
         val upperLocale = if (t === com.speda.heartbreaker.i18n.Tr) Locale("tr", "TR") else Locale.ENGLISH
-        text.hud(upperLocale)
+        if (Look.stealth || Look.dos) text else text.hud(upperLocale)
     }
     var typed by remember { mutableStateOf("") }
     var greetingDone by remember { mutableStateOf(false) }
@@ -141,10 +144,12 @@ fun WelcomeView(
         }
     }
 
-    if (Look.plain) {
+    if (Look.id != Look.DEFAULT) {
         val locale = if (t === com.speda.heartbreaker.i18n.Tr) Locale("tr", "TR") else Locale.ENGLISH
         val day = remember(now.dayOfYear, t) { now.format(DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", locale)) }
-        SetupWelcome(brand, "$day\n$clock", typed, remarkTyped, modifier)
+        if (Look.stealth) StealthWelcome(brand, clock, day, typed, remarkTyped, modifier)
+        else if (Look.dos) DosWelcome(brand, clock, day, typed, remarkTyped, modifier)
+        else SetupWelcome(brand, "$day\n$clock", typed, remarkTyped, modifier)
         return
     }
 
@@ -225,6 +230,82 @@ fun WelcomeView(
                 modifier = Modifier.widthIn(max = 420.dp),
             )
         }
+    }
+}
+
+/** Stealth's home: the lock screen's one left edge, under the outline that [StealthEdge] draws. */
+@Composable
+private fun StealthWelcome(brand: Brand, clock: String, day: String, greeting: String, remark: String, modifier: Modifier) {
+    val palette = LocalHbPalette.current
+    var nameSize by remember(brand.agentId) { mutableStateOf(92.sp) }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 22.dp)) {
+            // With the keyboard up the clock steps aside for the words.
+            if (this@BoxWithConstraints.maxHeight > 420.dp) {
+                BasicText(clock, style = TextStyle(fontFamily = HbFonts.Ui, fontWeight = FontWeight.Medium, fontSize = 40.sp, lineHeight = 1.05.em, letterSpacing = 0.02.em, color = palette.text))
+                HbText(day, style = HbType.read.copy(fontSize = 14.sp), color = palette.textDim)
+            }
+            Spacer(Modifier.weight(1f))
+            BasicText(
+                brand.modelNumber.uppercase(Locale.ENGLISH),
+                style = TextStyle(fontFamily = HbFonts.Ui, fontWeight = FontWeight.Medium, fontSize = 20.sp, letterSpacing = 0.1.em, color = palette.accent),
+            )
+            BasicText(
+                brand.name.uppercase(Locale.ENGLISH),
+                style = TextStyle(fontFamily = HbFonts.Ui, fontWeight = FontWeight.Medium, fontSize = nameSize, letterSpacing = 0.05.em, lineHeight = 1.05.em, color = palette.text),
+                maxLines = 1, softWrap = false,
+                onTextLayout = { if (it.didOverflowWidth && nameSize > HERO_MIN) nameSize *= 0.94f },
+            )
+            HbText(brand.tagline, style = HbType.read.copy(fontSize = 15.sp), color = palette.textDim)
+            Spacer(Modifier.height(20.dp))
+            BasicText(greeting, style = TextStyle(fontFamily = HbFonts.Ui, fontWeight = FontWeight.Medium, fontSize = 26.sp, lineHeight = 1.2.em, letterSpacing = 0.02.em, color = palette.text))
+            if (remark.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                HbText(remark, style = HbType.read.copy(fontSize = 15.sp, lineHeight = 1.45.em), color = palette.textDim)
+            }
+        }
+    }
+}
+
+/** Mark I's home: the machine has just started, and its mark is printed in character cells. */
+@Composable
+private fun DosWelcome(brand: Brand, clock: String, day: String, greeting: String, remark: String, modifier: Modifier) {
+    val palette = LocalHbPalette.current
+    var nameSize by remember(brand.agentId) { mutableStateOf(120.sp) }
+    val line = HbType.read.copy(fontSize = 15.sp, lineHeight = 1.4.em)
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // With the keyboard up only the words stay.
+        if (maxHeight > 480.dp && AgentMarks.has(brand.agentId)) {
+            AgentMark(brand.agentId, palette.accent, 176.dp, Finish.Flat, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 22.dp).dosCells())
+        }
+        Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 8.dp)) {
+            BasicText(
+                brand.name.uppercase(Locale.ENGLISH),
+                style = TextStyle(fontFamily = HbFonts.Ui, fontSize = nameSize, lineHeight = 0.9.em, color = Tone.white),
+                maxLines = 1, softWrap = false,
+                onTextLayout = { if (it.didOverflowWidth && nameSize > HERO_MIN) nameSize *= 0.94f },
+            )
+            BasicText(brand.modelNumber.uppercase(Locale.ENGLISH), style = TextStyle(fontFamily = HbFonts.Ui, fontSize = 34.sp, color = palette.accentBright))
+            Spacer(Modifier.height(18.dp))
+            HbText("${brand.tagline}\n$day\n$clock", style = line, color = palette.text)
+            Spacer(Modifier.height(18.dp))
+            HbText(greeting, style = line, color = Tone.white)
+            if (remark.isNotEmpty()) HbText(remark, style = line, color = palette.text)
+        }
+    }
+}
+
+/** Stealth's backdrop: the agent's mark as one thin outline off the right edge, dim behind a conversation. */
+@Composable
+fun StealthEdge(agentId: String, lit: Boolean) {
+    val strength by animateFloatAsState(if (lit) 1f else 0.22f, tween(700), label = "edge")
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+        AgentMark(
+            agentId, LocalHbPalette.current.accent, maxWidth * 1.25f, Finish.Etched,
+            Modifier.wrapContentSize(unbounded = true).align(Alignment.TopEnd).offset(x = maxWidth * 0.62f, y = -maxWidth * 0.1f)
+                .graphicsLayer { alpha = strength },
+            edge = 0.2f,
+        )
     }
 }
 

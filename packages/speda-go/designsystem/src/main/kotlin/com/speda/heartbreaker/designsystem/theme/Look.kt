@@ -51,6 +51,12 @@ object Look {
     /** Sentence case and natural spacing instead of the HUD's wide capitals. */
     val plain: Boolean get() = spec.plainType
 
+    /** Stealth lays its screens out as lists on black, with no panels. */
+    val stealth: Boolean get() = id == "stealth"
+
+    /** Mark I is an MS-DOS machine: a prompt on black, windows in double lines. */
+    val dos: Boolean get() = id == "mark1"
+
     internal fun tone(index: Int): Color = tones[index]
 
     internal fun wear(next: String, accent: String) {

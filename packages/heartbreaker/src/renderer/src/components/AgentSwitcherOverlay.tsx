@@ -5,6 +5,9 @@ import { useEffect, useState, useRef } from 'react'
 import { ROSTER, agentColor } from '../lib/agents'
 import { BRANDS } from '../profile/brands'
 import { Avatar } from './CommBubble'
+import AgentMark from './AgentMark'
+import { AgentCard, useAgentLook } from './LockScreensaver'
+import { useSettings } from '../store/settings'
 import { useT } from '../lib/i18n'
 import { fade, tones } from '../profile/theme'
 
@@ -17,6 +20,9 @@ import { fade, tones } from '../profile/theme'
  * designation panel reads out the agent's spec, and confirming flares the pod
  * before handing off to the theme morph. Fluid-glass language throughout — no
  * grids, brackets, ticks or scanlines.
+ *
+ * That is Stark. The other themes share AgentRoom below, laid out by
+ * theme/agents.css. Focus, keys and confirming are the same for all of them.
  */
 
 const SMOOTH = 'cubic-bezier(0.16, 1, 0.3, 1)'
@@ -96,6 +102,52 @@ function Rings({ color }: { color: string }) {
   )
 }
 
+/** The other themes: a room in the focused agent's palette, their name and
+ *  mark, and the roster. */
+function AgentRoom({ focused, chosen, onFocus, onChoose, onClose, roomRef }: {
+  focused: number; chosen: boolean
+  onFocus: (index: number) => void; onChoose: (index: number) => void; onClose: () => void
+  roomRef: React.RefObject<HTMLDivElement>
+}) {
+  const t = useT()
+  const { theme } = useSettings().settings
+  const id = ROSTER[focused]
+  const look = useAgentLook(agentColor(id))
+  // The previous room stays underneath while the next one fades in over it.
+  const last = useRef(look)
+  const under = last.current
+  useEffect(() => { last.current = look }, [look])
+  return (
+    <div ref={roomRef} tabIndex={-1} role="dialog" aria-modal aria-label={t.agentSwitcher.title}
+      className={chosen ? 'sw sw-chosen' : 'sw'} style={look} onClick={onClose}>
+      <div aria-hidden className="sw-room" style={under} />
+      <div aria-hidden className="sw-room" key={id} />
+      <AgentMark agentId={id} finish="flat" className="hb-ghost" />
+      <div className="sw-page">
+        <h1 className="sw-title">{t.agentSwitcher.title}</h1>
+        <div className="sw-hero lk-stage"><AgentCard key={id} agent={BRANDS[id]} animate={false} /></div>
+        <div role="listbox" aria-label={t.agentSwitcher.title} className="sw-list" onClick={e => e.stopPropagation()}>
+          {ROSTER.map((agentId, i) => (
+            <button key={agentId} role="option" aria-selected={i === focused} lang="en" className="sw-agent"
+              onMouseEnter={() => onFocus(i)} onFocus={() => onFocus(i)} onClick={() => onChoose(i)}>
+              <span aria-hidden className="sw-num">{i + 1}</span>
+              <AgentMark agentId={agentId} size={40} finish="flat" />
+              <span className="sw-name">{BRANDS[agentId].name}</span>
+              <span className="sw-model">{BRANDS[agentId].modelNumber}</span>
+              <span className="sw-role">{BRANDS[agentId].tagline}</span>
+            </button>
+          ))}
+        </div>
+        <div className="sw-keys">
+          <span><b>{theme === 'modern' ? '← →' : '↑ ↓'}</b> {t.agentSwitcher.navigate}</span>
+          <span><b>Enter</b> {t.agentSwitcher.engage}</span>
+          <span><b>Esc</b> {t.agentSwitcher.cancel}</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function AgentSwitcherOverlay({
   onSelect,
   onClose,
@@ -106,6 +158,7 @@ export default function AgentSwitcherOverlay({
   currentAgentId: string
 }) {
   const t = useT()
+  const { theme } = useSettings().settings
   const [selectedIndex, setSelectedIndex] = useState(() => Math.max(0, ROSTER.indexOf(currentAgentId === 'friday' ? 'nightcrawler' : currentAgentId)))
   const [confirming, setConfirming] = useState<number | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -125,15 +178,15 @@ export default function AgentSwitcherOverlay({
     if (confirming !== null) return
     setConfirming(index)
     // Let the lock-in flare play, then hand off to the theme morph.
-    setTimeout(() => onSelect(ROSTER[index]), 400)
+    setTimeout(() => onSelect(ROSTER[index]), theme === 'stark' ? 400 : 180)
   }
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (confirming !== null) return
       if (e.key === 'Escape') { e.preventDefault(); onClose() }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); setSelectedIndex(i => (i + 1) % ROSTER.length) }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); setSelectedIndex(i => (i - 1 + ROSTER.length) % ROSTER.length) }
+      else if (e.key === 'ArrowRight' || (e.key === 'ArrowDown' && theme !== 'stark')) { e.preventDefault(); setSelectedIndex(i => (i + 1) % ROSTER.length) }
+      else if (e.key === 'ArrowLeft' || (e.key === 'ArrowUp' && theme !== 'stark')) { e.preventDefault(); setSelectedIndex(i => (i - 1 + ROSTER.length) % ROSTER.length) }
       else if (e.key === 'Enter') { e.preventDefault(); choose(selectedIndex) }
       else if (/^[1-9]$/.test(e.key)) {
         const n = parseInt(e.key, 10) - 1
@@ -142,7 +195,12 @@ export default function AgentSwitcherOverlay({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [selectedIndex, confirming, onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedIndex, confirming, onClose, theme]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (theme !== 'stark') {
+    return <AgentRoom focused={selectedIndex} chosen={confirming !== null} roomRef={containerRef}
+      onFocus={i => confirming === null && setSelectedIndex(i)} onChoose={choose} onClose={onClose} />
+  }
 
   return (
     <div
@@ -319,9 +377,9 @@ export default function AgentSwitcherOverlay({
         marginTop: '1.4rem', padding: '0.55rem 1.2rem',
         animation: `hintIn 0.7s ${SMOOTH} 0.8s both`,
       }}>
-        <span style={{ color: 'var(--hb-amber-bright)', padding: '0 0.3rem' }}>&larr; &rarr;</span> {t.agentSwitcher.navigate}
-        &middot; <span style={{ color: 'var(--hb-amber-bright)', padding: '0 0.3rem' }}>ENTER</span> {t.agentSwitcher.engage}
-        &middot; <span style={{ color: 'var(--hb-amber-bright)', padding: '0 0.3rem' }}>ESC</span> {t.agentSwitcher.cancel}
+        <span style={{ color: 'var(--hb-amber-bright)', padding: '0 0.3rem' }}>&larr; &rarr;</span> <span style={{ textTransform: 'uppercase' }}>{t.agentSwitcher.navigate}</span>
+        &middot; <span style={{ color: 'var(--hb-amber-bright)', padding: '0 0.3rem' }}>ENTER</span> <span style={{ textTransform: 'uppercase' }}>{t.agentSwitcher.engage}</span>
+        &middot; <span style={{ color: 'var(--hb-amber-bright)', padding: '0 0.3rem' }}>ESC</span> <span style={{ textTransform: 'uppercase' }}>{t.agentSwitcher.cancel}</span>
       </div>
     </div>
   )

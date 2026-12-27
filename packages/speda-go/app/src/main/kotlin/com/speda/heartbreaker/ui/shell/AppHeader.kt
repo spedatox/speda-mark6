@@ -59,9 +59,8 @@ fun AppHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .background(if (Look.plain) Color.Transparent else palette.void)
-            .hbSeamBottom()
+            .height(if (Look.stealth) 48.dp else 40.dp)
+            .then(if (Look.stealth || Look.dos) Modifier else Modifier.background(if (Look.plain) Color.Transparent else palette.void).hbSeamBottom())
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -69,15 +68,19 @@ fun AppHeader(
         // Panel toggle
         Box(
             Modifier
-                .size(width = 30.dp, height = 26.dp)
-                .hbGlass(shape = HbGlassShape.Ctl)
+                .then(if (Look.stealth || Look.dos) Modifier.size(36.dp) else Modifier.size(width = 30.dp, height = 26.dp).hbGlass(shape = HbGlassShape.Ctl))
                 .clickable(onClick = onToggleSidebar),
             contentAlignment = Alignment.Center,
         ) { HbGlyphs.Menu(palette.iconBright) }
 
         // Active session title — the ":ANTON VANKO" query box, now free to run
         // the width of the plate.
-        QueryBox(
+        if (Look.stealth || Look.dos) {
+            HbText(
+                sessionTitle.orEmpty(), Modifier.weight(1f),
+                style = HbType.headerBar.copy(fontSize = if (Look.dos) 16.sp else 22.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.02.tracked), maxLines = 1,
+            )
+        } else QueryBox(
             title = sessionTitle?.ifBlank { null } ?: t.sidebar.newLink,
             modifier = Modifier.weight(1f, fill = false),
         )

@@ -13,6 +13,7 @@ they are wired.
 | `rajdhani_bold.ttf` | Rajdhani 700 | header plates, the agent hero |
 | `inter_variable.ttf` | Inter (variable `wght`) | `--font-read` / `--font-mono` — body copy + readouts |
 | `jetbrains_mono_variable.ttf` | JetBrains Mono (variable `wght`) | code blocks (CodeBlock.tsx) |
+| `mark_one.ttf` | Mark One, JetBrains Mono redrawn on an 8×16 pixel grid by `heartbreaker/scripts/gen-dos-font.py` | everything in Mark I |
 
 All OFL, from Google's official `google/fonts` repo.
 

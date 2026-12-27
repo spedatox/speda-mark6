@@ -102,7 +102,7 @@ export default function MessageList({ onDelete, onRegenerate, onEditAndResend, o
   })
 
   return (
-    <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: '1.5rem 1rem 0.5rem' }}>
+    <div ref={scrollRef} className="hb-scroll" style={{ flex: 1, overflowY: 'auto', padding: '1.5rem 1rem 0.5rem' }}>
       <div style={{ maxWidth: 760, margin: '0 auto' }}>
         {state.messages.map(msg => (
           <MemoMessage

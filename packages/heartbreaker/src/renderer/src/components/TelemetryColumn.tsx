@@ -162,7 +162,7 @@ export default function TelemetryColumn({ config, agentId, open }: Props) {
 
   return (
     <aside
-      className="hb-holo hb-island"
+      className="hb-holo hb-island hb-telemetry"
       style={{
         width: 'var(--sidebar-width)', flexShrink: 0,
         margin: '0 20px 20px 0',

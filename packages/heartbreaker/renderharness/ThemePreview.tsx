@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useState } from 'react'
+import LockScreen from '../src/renderer/src/components/LockScreen'
 import Layout from '../src/renderer/src/components/Layout'
 import NeuralBackground from '../src/renderer/src/components/NeuralBackground'
 import { ProfileContext } from '../src/renderer/src/components/Sidebar'
@@ -27,6 +28,8 @@ const messages: ChatMessage[] = [
 ]
 const sessions = ['Yarınki sunum', 'Haftalık bütçe', 'Sunucu bakımı', 'Tatil planı'].map((title, i) => ({ id: i + 1, title, started_at: '2026-12-27T09:00:00Z' }))
 
+const roster = Object.values(BRANDS)
+
 export default function ThemePreview() {
   const store = useSettingsProvider()
   const [profile, setProfile] = useState(firstProfile)
@@ -43,19 +46,23 @@ export default function ThemePreview() {
   }
   useEffect(() => {
     document.documentElement.lang = 'tr'
-    if (view !== 'settings' && view !== 'news') return
+    if (view === 'agents') { const id = setTimeout(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', altKey: true })), 300); return () => clearTimeout(id) }
+    if (view !== 'settings' && view !== 'news' && view !== 'agentmenu') return
     const click = (match: RegExp) => [...document.querySelectorAll('button')].find((b) => match.test(b.title || b.getAttribute('aria-label') || b.textContent || ''))?.click()
     if (view === 'news') { const id = setTimeout(() => click(/^Haberler/), 300); return () => clearTimeout(id) }
+    if (view === 'agentmenu') { const id = setTimeout(() => click(/^Ajanı değiştir/), 300); return () => clearTimeout(id) }
     const steps = [/Ahmet Erol/, /^Ayarlar/, /^Arayüz/].map((label, i) => setTimeout(() => click(label), 200 + i * 300))
     return () => steps.forEach(clearTimeout)
   }, [])
   return (
-    <SettingsContext.Provider value={{ ...store, settings: { ...store.settings, theme, model: 'demo', sidebarOpen: true, telemetryOpen: false } }}>
+    <SettingsContext.Provider value={{ ...store, settings: { ...store.settings, theme, model: 'demo', sidebarOpen: view !== 'telemetry', telemetryOpen: view === 'telemetry' } }}>
       <ChatContext.Provider value={{ state, dispatch }}>
         <ProfileContext.Provider value={profile}>
           <NeuralBackground agentId={profile.agentId} />
           <Layout profile={profile} config={config} switchAgent={switchAgent} partyEngaged={false}
             inWarRoom={false} onEnterWarRoom={() => {}} onExitWarRoom={() => {}} />
+          {(view === 'lock' || view === 'saver') && <LockScreen agent={profile} agents={[profile, ...roster.filter((b) => b.agentId !== profile.agentId)]}
+            dwellMs={6000} hasPasscode screensaverSeconds={view === 'saver' ? 0.2 : 0} onUnlock={async () => false} />}
         </ProfileContext.Provider>
       </ChatContext.Provider>
     </SettingsContext.Provider>

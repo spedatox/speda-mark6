@@ -81,7 +81,13 @@ export default function AgentMark({
       <svg viewBox="0 0 100 100" width={size} height={size} fill="none"
            className={className} style={style} {...a11y}>
         {title && <title>{title}</title>}
-        <path d={d} stroke={accent} strokeOpacity={0.85} strokeWidth={1.4}
+        {/* Only the half of the stroke outside the mark is kept, so the seams
+            where a mark's own shapes overlap never show. */}
+        <mask id={`${uid}-out`} maskUnits="userSpaceOnUse" x="-5" y="-5" width="110" height="110">
+          <rect x="-5" y="-5" width="110" height="110" fill={tones.white} />
+          <path d={d} fill={tones.black} stroke="none" fillRule={fillRule} />
+        </mask>
+        <path className="agent-mark-edge" mask={`url(#${uid}-out)`} d={d} stroke={accent} strokeOpacity={0.85} strokeWidth={2.8}
               strokeLinejoin="round" />
       </svg>
     )

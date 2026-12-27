@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.designsystem.theme
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -98,9 +100,12 @@ fun HbTheme(
         ThemeEngine.buildPalette(displayedAccent)
     }
 
+    val density = LocalDensity.current
     CompositionLocalProvider(
         LocalHbPalette provides palette,
         LocalAccentHex provides displayedAccent,
+        // The pixel font is a narrow 8 by 16; it gets back in size what it saves in width.
+        LocalDensity provides if (Look.dos) Density(density.density, density.fontScale * 1.15f) else density,
         content = content,
     )
 }

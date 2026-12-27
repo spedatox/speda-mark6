@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
 import com.speda.heartbreaker.designsystem.theme.hbPill
 import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.tracked
@@ -251,7 +253,7 @@ fun Composer(
         docs.clear()
     }
 
-    Column(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = if (Look.stealth) 20.dp else if (Look.dos) 0.dp else 10.dp, vertical = if (Look.dos) 0.dp else 8.dp)) {
         if (isStreaming && text.isNotBlank() && onSteer != null) {
             HbGlassButton(if (language == "tr") "Çalışan yanıta ilet" else "Send to active reply", onClick = {
                 if (!steering && images.isEmpty() && docs.isEmpty()) {
@@ -278,7 +280,11 @@ fun Composer(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .hbGlass(shape = HbGlassShape.Card)
+                    .then(
+                        if (Look.stealth) Modifier.clip(hbCorner(24.dp)).background(palette.void).border(1.dp, Tone.white.copy(alpha = 0.22f), hbCorner(24.dp))
+                        else if (Look.dos) Modifier.drawBehind { drawRect(palette.textFaint, size = Size(size.width, 1.dp.toPx())) }
+                        else Modifier.hbGlass(shape = HbGlassShape.Card),
+                    )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 // Staged attachments — tap one to drop it before sending.
@@ -348,6 +354,8 @@ fun Composer(
                         draftRevision++
                     })
                 }
+                Row {
+                if (Look.dos) Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.Center) { HbText(dosPrompt(agentName), style = HbType.read, color = Tone.white) }
                 BasicTextField(
                     value = draft.value,
                     onValueChange = { v ->
@@ -370,14 +378,15 @@ fun Composer(
                             if (text.isEmpty()) {
                                 HbText(
                                     t.composer.placeholder,
-                                    style = HbType.read.copy(fontSize = 16.sp),
-                                    color = palette.textFaint,
+                                    style = if (Look.dos) HbType.read else HbType.read.copy(fontSize = 16.sp),
+                                    color = palette.textFaint, maxLines = 1,
                                 )
                             }
                             inner()
                         }
                     },
                 )
+                }
 
                 Spacer(Modifier.size(8.dp))
 
@@ -387,7 +396,7 @@ fun Composer(
                         Modifier
                             .size(30.dp)
                             .clip(hbPill())
-                            .hbGlass(shape = HbGlassShape.Pill, state = if (plusOpen) HbGlassState.Active else HbGlassState.Default)
+                            .then(if (Look.stealth || Look.dos) Modifier else Modifier.hbGlass(shape = HbGlassShape.Pill, state = if (plusOpen) HbGlassState.Active else HbGlassState.Default))
                             .clickable { plusOpen = !plusOpen },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -469,7 +478,7 @@ fun Composer(
                     // Model picker keeps its slot on mobile.
                     Row(
                         Modifier
-                            .hbGlass(shape = HbGlassShape.Pill, state = if (pickerOpen) HbGlassState.Active else HbGlassState.Default)
+                            .then(if (Look.stealth || Look.dos) Modifier else Modifier.hbGlass(shape = HbGlassShape.Pill, state = if (pickerOpen) HbGlassState.Active else HbGlassState.Default))
                             .clickable { pickerOpen = !pickerOpen }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -488,27 +497,31 @@ fun Composer(
                     Spacer(Modifier.width(8.dp))
 
                     // Send / stop
+                    val solid = Look.id != Look.DEFAULT
                     Box(
                         Modifier
                             .size(32.dp)
                             .clip(if (Look.plain) hbCorner(12.dp) else hbPill())
-                            .hbGlass(
-                                shape = if (Look.plain) HbGlassShape.Tile else HbGlassShape.Pill,
-                                state = when {
-                                    isStreaming -> HbGlassState.Amber
-                                    canSend -> HbGlassState.Active
-                                    else -> HbGlassState.Default
-                                },
+                            .then(
+                                if (Look.stealth || Look.dos) Modifier
+                                else Modifier.hbGlass(
+                                    shape = if (Look.plain) HbGlassShape.Tile else HbGlassShape.Pill,
+                                    state = when {
+                                        isStreaming -> HbGlassState.Amber
+                                        canSend -> HbGlassState.Active
+                                        else -> HbGlassState.Default
+                                    },
+                                ),
                             )
-                            // Modern's one solid control.
-                            .then(if (Look.plain && canSend && !isStreaming) Modifier.background(Tone.white) else Modifier)
+                            // The one solid control: white in Modern, the accent elsewhere.
+                            .then(if (solid && canSend && !isStreaming) Modifier.background(if (Look.plain) Tone.white else palette.accent) else Modifier)
                             .clickable { if (isStreaming) onStop() else submit() },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (isStreaming) {
                             Box(Modifier.size(10.dp).background(palette.amberBright))
                         } else {
-                            HbGlyphs.ArrowUp(if (canSend && Look.plain) palette.petrol else if (canSend) palette.accentBright else palette.textFaint, size = 15.dp)
+                            HbGlyphs.ArrowUp(if (canSend && Look.plain) palette.petrol else if (canSend && solid) palette.void else if (canSend) palette.accentBright else palette.textFaint, size = 15.dp)
                         }
                     }
                 }
@@ -535,22 +548,11 @@ fun Composer(
             }
 
         }
-
-        // Status strip — centred, as InputBar.tsx does (justifyContent: center).
-        // The web's other segments (Enter to send / Shift+Enter / paste or drop)
-        // are keyboard-and-pointer affordances that don't apply on a phone.
-        Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            HbText(
-                t.composer.canMakeMistakes(agentName),
-                style = HbType.readout.copy(fontSize = 10.sp, letterSpacing = 0.06.tracked),
-                color = palette.iconDim,
-            )
-        }
     }
 }
+
+/** What Mark I writes before the message box and before everything the owner said. */
+internal fun dosPrompt(agentName: String): String = "C:\\${agentName.uppercase(Locale.ENGLISH)}>"
 
 /** The language the switch would move TO — there are two, so "the other one"
  *  is the whole of the toggle's logic. */

@@ -464,7 +464,8 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
               <button
                 key={id}
                 onClick={() => setTab(id)}
-                className="hb-tile"
+                className="hb-tile hb-settings-tab"
+                aria-current={on ? 'page' : undefined}
                 style={{
                   width: '100%', height: 44, padding: '0 14px',
                   display: 'flex', alignItems: 'center', gap: 11, textAlign: 'left',

@@ -315,7 +315,7 @@ function Deck({
           />
         ) : null}
         {/* Kept mounted behind the other screens, so an unsent draft survives a visit to them. */}
-        <div style={{ display: newsAt || projectsAt ? 'none' : 'contents' }}>
+        <div className={newsAt || projectsAt ? 'hb-away' : undefined} style={{ display: newsAt || projectsAt ? 'none' : 'contents' }}>
           <ChatMain
             config={config}
             onSelectSession={handleSelectSession}

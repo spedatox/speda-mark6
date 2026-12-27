@@ -66,6 +66,7 @@ import com.speda.heartbreaker.designsystem.brand.AgentMark
 import com.speda.heartbreaker.designsystem.brand.AgentMarks
 import com.speda.heartbreaker.designsystem.brand.Brands
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.ThemeEngine
 import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
@@ -75,7 +76,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * AGENT SWITCHER — the armoury, ported from AgentSwitcherOverlay.tsx for touch.
+ * AGENT SWITCHER — Stark's armoury (the other themes use [AgentRoom]), ported from AgentSwitcherOverlay.tsx for touch.
  * The room glows in the focused agent's hue, the roster is a scrollable bay of
  * avatar pods.
  *
@@ -90,6 +91,10 @@ fun AgentSwitcherOverlay(
     onSelect: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    if (Look.id != Look.DEFAULT) {
+        AgentRoom(currentAgentId, onSelect, onClose)
+        return
+    }
     val t = LocalStrings.current
     val roster = Brands.ROSTER
     var selected by remember { mutableIntStateOf(roster.indexOf(if (currentAgentId == "friday") "nightcrawler" else currentAgentId).coerceAtLeast(0)) }

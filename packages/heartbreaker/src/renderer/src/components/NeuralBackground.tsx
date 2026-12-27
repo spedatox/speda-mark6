@@ -18,6 +18,8 @@ export default function AmbientBackground({ agentId }: { agentId: string }) {
     <>
       <style>{ambientKeyframes}</style>
       <AgentMark agentId={agentId} finish="flat" className="hb-ghost" />
+      <AgentMark agentId={agentId} finish="etched" color="var(--hb-cyan)" className="hb-edge" />
+      <AgentMark agentId={agentId} finish="flat" className="hb-cells" />
       <div style={containerStyle} aria-hidden>
         {/* Blob 1 — large, slow, dominant presence */}
         <div style={{ ...blobBase, width: '55vw', height: '55vh',

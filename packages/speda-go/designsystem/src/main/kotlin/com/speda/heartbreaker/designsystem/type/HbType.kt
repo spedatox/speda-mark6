@@ -51,8 +51,14 @@ object HbFonts {
         Font(R.font.inter_variable, FontWeight.Bold),
     )
 
-    /** JetBrains Mono — code blocks, and everything in Mark I. */
-    val Mono: FontFamily = FontFamily(
+    /** Mark I's pixel font (scripts/gen-dos-font.py in heartbreaker). One weight under every name, so nothing is thickened. */
+    private val Dos: FontFamily = FontFamily(
+        listOf(FontWeight.Light, FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold, FontWeight.ExtraBold).map { Font(R.font.mark_one, it) },
+    )
+
+    /** JetBrains Mono — code blocks. */
+    val Mono: FontFamily get() = if (Look.dos) Dos else CodeMono
+    private val CodeMono: FontFamily = FontFamily(
         Font(R.font.jetbrains_mono_variable, FontWeight.Normal),
         Font(R.font.jetbrains_mono_variable, FontWeight.Bold),
     )
@@ -67,12 +73,12 @@ object HbFonts {
     val Ui: FontFamily get() = when (Look.spec.fonts) {
         "system" -> FontFamily.SansSerif
         "condensed" -> Condensed
-        "mono" -> Mono
+        "mono" -> Dos
         else -> Rajdhani
     }
     val Read: FontFamily get() = when (Look.spec.fonts) {
         "system" -> FontFamily.SansSerif
-        "mono" -> Mono
+        "mono" -> Dos
         else -> Inter
     }
 }
@@ -92,7 +98,7 @@ object HbType {
         fontFamily = HbFonts.Read,
         fontSize = 15.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 1.7.em,
+        lineHeight = if (Look.dos) 1.4.em else 1.7.em,
         letterSpacing = 0.em,
     )
 

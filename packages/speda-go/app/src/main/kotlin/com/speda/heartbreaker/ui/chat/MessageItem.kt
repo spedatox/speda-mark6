@@ -3,6 +3,10 @@
 
 package com.speda.heartbreaker.ui.chat
 
+import com.speda.heartbreaker.designsystem.theme.Tone
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
 import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.hbCorner
 import androidx.compose.animation.core.LinearEasing
@@ -89,6 +93,7 @@ import com.speda.heartbreaker.domain.showTurnProgress
 import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.HbText
 import com.speda.heartbreaker.ui.HbGlassButton
+import com.speda.heartbreaker.designsystem.brand.Brands
 import com.speda.heartbreaker.designsystem.brand.AgentMark
 import kotlinx.serialization.json.JsonObject
 import com.speda.heartbreaker.domain.roomText
@@ -165,7 +170,7 @@ fun MessageItem(
         }
     }
     if (message.role == Role.User) {
-        UserRow(message, onDelete = onDelete, onEditAndResend = onEditAndResend, onReply = onReply, replyLabel = if (turkish) "Yanıtla" else "Reply")
+        UserRow(message, config?.agentId, onDelete = onDelete, onEditAndResend = onEditAndResend, onReply = onReply, replyLabel = if (turkish) "Yanıtla" else "Reply")
     } else {
         AssistantRow(message, config, downloader, showThinking, api, onDelete = onDelete, onRegenerate = onRegenerate, onReply = onReply, replyLabel = if (turkish) "Yanıtla" else "Reply")
     }
@@ -175,6 +180,7 @@ fun MessageItem(
 @Composable
 private fun UserRow(
     message: ChatMessage,
+    agentId: String?,
     onDelete: (() -> Unit)?,
     onEditAndResend: ((String) -> Unit)?,
     onReply: (() -> Unit)?,
@@ -206,8 +212,8 @@ private fun UserRow(
     }
 
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        horizontalAlignment = Alignment.End,
+        Modifier.fillMaxWidth().padding(top = if (Look.stealth || Look.dos) 14.dp else 0.dp, bottom = 12.dp),
+        horizontalAlignment = if (Look.stealth || Look.dos) Alignment.Start else Alignment.End,
     ) {
         // Attached images — thumbnails, tap to open full screen.
         val images = message.images
@@ -256,21 +262,26 @@ private fun UserRow(
             Box(
                 Modifier
                     .wrapContentWidth()
-                    .widthIn(max = 320.dp)
+                    .then(if (Look.stealth || Look.dos) Modifier else Modifier.widthIn(max = 320.dp))
                     // The plain material — the milky frost, NOT HbGlassState.Tint.
                     // Tint is the active/selected state layer (a 16% accent wash);
                     // using it here made every bubble a flat cyan panel. The web
                     // bubble is `.hb-holo`, i.e. the unified neutral glass, and the
                     // accent shows only where it should: the 1px lit rim.
-                    .hbGlass(shape = HbGlassShape.Ctl, state = HbGlassState.Default)
+                    // Stealth has no bubble: the words stand on the left edge beside a lit bar.
+                    .then(
+                        if (Look.stealth) Modifier.drawBehind { drawRoundRect(palette.accent, size = Size(4.dp.toPx(), size.height), cornerRadius = CornerRadius(2.dp.toPx())) }
+                        else if (Look.dos) Modifier
+                        else Modifier.hbGlass(shape = HbGlassShape.Ctl, state = HbGlassState.Default),
+                    )
                     // The lit surface in themes that fill it.
-                    .then(if (Look.id == Look.DEFAULT) Modifier else Modifier.background(palette.bgUserBubble))
+                    .then(if (Look.plain) Modifier.background(palette.bgUserBubble) else Modifier)
                     .noRippleClick { showActions = !showActions }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .then(if (Look.stealth) Modifier.padding(start = 16.dp) else if (Look.dos) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 10.dp)),
             ) {
                 Column {
                     said.quotes.forEach { ReplyQuote(it) }
-                    MentionText(said.text, style = HbType.read, color = palette.text)
+                    MentionText(if (Look.dos) dosPrompt(roomName(agentId ?: Brands.DEFAULT_AGENT)) + said.text else said.text, style = if (Look.stealth) HbType.read.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium, lineHeight = 26.sp) else HbType.read, color = if (Look.dos) Tone.white else palette.text)
                 }
             }
         }

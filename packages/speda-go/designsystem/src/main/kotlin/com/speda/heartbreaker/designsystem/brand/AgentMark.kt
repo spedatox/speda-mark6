@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
@@ -64,6 +65,8 @@ fun AgentMark(
     size: Dp,
     finish: Finish = Finish.Glass,
     modifier: Modifier = Modifier,
+    /** Outline weight for [Finish.Etched], in the mark's own 100-unit box. */
+    edge: Float = 1.4f,
 ) {
     val path = rememberMarkPath(agentId) ?: return
     Box(modifier.size(size)) {
@@ -76,10 +79,14 @@ fun AgentMark(
             }
             when (finish) {
                 Finish.Flat -> drawPath(scaled, color)
-                Finish.Etched -> drawPath(
-                    scaled, color.copy(alpha = 0.85f),
-                    style = Stroke(width = 1.4f * k, join = StrokeJoin.Round),
-                )
+                // Only the outer half of the stroke is kept, so the seams where a
+                // mark's own shapes overlap never show.
+                Finish.Etched -> clipPath(scaled, ClipOp.Difference) {
+                    drawPath(
+                        scaled, color.copy(alpha = 0.85f),
+                        style = Stroke(width = 2f * edge * k, join = StrokeJoin.Round),
+                    )
+                }
                 Finish.Glass -> drawGlass(scaled, color, k, agentId)
             }
         }

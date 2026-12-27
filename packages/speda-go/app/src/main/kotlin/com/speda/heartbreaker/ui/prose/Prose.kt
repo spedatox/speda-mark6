@@ -3,6 +3,8 @@
 
 package com.speda.heartbreaker.ui.prose
 
+import androidx.compose.ui.platform.LocalDensity
+import com.speda.heartbreaker.designsystem.theme.dosWindow
 import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.tracked
 import com.speda.heartbreaker.designsystem.theme.hbCorner
@@ -400,6 +402,21 @@ private fun HeadingPlate(node: Heading, palette: HbPalette) {
         inlines(node, palette)
     }
 
+    if (Look.stealth) {
+        BasicText(
+            text, Modifier.fillMaxWidth().padding(top = s.top, bottom = s.bottom),
+            style = TextStyle(fontFamily = HbFonts.Ui, fontSize = s.fontSize * 1.2f, fontWeight = FontWeight.Medium, letterSpacing = 0.02.em, lineHeight = 1.2.em, color = Tone.white),
+        )
+        return
+    }
+    if (Look.dos) {
+        BasicText(
+            text, Modifier.padding(top = s.top, bottom = s.bottom).background(palette.petrol).padding(horizontal = 8.dp, vertical = 2.dp),
+            style = TextStyle(fontFamily = HbFonts.Ui, fontSize = s.fontSize, lineHeight = 1.3.em, color = palette.amberBright),
+        )
+        return
+    }
+
     Box(
         Modifier
             .fillMaxWidth()
@@ -494,12 +511,12 @@ private fun Quote(node: BlockQuote, palette: HbPalette) {
         Modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp)
-            .background(if (Look.plain) palette.glassTint else palette.accentDim.copy(alpha = 0.45f))
+            .background(if (Look.stealth || Look.dos) Color.Transparent else if (Look.plain) palette.glassTint else palette.accentDim.copy(alpha = 0.45f))
             .drawBehind {
                 // border-left: 2px solid cyan-dim
                 drawRect(palette.accentDim, Offset.Zero, Size(2.dp.toPx(), size.height))
                 // ::before — a hairline that fades out by 70%
-                drawRect(
+                if (!Look.stealth && !Look.dos) drawRect(
                     brush = Brush.horizontalGradient(
                         0f to palette.lineBright,
                         0.7f to Color.Transparent,
@@ -608,10 +625,10 @@ private fun TableView(node: TableBlock, palette: HbPalette) {
             .fillMaxWidth()
             .padding(vertical = 12.dp),
     ) {
-        val viewport = constraints.maxWidth
+        val viewport = constraints.maxWidth - if (Look.dos) with(LocalDensity.current) { 8.dp.roundToPx() } else 0
         Box(Modifier.horizontalScroll(scroll)) {
             Layout(
-                modifier = Modifier.border(1.dp, palette.line),
+                modifier = if (Look.stealth) Modifier else if (Look.dos) Modifier.dosWindow(palette, palette.void) else Modifier.border(1.dp, palette.line),
                 content = {
                     // Plates first, so they are placed — and therefore drawn —
                     // beneath the text.
@@ -619,13 +636,15 @@ private fun TableView(node: TableBlock, palette: HbPalette) {
                         for (c in 0 until cols) {
                             CellPlate(
                                 fill = when {
+                                    Look.stealth -> Color.Transparent
+                                    Look.dos -> if (row.header) palette.petrol else Color.Transparent
                                     row.header -> palette.accent.copy(alpha = 0.12f)
                                     zebra[r] -> palette.accent.copy(alpha = 0.04f)
                                     else -> Color.Transparent
                                 },
-                                rule = if (row.header) palette.line else hairline,
-                                headLight = row.header,
-                                lastColumn = c == cols - 1,
+                                rule = if (Look.stealth) Tone.white.copy(alpha = 0.14f) else if (Look.dos) palette.accentDim else if (row.header) palette.line else hairline,
+                                headLight = row.header && !Look.stealth && !Look.dos,
+                                lastColumn = Look.stealth || c == cols - 1,
                                 lastRow = r == rows.lastIndex,
                             )
                         }

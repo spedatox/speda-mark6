@@ -133,7 +133,6 @@ data class AppStrings(
 
     data class Composer(
         val placeholder: String,
-        val canMakeMistakes: (String) -> String,
         val photos: String,
         val files: String,
         val voiceInput: String,
@@ -332,6 +331,7 @@ data class AppStrings(
         val eyebrow: String,
         val title: String,
         val hint: String,
+        val select: String,
     )
 
     data class TabInfo(val label: String, val blurb: String)

@@ -3,6 +3,11 @@
 
 package com.speda.heartbreaker.ui.shell
 
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import com.speda.heartbreaker.designsystem.theme.dosWindow
 import com.speda.heartbreaker.designsystem.theme.tracked
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -54,6 +59,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.speda.heartbreaker.designsystem.theme.hbPill
+import com.speda.heartbreaker.designsystem.theme.hbCorner
+import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.data.IgorApi
 import com.speda.heartbreaker.designsystem.brand.Brand
 import com.speda.heartbreaker.designsystem.brand.AgentMark
@@ -192,8 +200,13 @@ fun SidebarDrawer(
                 // blur(28px) of the chat behind it, as the web has it. Without the
                 // blur the only way to stop the transcript ghosting through was to
                 // crank the fill to ~94% — which reads as a tinted panel, not glass.
+                // Stark only: the other themes have their own solid ground.
                 .then(
-                    if (haze != null) {
+                    if (Look.dos) {
+                        Modifier.statusBarsPadding().navigationBarsPadding().padding(6.dp).dosWindow(palette)
+                    } else if (Look.id != Look.DEFAULT) {
+                        Modifier.background(palette.field.getOrNull(2) ?: palette.base)
+                    } else if (haze != null) {
                         Modifier.hazeEffect(state = haze) {
                             blurRadius = 28.dp
                             backgroundColor = palette.void
@@ -218,9 +231,7 @@ fun SidebarDrawer(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
-                        .hbSeamBottom()
-                        .padding(start = 12.dp, end = 6.dp),
+                        .then(if (Look.stealth) Modifier.height(64.dp).padding(start = 20.dp, end = 6.dp) else if (Look.dos) Modifier.height(48.dp).drawBehind { drawRect(palette.accentBright, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }.padding(start = 12.dp, end = 6.dp) else Modifier.height(40.dp).hbSeamBottom().padding(start = 12.dp, end = 6.dp)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
@@ -231,7 +242,7 @@ fun SidebarDrawer(
                         // The mark centres itself against the pair; the rest of
                         // the row stays bottom-aligned so name and model number
                         // keep their shared baseline.
-                        if (AgentMarks.has(brand.agentId)) {
+                        if (AgentMarks.has(brand.agentId) && !Look.stealth) {
                             AgentMark(
                                 agentId = brand.agentId, color = palette.accent, size = 20.dp,
                                 modifier = Modifier.align(Alignment.CenterVertically),
@@ -240,18 +251,18 @@ fun SidebarDrawer(
                         // Only the name may shrink — the model number never truncates.
                         HbText(
                             brand.name,
-                            style = HbType.headerBar.copy(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.14.tracked),
+                            style = HbType.headerBar.copy(fontSize = if (Look.stealth) 28.sp else 17.sp, fontWeight = if (Look.stealth) FontWeight.Medium else FontWeight.ExtraBold, letterSpacing = (if (Look.stealth) 0.08 else 0.14).tracked),
                             color = Tone.white,
                             caps = true,
                             maxLines = 1,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = Modifier.weight(1f, fill = false).then(if (Look.stealth) Modifier.alignByBaseline() else Modifier),
                         )
                         HbText(
                             brand.modelNumber,
                             style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.14.tracked),
                             color = palette.accent,
                             caps = true,
-                            maxLines = 1,
+                            modifier = if (Look.stealth) Modifier.alignByBaseline() else Modifier, maxLines = 1,
                         )
                         Box(Modifier.padding(bottom = 3.dp)) { HbGlyphs.ChevronDown(palette.accentDim) }
                     }
@@ -301,7 +312,16 @@ fun SidebarDrawer(
             }
 
             // ── New conversation ─────────────────────────────────────────────
-            Row(
+            if (Look.stealth) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { onNewChat(); onClose() }.padding(horizontal = 20.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HbText(t.sidebar.newConversation, style = LIST_TYPE, color = palette.accentBright)
+                    HbGlyphs.Plus(palette.accentBright)
+                }
+            } else Row(
                 Modifier
                     .fillMaxWidth()
                     .hbSeamBottom()
@@ -315,7 +335,7 @@ fun SidebarDrawer(
                     t.sidebar.newConversation,
                     style = HbType.headerBar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.14.tracked),
                     color = palette.iconBright,
-                    caps = true,
+                    caps = !Look.dos,
                 )
             }
 
@@ -340,7 +360,7 @@ fun SidebarDrawer(
                     )
                 }
             } else {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp)) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (Look.stealth) 0.dp else 6.dp)) {
                     groups.forEach { group ->
                         item(key = "g:${group.label}") { GroupLabel(translateGroupLabel(group.label, t)) }
                         items(group.items, key = { it.id }) { s ->
@@ -372,9 +392,9 @@ fun SidebarDrawer(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .hbSeamTop()
+                    .then(if (Look.stealth) Modifier else Modifier.hbSeamTop())
                     .clickable { footerMenuOpen = !footerMenuOpen }
-                    .padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+                    .padding(start = if (Look.stealth) 20.dp else 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
@@ -438,10 +458,17 @@ private fun MenuItem(label: String, onClick: () -> Unit, glyph: @Composable (Col
     }
 }
 
+/** Stealth's lists: the tall condensed face, one size throughout. */
+private val LIST_TYPE get() = HbType.headerBar.copy(fontSize = 21.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.02.tracked)
+
 /** `>>: TODAY ────` group heading. */
 @Composable
 private fun GroupLabel(label: String) {
     val palette = LocalHbPalette.current
+    if (Look.stealth) {
+        HbText(label, Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp), HbType.read.copy(fontSize = 13.sp), palette.textFaint)
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -451,7 +478,7 @@ private fun GroupLabel(label: String) {
         HbText(
             label,
             style = HbType.headerBar.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.18.tracked),
-            color = Tone.washPill.copy(alpha = 0.6f),
+            color = if (Look.dos) palette.amberBright else Tone.washPill.copy(alpha = 0.6f),
             caps = true,
         )
         Box(
@@ -491,10 +518,10 @@ private fun TopicsNav(topics: List<FollowedTopic>, onOpen: (Int) -> Unit) {
     GroupLabel(t.followed)
     topics.forEach { topic ->
         Row(
-            Modifier.fillMaxWidth().clickable { onOpen(topic.id) }.padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().clickable { onOpen(topic.id) }.padding(horizontal = if (Look.stealth) 20.dp else 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HbText(topic.name, Modifier.weight(1f), HbType.read.copy(fontSize = 13.5.sp), palette.textDim, maxLines = 1)
+            HbText(topic.name, Modifier.weight(1f), if (Look.stealth) LIST_TYPE else HbType.read.copy(fontSize = 13.5.sp), palette.textDim, maxLines = 1)
             if (topic.new > 0) HbText(t.newCount(topic.new), style = HbType.read.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold), color = palette.text)
         }
     }
@@ -560,15 +587,18 @@ private fun SessionRow(
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(if (active) Tone.amber.copy(alpha = 0.12f) else Color.Transparent)
+                .background(if (active && Look.dos) palette.textFaint else if (active && !Look.stealth) Tone.amber.copy(alpha = 0.12f) else Color.Transparent)
                 .combinedClickable(
                     onClick = { if (!editing) onClick() },
                     onLongClick = { if (!editing) { menuOpen = true; confirmDelete = false } },
                 )
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .then(if (Look.stealth) Modifier.padding(start = 8.dp, end = 12.dp, top = 9.dp, bottom = 9.dp) else Modifier.padding(horizontal = 10.dp, vertical = 9.dp)),
         ) {
-            if (active) {
-                Box(Modifier.width(2.dp).height(20.dp).background(palette.amber).align(Alignment.CenterStart))
+            if (active && !Look.dos) {
+                Box(
+                    Modifier.width(if (Look.stealth) 4.dp else 2.dp).height(20.dp).clip(if (Look.stealth) hbPill() else hbCorner(0.dp))
+                        .background(if (Look.stealth) palette.accent else palette.amber).align(Alignment.CenterStart),
+                )
             }
             if (editing) {
                 LaunchedEffect(Unit) { focus.requestFocus() }
@@ -582,7 +612,7 @@ private fun SessionRow(
                     keyboardActions = KeyboardActions(onDone = { commitRename() }),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = if (active) 8.dp else 0.dp, end = 8.dp)
+                        .padding(start = if (Look.stealth) 12.dp else if (active) 8.dp else 0.dp, end = 8.dp)
                         .focusRequester(focus)
                         .onFocusChanged { if (!it.isFocused && editing) commitRename() },
                 )
@@ -592,7 +622,7 @@ private fun SessionRow(
                 // but it is marked, so the list never implies a conversation was
                 // had outside the workspace that shaped it.
                 Row(
-                    Modifier.padding(start = if (active) 8.dp else 0.dp, end = 16.dp),
+                    Modifier.padding(start = if (Look.stealth) 12.dp else if (active) 8.dp else 0.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (session.projectId != null) {
@@ -601,8 +631,8 @@ private fun SessionRow(
                     }
                     HbText(
                         session.title ?: t.sidebar.newConversation,
-                        style = HbType.read.copy(fontSize = 13.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
-                        color = if (active) Tone.goSelectedText else palette.textDim,
+                        style = if (Look.stealth) LIST_TYPE else HbType.read.copy(fontSize = 13.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (active && Look.dos) palette.void else if (active && Look.stealth) palette.text else if (active) Tone.goSelectedText else palette.textDim,
                         maxLines = 1,
                     )
                 }
@@ -663,6 +693,10 @@ private fun AgentDropdown(current: String, onSelect: (String) -> Unit, onDismiss
         for ((id, b) in Brands.BRANDS) {
             val active = id == current
             val accent = ThemeEngine.parseHex(b.accent)
+            if (Look.id != Look.DEFAULT) {
+                ThemedAgentRow(b, active) { onSelect(id) }
+                continue
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -704,6 +738,48 @@ private fun AgentDropdown(current: String, onSelect: (String) -> Unit, onDismiss
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+/** One agent in the drawer's list, in every theme but Stark. */
+@Composable
+private fun ThemedAgentRow(brand: Brand, active: Boolean, onClick: () -> Unit) {
+    val palette = LocalHbPalette.current
+    val terminal = Look.dos
+    val lit = active && terminal
+    val fill = when {
+        lit -> palette.textFaint
+        active -> Tone.white.copy(alpha = if (Look.plain) 0.14f else 0.07f)
+        else -> Color.Transparent
+    }
+    val mark = when {
+        lit -> palette.void
+        Look.plain -> Tone.white
+        terminal || active -> palette.accent
+        else -> palette.textFaint
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(if (Look.plain) 4.dp else 0.dp).clip(hbCorner(14.dp)).background(fill)
+            .clickable(enabled = !active, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(13.dp),
+    ) {
+        AgentMark(brand.agentId, mark, 26.dp, Finish.Flat)
+        Column(Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                HbText(
+                    if (Look.plain) brand.name else brand.name.uppercase(java.util.Locale.ENGLISH), Modifier.alignByBaseline(),
+                    style = HbType.headerBar.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.06.tracked),
+                    color = if (lit) palette.void else palette.text, maxLines = 1,
+                )
+                HbText(
+                    brand.modelNumber, Modifier.alignByBaseline(),
+                    style = HbType.headerBar.copy(fontSize = 13.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.em),
+                    color = if (lit) palette.void else if (active && !Look.plain) palette.accent else palette.textDim, maxLines = 1,
+                )
+            }
+            HbText(brand.tagline, style = HbType.read.copy(fontSize = 12.5.sp, lineHeight = 1.35.em), color = if (lit) palette.void else palette.textDim, maxLines = 1)
         }
     }
 }

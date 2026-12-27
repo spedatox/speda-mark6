@@ -275,7 +275,7 @@ function GroupLabel({ label }: { label: string }) {
   // fading accent rule — decoration competing with the list it was labelling.
   // The deck's labels are plain caps and get out of the way.
   return (
-    <div style={{
+    <div className="sb-group" style={{
       fontFamily: 'var(--font-ui)',
       fontSize: '0.75rem',
       fontWeight: 600,
@@ -413,7 +413,7 @@ function NewChatBtn({ onClick }: { onClick: () => void }) {
       // that is otherwise a list, so it is the only thing here allowed to carry
       // the brand — the selected row stays neutral on purpose. The class is
       // what supplies the corner: the global reset flattens inline radii.
-      className="hb-glass-sm"
+      className="hb-glass-sm sb-new"
       style={{
         width: '100%', height: 44,
         padding: '0 14px',
@@ -553,7 +553,7 @@ function AgentDropdown({ current, onSelect, onClose }: {
   const agents = Object.values(BRANDS)
 
   return (
-    <div ref={ref} className="hb-holo" style={{
+    <div ref={ref} className="hb-holo ag-menu" style={{
       position: 'absolute', top: 'calc(100% + 2px)', left: 0, right: 0,
       zIndex: 100, overflow: 'hidden',
       animation: 'dropDown 0.12s ease',
@@ -577,62 +577,19 @@ function AgentDropdown({ current, onSelect, onClose }: {
 function AgentRow({ brand, active, onClick }: {
   brand: (typeof BRANDS)[string]; active: boolean; onClick: () => void
 }) {
-  const [hover, setHover] = useState(false)
+  const stark = useSettings().settings.theme === 'stark'
+  const role = <span className="ag-role">{stark ? brand.tagline.split(' ').slice(0, 2).join(' ') : brand.tagline}</span>
   return (
-    <button
-      onClick={onClick}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      style={{
-        width: '100%', padding: '0.45rem 0.75rem',
-        display: 'flex', alignItems: 'center', gap: '0.55rem',
-        background: active ? 'rgba(var(--hb-accent-rgb), 0.12)' : hover ? 'rgba(var(--hb-accent-rgb), 0.06)' : 'transparent',
-        border: 'none',
-        borderLeft: active ? `2px solid ${brand.accent}` : '2px solid transparent',
-        cursor: active ? 'default' : 'pointer',
-        transition: 'background 0.1s',
-        textAlign: 'left',
-      }}
-    >
-      {/* The agent's own mark — carries the colour the dot used to */}
-      <AgentMark
-        agentId={brand.agentId}
-        size={16}
-        color={brand.accent}
-        finish={active ? 'glass' : 'flat'}
-        style={{ flexShrink: 0, opacity: active || hover ? 1 : 0.65,
-                 transition: 'opacity 0.12s' }}
-      />
-      {/* Name + mark — lang="en" keeps CSS uppercase off Turkish casing
-          rules, which would otherwise print ATOMİX / SENTİNEL. */}
-      <div lang="en" style={{ minWidth: 0, flex: 1 }}>
-        <span style={{
-          fontFamily: 'var(--font-ui)',
-          fontSize: '0.72rem', fontWeight: 700,
-          letterSpacing: '0.1em', textTransform: 'uppercase',
-          color: active ? tones.white : hover ? 'var(--hb-text)' : 'var(--hb-text-dim)',
-        }}>
-          {brand.name}
-        </span>
-        <span style={{
-          fontFamily: 'var(--font-ui)',
-          fontSize: '0.62rem', fontWeight: 600,
-          letterSpacing: '0.08em', textTransform: 'uppercase',
-          color: active ? brand.accent : 'var(--hb-text-faint)',
-          marginLeft: '0.35rem',
-        }}>
-          {brand.modelNumber}
-        </span>
-      </div>
-      {/* Domain chip */}
-      <span style={{
-        fontFamily: "var(--font-mono)",
-        fontSize: '0.52rem', letterSpacing: '0.04em',
-        color: 'var(--hb-text-faint)',
-        whiteSpace: 'nowrap',
-      }}>
-        {brand.tagline.split(' ').slice(0, 2).join(' ')}
+    <button onClick={onClick} className="ag-row" aria-current={active || undefined} style={{ '--mine': brand.accent } as React.CSSProperties}>
+      {/* The agent's own mark carries the colour the dot used to. */}
+      <AgentMark agentId={brand.agentId} size={24} color={brand.accent} finish={active && stark ? 'glass' : 'flat'} />
+      {/* lang="en" keeps CSS uppercase off Turkish casing, which would print ATOMİX. */}
+      <span lang="en" className="ag-who">
+        <span className="ag-name">{brand.name}</span>
+        <span className="ag-model">{brand.modelNumber}</span>
+        {!stark && role}
       </span>
+      {stark && role}
     </button>
   )
 }
@@ -655,7 +612,7 @@ function SidebarHeader({ profile, onToggle, onSearch, searchActive, switchAgent 
   const logoSize = brandLen > 18 ? 15 : brandLen > 14 ? 18 : 21
 
   return (
-    <div className="hb-seam-b" style={{
+    <div className="hb-seam-b sb-head" style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between',
       padding: '0 0.5rem 0 0.85rem',
       height: 40,
@@ -793,7 +750,7 @@ function SidebarFooter({ profile, onOpenSettings }: { profile: AppProfile; onOpe
         <SettingsPopup onSettings={onOpenSettings} onClose={() => setMenuOpen(false)} />
       )}
       <button
-        className="hb-seam-t"
+        className="hb-seam-t sb-foot"
         onClick={() => setMenuOpen(v => !v)}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}

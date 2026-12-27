@@ -201,7 +201,7 @@ export default function Header({
     ''
 
   return (
-    <div style={{
+    <div className="hb-head" style={{
       height: 64, flexShrink: 0,
       display: 'flex', alignItems: 'center', gap: 14,
       padding: '0 4px 0 30px',
@@ -222,6 +222,7 @@ export default function Header({
 
       {/* Session title — reads inline over the deck, no plate behind it */}
       <span
+        className="hb-title"
         title={heading ? undefined : activeSession?.title || undefined}
         style={{
           fontFamily: 'var(--font-ui)', fontSize: 22, fontWeight: 600,

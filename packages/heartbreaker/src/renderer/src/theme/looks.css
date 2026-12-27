@@ -2,7 +2,7 @@
    Values belong in THEMES in profile/theme.ts. Imported before heartbreaker.css
    settles the cascade, so these selectors carry the theme attribute. */
 
-/* Whatever lies over the whole window: Mark I's scan lines. */
+/* Whatever lies over the whole window, for a theme that wants a veil. */
 body::after { content: ''; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; background: var(--deck-veil); }
 
 /* The agent's own mark, enormous and barely there. */
@@ -46,16 +46,6 @@ body::after { content: ''; position: fixed; inset: 0; z-index: 2147483000; point
   [data-theme='modern'] .welcome-agent-logo { position: static; translate: none; width: 84px !important; margin-bottom: 1.4rem !important; }
 }
 
-/* ── Stealth ─────────────────────────────────────────────────────────────── */
-[data-theme='stealth'] body * { text-shadow: none !important; }
-[data-theme='stealth'] body .hb-bubble-user { background: transparent !important; border-color: rgba(var(--hb-accent-rgb), 0.55); }
-
-/* ── Mark I ──────────────────────────────────────────────────────────────── */
-[data-theme='mark1'] body * { letter-spacing: -0.03em !important; }
-[data-theme='mark1'] body { text-shadow: 0 0 7px rgba(var(--hb-accent-rgb), 0.35); }
-[data-theme='mark1'] body .hb-bubble-user { background: rgba(var(--hb-accent-rgb), 0.14) !important; border-color: var(--hb-cyan); }
-[data-theme='mark1'] ::selection { background: var(--hb-cyan); color: var(--hb-void); }
-
 /* ── The theme picker ────────────────────────────────────────────────────── */
 .hb-theme-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 16px; }
 .hb-theme-card { display: grid; justify-items: start; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; font-family: inherit; border-radius: 0 !important; outline: none !important; }
@@ -65,6 +55,9 @@ body::after { content: ''; position: fixed; inset: 0; z-index: 2147483000; point
 .hb-theme-card:focus-visible .hb-theme-view { outline: 2px solid var(--hb-text); outline-offset: 4px; }
 .hb-theme-view::after { content: ''; position: absolute; inset: 0; background: var(--deck-veil); }
 .hb-theme-view > * { position: absolute; }
+.hb-theme-view[data-look='mark1'] { border-radius: 0 !important; background: linear-gradient(var(--hb-text), var(--hb-text)) 0 0 / 100% 12px no-repeat, var(--deck-bg); }
+.hb-theme-view[data-look='mark1'] .hb-theme-name { top: 16px; font-size: 32px; line-height: 1; font-weight: 400; color: var(--tone-white); }
+.hb-theme-view[data-look='mark1'] .hb-theme-said { top: 26px; height: 40px; border: 4px double var(--hb-cyan-bright); background: var(--hb-petrol); }
 .hb-theme-name { left: 14px; top: 8px; font: 700 1.3rem/1.4 var(--font-ui); color: var(--hb-cyan); }
 :root body .hb-theme-view .hb-theme-name { text-transform: uppercase !important; }
 :root body .hb-theme-view:is([data-look='stark'], [data-look='stealth']) .hb-theme-name { letter-spacing: 0.12em !important; }

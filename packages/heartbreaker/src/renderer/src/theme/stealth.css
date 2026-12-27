@@ -1,0 +1,105 @@
+/* Stealth, the main screen: the lock screen's idea carried into the app. No
+   panels. Everything hangs from one left edge, set tall and condensed; the
+   chosen thing is lit, the rest is grey; and the agent's mark is a single thin
+   outline running off the right of the window. */
+
+[data-theme='stealth'] body * { text-shadow: none !important; }
+[data-theme='stealth'] { --st-left: 30px; --st-rule: rgba(var(--tone-white-rgb), 0.12); }
+
+/* ── The outline ─────────────────────────────────────────────────────────── */
+.hb-edge { display: none; }
+[data-theme='stealth'] .hb-edge { display: block; position: fixed; z-index: 0; left: max(47vw + 190px, 100vw - 98vh); top: 50%; translate: 0 -50%; width: 118vh; height: 118vh; pointer-events: none; opacity: 0.2; transition: opacity 0.9s ease; }
+[data-theme='stealth'] .hb-edge .agent-mark-edge { stroke-opacity: 0.85; stroke-width: 0.36; }
+[data-theme='stealth']:has(.hb-welcome):not(:has(.hb-away)) .hb-edge { opacity: 1; }
+
+/* ── The sidebar: a list on black ────────────────────────────────────────── */
+[data-theme='stealth'] body aside.hb-island:not(.hb-telemetry) { margin: 0 !important; background: none !important; border: 0; border-right: 1px solid var(--st-rule); border-radius: 0 !important; }
+[data-theme='stealth'] .sb-head { height: 74px !important; padding: 0 12px 0 var(--st-left) !important; }
+[data-theme='stealth'] .sb-head [data-brand-text] { font-size: 1.5rem !important; font-weight: 500 !important; letter-spacing: 0.08em !important; }
+[data-theme='stealth'] .sb-head [data-brand-text] + [data-brand-text] { font-size: 0.95rem !important; }
+[data-theme='stealth'] .sb-head > button:first-child > svg:first-child { display: none; }
+[data-theme='stealth'] :is(.sb-head, .sb-foot)::before, [data-theme='stealth'] :is(.sb-head, .sb-foot)::after { display: none; }
+[data-theme='stealth'] .sb-group { padding: 1.5rem 14px 0.45rem !important; font: 400 0.8125rem/1.3 var(--font-read) !important; letter-spacing: 0 !important; text-transform: none !important; color: var(--hb-text-faint) !important; }
+[data-theme='stealth'] body .hb-row { position: relative; border: 0; background: none; font-family: var(--font-ui) !important; font-size: 1.2rem !important; font-weight: 500 !important; letter-spacing: 0.02em; }
+[data-theme='stealth'] body .hb-row:hover { background: none; }
+[data-theme='stealth'] body .hb-row svg { display: none; }
+[data-theme='stealth'] aside.hb-island .hb-row { padding-left: 14px !important; }
+[data-theme='stealth'] aside.hb-island .hb-row > svg + span { margin-left: 0; }
+[data-theme='stealth'] body .hb-row-active::before { content: ''; position: absolute; left: 0; top: 50%; translate: 0 -50%; width: 4px; height: 1.15em; background: var(--hb-cyan); border-radius: 2px !important; }
+[data-theme='stealth'] body .sb-new { height: 40px !important; border: 0 !important; background: none !important; box-shadow: none !important; font-family: var(--font-ui); }
+[data-theme='stealth'] body .sb-new span { font-size: 1.2rem !important; letter-spacing: 0.02em; color: var(--hb-cyan-bright); }
+[data-theme='stealth'] body .sb-new svg { order: 2; }
+[data-theme='stealth'] .sb-foot { padding: 0.9rem 1rem 1.1rem var(--st-left) !important; }
+
+[data-theme='stealth'] body .hb-telemetry { background: var(--hb-void) !important; border-width: 0 0 0 1px; border-color: var(--st-rule); border-radius: 0 !important; }
+
+/* ── The top row ─────────────────────────────────────────────────────────── */
+[data-theme='stealth'] .hb-title { font-size: 1.7rem !important; font-weight: 500 !important; }
+[data-theme='stealth'] .hb-column:has(.hb-welcome):not(:has(.hb-away)) .hb-title { visibility: hidden; }
+[data-theme='stealth'] body .hb-tile.hb-btn { position: relative; border-color: transparent; background: none !important; }
+[data-theme='stealth'] body .hb-tile.hb-btn:hover { color: var(--hb-text) !important; }
+[data-theme='stealth'] body .hb-tile.glass-active::after { content: ''; position: absolute; left: 25%; right: 25%; bottom: 3px; height: 3px; background: var(--hb-cyan); border-radius: 2px !important; }
+[data-theme='stealth'] .hb-rail { top: 30px !important; gap: 0 !important; }
+
+/* ── The welcome screen ──────────────────────────────────────────────────── */
+[data-theme='stealth'] .hb-welcome { container-type: inline-size; position: relative; align-items: flex-start !important; justify-content: flex-end !important; padding: 0 var(--st-left) 1.6rem !important; }
+[data-theme='stealth'] .hb-welcome > * { text-align: left !important; }
+[data-theme='stealth'] .welcome-agent-logo { display: none; }
+[data-theme='stealth'] .hb-welcome-clock { position: absolute; left: var(--st-left); top: 2px; margin: 0 !important; font-family: var(--font-ui); font-size: 3rem !important; font-weight: 500; line-height: 1; }
+[data-theme='stealth'] .hb-welcome-date { position: absolute; left: var(--st-left); top: 56px; margin: 0 !important; font: 400 0.95rem/1.3 var(--font-read) !important; letter-spacing: 0 !important; text-transform: none !important; color: var(--hb-text-dim) !important; }
+[data-theme='stealth'] .hb-welcome-names { gap: 1.1rem !important; margin: 0 0 0.35rem !important; }
+[data-theme='stealth'] .hb-welcome-name { font-size: clamp(3.2rem, 11.5cqw, 8.6rem) !important; font-weight: 500 !important; letter-spacing: 0.07em !important; line-height: 0.95 !important; margin-left: -0.04em; color: var(--hb-text) !important; }
+[data-theme='stealth'] .hb-welcome-model { font-size: clamp(1.2rem, 3.4cqw, 2.1rem) !important; letter-spacing: 0.1em !important; white-space: nowrap; color: var(--hb-cyan) !important; }
+[data-theme='stealth'] .hb-welcome-tagline { margin: 0 0 1.7rem !important; font: 400 1rem/1.4 var(--font-read) !important; letter-spacing: 0 !important; text-transform: none !important; color: var(--hb-text-dim) !important; }
+[data-theme='stealth'] .hb-welcome-greeting { min-height: 0 !important; font-size: 1.9rem !important; font-weight: 500 !important; letter-spacing: 0.02em !important; line-height: 1.25; }
+[data-theme='stealth'] .hb-welcome-remark { max-width: 34rem !important; margin-top: 0.3rem !important; font-size: 1.05rem !important; letter-spacing: 0 !important; }
+
+/* ── The composer ────────────────────────────────────────────────────────── */
+[data-theme='stealth'] .hb-composer { padding: 0.5rem var(--st-left) 0.875rem !important; }
+[data-theme='stealth'] .hb-composer > div { margin: 0 !important; }
+[data-theme='stealth'] body .hb-composer .hb-holo { border-radius: var(--r-card) !important; background: var(--hb-void) !important; border-color: rgba(var(--tone-white-rgb), 0.22) !important; }
+[data-theme='stealth'] body .hb-composer .hb-holo:focus-within { border-color: var(--hb-cyan) !important; }
+[data-theme='stealth'] .hb-composer .hb-tools { border-top: 0 !important; }
+[data-theme='stealth'] body .hb-tools .hb-glass-xs { border-color: transparent !important; background: none !important; box-shadow: none !important; }
+[data-theme='stealth'] body .hb-tools .hb-glass-xs:hover { color: var(--hb-text) !important; }
+[data-theme='stealth'] body .hb-composer .hb-send { width: 42px !important; height: 34px !important; border-radius: var(--r-tile) !important; }
+[data-theme='stealth'] body .hb-composer .hb-send:not(:disabled) { background: var(--hb-cyan) !important; color: var(--tone-black) !important; }
+[data-theme='stealth'] .hb-strip { justify-content: flex-start !important; }
+
+/* ── The conversation: one column on the same edge ───────────────────────── */
+[data-theme='stealth'] .hb-scroll { padding: 1.5rem var(--st-left) 0.5rem !important; }
+[data-theme='stealth'] .hb-scroll > div { margin: 0 !important; }
+[data-theme='stealth'] .hb-turn-user { justify-content: flex-start !important; margin: 1.6rem 0 0.9rem !important; }
+[data-theme='stealth'] .hb-turn-user > div { max-width: 100% !important; align-items: flex-start !important; }
+[data-theme='stealth'] body .hb-bubble-user { position: relative; padding: 1px 0 1px 18px !important; border: 0; border-radius: 0 !important; background: none !important; font-size: 1.2rem !important; font-weight: 500; line-height: 1.45 !important; color: var(--tone-white) !important; }
+[data-theme='stealth'] .hb-bubble-user::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--hb-cyan); border-radius: 2px !important; }
+[data-theme='stealth'] .hb-reply-quote { margin: 0 0 10px; background: rgba(var(--tone-white-rgb), 0.06); }
+[data-theme='stealth'] .prose :is(h1, h2, h3, h4) { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; font-weight: 500 !important; letter-spacing: 0.02em; text-transform: none; }
+[data-theme='stealth'] .prose h1 { font-size: 2.1rem; }
+[data-theme='stealth'] .prose h2 { font-size: 1.75rem !important; }
+[data-theme='stealth'] .prose h3 { font-size: 1.4rem !important; }
+[data-theme='stealth'] .prose h4 { font-size: 1.2rem; }
+[data-theme='stealth'] .prose ul > li::before { content: ''; top: 0.7em; left: -1.05rem; width: 5px; height: 5px; border-radius: 50% !important; font-size: inherit; background: var(--hb-cyan); }
+[data-theme='stealth'] .prose blockquote { padding: 0.1rem 0 0.1rem 1rem; border-left: 2px solid rgba(var(--tone-white-rgb), 0.3); background: none; }
+[data-theme='stealth'] .prose blockquote::before { display: none; }
+
+/* Tables and cards keep their rules and lose their fills. */
+[data-theme='stealth'] .prose :is(table, .hb-table-scroll) { border-width: 1px 0; border-color: var(--st-rule); border-radius: 0 !important; background: none; }
+[data-theme='stealth'] body .prose :is(th, td), [data-theme='stealth'] body .prose tr:is(:nth-child(even), :hover) td { padding-left: 0; background: none; box-shadow: none; }
+[data-theme='stealth'] body .prose th { font: 400 0.875rem/1.4 var(--font-read); letter-spacing: 0; text-transform: none; color: var(--hb-text-dim); }
+[data-theme='stealth'] body .hb-scroll :is(.hb-holo, .hb-glass, .hb-glass-sm):not(.hb-bubble-user) { background: var(--hb-void) !important; border-color: var(--st-rule); box-shadow: none !important; }
+
+/* ── Settings ────────────────────────────────────────────────────────────── */
+[data-theme='stealth'] body .hb-settings-window { background: var(--hb-void) !important; box-shadow: none !important; }
+[data-theme='stealth'] body .hb-settings-tab { position: relative; border: 0 !important; background: none !important; font-family: var(--font-ui) !important; font-size: 1.25rem !important; font-weight: 500 !important; letter-spacing: 0.02em; }
+[data-theme='stealth'] body .hb-settings-tab:hover { color: var(--hb-text) !important; }
+[data-theme='stealth'] .hb-settings-tab > span { display: none !important; }
+[data-theme='stealth'] .hb-settings-tab[aria-current]::before { content: ''; position: absolute; left: 0; width: 4px; height: 1.15em; background: var(--hb-cyan); border-radius: 2px !important; }
+[data-theme='stealth'] body .hb-setting { padding-left: 0 !important; padding-right: 0 !important; border-width: 0 0 1px !important; border-radius: 0 !important; border-color: var(--st-rule) !important; background: none !important; }
+
+@media (max-width: 767px) {
+  [data-theme='stealth'] { --st-left: 20px; }
+  [data-theme='stealth'] .hb-edge { left: 38vw; top: 34%; width: 125vw; height: 125vw; }
+  [data-theme='stealth'] .hb-welcome-clock { position: static; font-size: 1.6rem !important; }
+  [data-theme='stealth'] .hb-welcome-date { position: static; margin-bottom: 1.2rem !important; }
+}

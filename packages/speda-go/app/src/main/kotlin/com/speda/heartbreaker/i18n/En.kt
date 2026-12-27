@@ -64,7 +64,6 @@ val En = AppStrings(
     ),
     composer = AppStrings.Composer(
         placeholder = "How can I help you today?",
-        canMakeMistakes = { name -> "$name can make mistakes" },
         photos = "Photos",
         files = "Files",
         voiceInput = "Voice input",
@@ -238,8 +237,9 @@ val En = AppStrings(
     ),
     agentSwitcher = AppStrings.AgentSwitcher(
         eyebrow = "Armoury // Speda MARK VI",
-        title = "SELECT YOUR AGENT",
+        title = "Select your agent",
         hint = "TAP TO SELECT · TAP AGAIN TO ENGAGE",
+        select = "Select",
     ),
     settingsTabs = AppStrings.SettingsTabs(
         title = "Settings",
@@ -750,7 +750,7 @@ val En = AppStrings(
             "stark" to ("Stark" to "Holographic glass, sharp lettering"),
             "modern" to ("Modern" to "Deep colour, big type, soft corners"),
             "stealth" to ("Stealth" to "Matte black, no glass, no glow"),
-            "mark1" to ("Mark I" to "An old terminal in the agent's colour"),
+            "mark1" to ("Mark I" to "MS-DOS: pixel type, double-line windows"),
         ),
         locationAwareness = "Location awareness",
         showThinking = "Show thinking",

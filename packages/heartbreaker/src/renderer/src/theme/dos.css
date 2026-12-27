@@ -1,0 +1,112 @@
+/* Mark I: the assistant as it would have run in 1989. A black DOS screen, one
+   pixel font at one size, windows in the agent's colour with double-line
+   frames, a grey menu bar on top and a grey key bar below. */
+
+@font-face { font-family: 'Mark One'; src: url('./mark-one.ttf') format('truetype'); font-display: block; }
+
+[data-theme='mark1'] { --dos-grey: var(--hb-text); --dos-panel: var(--hb-petrol); --dos-bar: 32px; --dos-keys: 28px; --dos-cells: conic-gradient(from 270deg at 6px 6px, var(--tone-black) 90deg, transparent 0) 0 0 / 8px 8px; --dos-frame: 4px double var(--hb-cyan-bright); font-synthesis: none; }
+[data-theme='mark1'] body { -webkit-font-smoothing: none; }
+[data-theme='mark1'] body * { letter-spacing: 0 !important; text-shadow: none !important; box-shadow: none !important; }
+/* The font's grid meets the screen's at 16 px, and DOS had one size anyway. */
+[data-theme='mark1'] body *:not(svg, svg *, .katex, .katex *, .hb-theme-name) { font-family: var(--font-ui) !important; font-size: 16px !important; }
+[data-theme='mark1'] ::selection { background: var(--dos-grey); color: var(--hb-void); }
+[data-theme='mark1'] .hb-column textarea, [data-theme='mark1'] input { caret-color: var(--tone-white); }
+
+/* A window: filled, framed, and brighter text inside. */
+[data-theme='mark1'] body :is(.hb-island, .ag-menu, .hb-composer .hb-glass, .lk-pad .lk-stage, .sw-page) { --hb-cyan: var(--hb-cyan-bright); --hb-cyan-dim: var(--tone-text-frost); --hb-red: var(--tone-danger-text); --hb-text-dim: var(--tone-text-frost); --hb-text-faint: var(--dos-grey); --hb-icon: var(--tone-text-frost); --hb-icon-dim: var(--dos-grey); --hb-line: rgba(var(--tone-white-rgb), 0.3); --hb-text: var(--tone-white); background: var(--dos-panel) !important; border: var(--dos-frame) !important; }
+
+/* ── The menu bar ────────────────────────────────────────────────────────── */
+[data-theme='mark1'] body:has(.hb-head)::before { content: ''; position: fixed; inset: 0; background: linear-gradient(var(--dos-grey), var(--dos-grey)) 0 0 / 100% var(--dos-bar) no-repeat, linear-gradient(var(--dos-grey), var(--dos-grey)) 0 100% / 100% var(--dos-keys) no-repeat; }
+[data-theme='mark1'] body .hb-column { margin: 0 0 var(--dos-keys) !important; }
+[data-theme='mark1'] .hb-head { height: var(--dos-bar) !important; margin-bottom: 14px; padding-left: 16px !important; }
+[data-theme='mark1'] .hb-head :is(.hb-title, .hb-title ~ *) { color: var(--hb-void) !important; }
+[data-theme='mark1'] .hb-title { font-weight: 400 !important; }
+[data-theme='mark1'] .hb-rail { top: 0 !important; right: 8px !important; gap: 0 !important; }
+[data-theme='mark1'] body :is(.hb-rail, .hb-head) .hb-btn { width: 40px !important; height: var(--dos-bar) !important; border: 0 !important; background: none !important; color: var(--hb-void) !important; }
+[data-theme='mark1'] body :is(.hb-rail, .hb-head) .hb-btn:is(:hover, .glass-active) { background: var(--hb-void) !important; color: var(--tone-white) !important; }
+
+/* ── The sidebar: a file panel ───────────────────────────────────────────── */
+[data-theme='mark1'] body aside.hb-island { margin-top: calc(var(--dos-bar) + 10px) !important; margin-bottom: calc(var(--dos-keys) + 10px) !important; }
+[data-theme='mark1'] body aside.hb-island:not(.hb-telemetry) { margin-left: 10px !important; }
+[data-theme='mark1'] body aside.hb-telemetry { margin-top: 0 !important; margin-right: 10px !important; }
+[data-theme='mark1']:has(.hb-telemetry) .hb-cells { right: calc(var(--sidebar-width) + 40px) !important; }
+[data-theme='mark1'] :is(.sb-head, .sb-foot)::before, [data-theme='mark1'] :is(.sb-head, .sb-foot)::after { display: none; }
+[data-theme='mark1'] .sb-head { border-bottom: 1px solid var(--hb-cyan-bright); }
+[data-theme='mark1'] .sb-foot { border-top: 1px solid var(--hb-cyan-bright); }
+[data-theme='mark1'] body .sb-foot [data-brand-text], [data-theme='mark1'] body .sb-foot span { color: var(--tone-text-frost) !important; }
+[data-theme='mark1'] .sb-group { color: var(--hb-amber-bright) !important; }
+[data-theme='mark1'] body .hb-row { border: 0; background: none; font-weight: 400 !important; }
+[data-theme='mark1'] body .hb-row:hover { background: rgba(var(--tone-black-rgb), 0.35) !important; }
+[data-theme='mark1'] body .hb-row-active, [data-theme='mark1'] body .hb-row-active:hover { background: var(--dos-grey) !important; --hb-icon: var(--hb-void); --hb-icon-dim: var(--hb-void); }
+[data-theme='mark1'] body .hb-row-active, [data-theme='mark1'] body .hb-row-active * { color: var(--hb-void) !important; }
+[data-theme='mark1'] body .sb-new { border: 0 !important; background: var(--hb-void) !important; }
+[data-theme='mark1'] body .sb-new:hover { background: var(--dos-grey) !important; }
+[data-theme='mark1'] body .sb-new:hover * { color: var(--hb-void) !important; }
+
+/* ── The welcome screen: the machine has just started ────────────────────── */
+[data-theme='mark1'] .hb-welcome { container-type: inline-size; align-items: flex-start !important; justify-content: flex-start !important; padding: 26px 24px 0 !important; }
+[data-theme='mark1'] .hb-welcome > * { text-align: left !important; font-weight: 400 !important; text-transform: none !important; animation-timing-function: steps(1) !important; }
+[data-theme='mark1'] .welcome-agent-logo { display: none; }
+[data-theme='mark1'] body .hb-welcome-names { order: 1; flex-direction: column; gap: 0 !important; margin: 0 0 26px !important; }
+[data-theme='mark1'] body .hb-welcome-names :is(.hb-welcome-name, .hb-welcome-name *) { font-size: clamp(64px, 20cqw, 192px) !important; line-height: 0.8 !important; font-weight: 400 !important; color: var(--tone-white) !important; }
+[data-theme='mark1'] body .hb-welcome-names :is(.hb-welcome-model, .hb-welcome-model *) { font-size: 48px !important; line-height: 1 !important; font-weight: 400 !important; color: var(--hb-cyan-bright) !important; }
+[data-theme='mark1'] .hb-welcome-tagline { order: 2; margin: 0 !important; color: var(--dos-grey) !important; }
+[data-theme='mark1'] .hb-welcome-date { order: 3; margin: 0 !important; color: var(--dos-grey) !important; }
+[data-theme='mark1'] .hb-welcome-clock { order: 4; margin: 0 0 24px !important; color: var(--dos-grey) !important; }
+[data-theme='mark1'] .hb-welcome-greeting { order: 5; min-height: 0 !important; line-height: 1.5; color: var(--tone-white) !important; }
+[data-theme='mark1'] .hb-welcome > :is(.hb-welcome-remark, :not([class]), button) { order: 6; margin-top: 0 !important; color: var(--dos-grey) !important; }
+/* The agent's mark, printed in character cells. */
+.hb-cells { display: none; }
+[data-theme='mark1']:has(.hb-welcome):not(:has(.hb-away)) .hb-cells { display: block; position: fixed; z-index: 0; right: 5vw; bottom: 150px; width: min(42vh, 30vw); height: auto; pointer-events: none; color: var(--hb-cyan); mask: var(--dos-cells); }
+
+/* ── The command line ────────────────────────────────────────────────────── */
+[data-theme='mark1'] .hb-composer { padding: 0 0 0 !important; }
+[data-theme='mark1'] .hb-composer > div { max-width: none !important; }
+[data-theme='mark1'] body .hb-composer .hb-holo { border: 0 !important; border-top: 1px solid var(--hb-text-faint) !important; background: var(--hb-void) !important; }
+[data-theme='mark1'] .hb-ask { display: flex; padding: 14px 24px 6px !important; }
+[data-theme='mark1'] .hb-ask::before { content: var(--hb-prompt); flex-shrink: 0; line-height: 1.6; color: var(--tone-white); }
+[data-theme='mark1'] .hb-ask > * { flex: 1; min-width: 0; }
+[data-theme='mark1'] .hb-tools { padding: 2px 16px 8px !important; border: 0 !important; }
+[data-theme='mark1'] body .hb-tools .hb-glass-xs { border: 0 !important; background: none !important; font-weight: 400 !important; }
+[data-theme='mark1'] body .hb-tools .hb-glass-xs:hover { background: var(--dos-grey) !important; }
+[data-theme='mark1'] body .hb-tools .hb-glass-xs:hover, [data-theme='mark1'] body .hb-tools .hb-glass-xs:hover * { color: var(--hb-void) !important; }
+[data-theme='mark1'] body .hb-composer .hb-send:not(:disabled) { width: 48px !important; background: var(--hb-cyan) !important; color: var(--hb-void) !important; }
+/* The key bar. */
+[data-theme='mark1'] .hb-strip { justify-content: flex-start !important; position: fixed; left: 0; right: 0; bottom: 0; height: var(--dos-keys); margin: 0 !important; padding: 0 24px; gap: 24px !important; overflow: hidden; white-space: nowrap; color: var(--hb-void) !important; }
+[data-theme='mark1'] .hb-strip span span { display: none; }
+
+/* ── The conversation: a session at the prompt ───────────────────────────── */
+[data-theme='mark1'] .hb-scroll { padding: 0 24px 8px !important; }
+[data-theme='mark1'] .hb-scroll > div { margin: 0 !important; }
+[data-theme='mark1'] .hb-turn-user { justify-content: flex-start !important; margin: 24px 0 16px !important; animation: none !important; }
+[data-theme='mark1'] .hb-turn-user > div { max-width: 100% !important; align-items: flex-start !important; }
+[data-theme='mark1'] body .hb-bubble-user { padding: 0 !important; border: 0; background: none !important; line-height: 1.5 !important; color: var(--tone-white) !important; }
+[data-theme='mark1'] .hb-bubble-user::before { content: var(--hb-prompt); color: var(--hb-cyan-bright); }
+[data-theme='mark1'] .prose { line-height: 1.5 !important; }
+[data-theme='mark1'] .prose :is(h1, h2, h3, h4) { min-height: 0; margin: 20px 0 8px; padding: 0; border: 0; background: none; text-transform: none; font-weight: 400 !important; color: var(--hb-amber-bright); }
+[data-theme='mark1'] .prose :is(h1, h2, h3, h4)::before, [data-theme='mark1'] .prose :is(h1, h2, h3, h4)::after { display: none; }
+[data-theme='mark1'] .prose :is(h1, h2, h3, h4) * { color: inherit !important; }
+[data-theme='mark1'] .prose :is(h1, h2) { width: fit-content; padding: 0 8px; background: var(--dos-panel); }
+[data-theme='mark1'] .prose strong { font-weight: 400; color: var(--tone-white); }
+[data-theme='mark1'] .prose ul > li::before { content: '■'; top: 0; }
+[data-theme='mark1'] .prose blockquote { padding: 0 0 0 16px; border-left: 4px double var(--hb-text-faint); background: none; color: var(--hb-text-dim); }
+[data-theme='mark1'] .prose blockquote::before { display: none; }
+[data-theme='mark1'] body .prose :is(table, .hb-table-scroll) { border: 0; background: none; }
+[data-theme='mark1'] body .prose table { border: var(--dos-frame); border-collapse: collapse; }
+[data-theme='mark1'] body .prose :is(th, td), [data-theme='mark1'] body .prose tr:is(:nth-child(even), :hover) td { padding: 4px 10px; border: 1px solid var(--hb-cyan-dim); background: none; font-weight: 400; }
+[data-theme='mark1'] body .prose th { text-transform: none; background: var(--dos-panel); color: var(--tone-white); }
+[data-theme='mark1'] body .hb-scroll :is(.hb-holo, .hb-glass, .hb-glass-sm):not(.hb-bubble-user) { border: var(--dos-frame) !important; background: var(--hb-void) !important; }
+
+/* ── Settings ────────────────────────────────────────────────────────────── */
+[data-theme='mark1'] body .hb-settings-window { box-shadow: 16px 16px 0 rgba(var(--tone-black-rgb), 0.75) !important; }
+[data-theme='mark1'] body .hb-settings-tab { border: 0 !important; background: none !important; font-weight: 400 !important; }
+[data-theme='mark1'] body .hb-settings-tab:hover { background: rgba(var(--tone-black-rgb), 0.35) !important; }
+[data-theme='mark1'] body .hb-settings-tab[aria-current] { background: var(--dos-grey) !important; }
+[data-theme='mark1'] body .hb-settings-tab[aria-current], [data-theme='mark1'] body .hb-settings-tab[aria-current] * { color: var(--hb-void) !important; }
+[data-theme='mark1'] .hb-settings-tab > span { display: none !important; }
+[data-theme='mark1'] body .hb-setting { padding-left: 0 !important; padding-right: 0 !important; border-width: 0 0 1px !important; border-color: var(--hb-line) !important; background: none !important; }
+
+@media (max-width: 767px) {
+  [data-theme='mark1'] .hb-cells { display: none !important; }
+  [data-theme='mark1'] .hb-strip span:nth-child(n + 2) { display: none !important; }
+}

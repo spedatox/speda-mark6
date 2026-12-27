@@ -191,9 +191,9 @@ const en = {
   agentSwitcher: {
     eyebrow: 'Armoury // Speda Mark VI',
     title: 'Select Your Agent',
-    navigate: 'NAVIGATE',
-    engage: 'ENGAGE',
-    cancel: 'CANCEL',
+    navigate: 'Navigate',
+    engage: 'Engage',
+    cancel: 'Cancel',
   },
   welcome: {
     goodMorning: 'Good morning',
@@ -255,7 +255,6 @@ const en = {
     transcribing: 'Transcribing…',
     micOnClickToStop: 'Mic on — click to stop',
     dropToAttach: 'Drop to attach',
-    canMakeMistakes: (name: string) => `${name} can make mistakes`,
     enterToSend: 'Enter to send',
     shiftEnterNewline: 'Shift+Enter for newline',
     pasteOrDropImages: 'paste or drop images',
@@ -308,7 +307,7 @@ const en = {
       stark: { name: 'Stark', desc: 'Holographic glass, sharp lettering' },
       modern: { name: 'Modern', desc: 'Deep colour, big type, soft corners' },
       stealth: { name: 'Stealth', desc: 'Matte black, no glass, no glow' },
-      mark1: { name: 'Mark I', desc: 'An old terminal in the agent’s colour' },
+      mark1: { name: 'Mark I', desc: 'MS-DOS: pixel type, double-line windows' },
     },
     telemetryColumn: 'Telemetry column',
     telemetryColumnDesc: 'The right-hand column: uplink, session budget, routing and toolsets.',
@@ -350,7 +349,7 @@ const en = {
     secondsUnit: 's',
   },
   lockScreen: {
-    locked: 'LOCKED',
+    locked: 'Locked',
     enterPasscode: 'Passcode',
     pressEnter: 'Press Enter',
     unlock: 'Unlock',

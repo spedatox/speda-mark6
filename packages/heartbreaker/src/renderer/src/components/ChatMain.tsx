@@ -85,8 +85,8 @@ function WelcomeView({
   const greeting = isWarroom
     ? t.welcome.warroomGreeting
     : (displayName ? `${salutation}, ${displayName}` : salutation)
-  // Modern writes in sentence case; the HUD themes speak in capitals.
-  const fullGreeting = settings.theme === 'modern' ? greeting
+  // Modern and Stealth write in sentence case; the HUD themes speak in capitals.
+  const fullGreeting = settings.theme !== 'stark' ? greeting
     : greeting.toLocaleUpperCase(localeTag).replace('SUPERİOR SİX', 'SUPERIOR SIX')
 
   const [typed, setTyped] = useState('')
@@ -1421,7 +1421,11 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
   }, [pendingAsk, config])
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div style={{
+      flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      // Mark I writes it before the message box and before everything you said.
+      '--hb-prompt': JSON.stringify(`C:\\${(profile?.name ?? 'Speda').toUpperCase()}>`),
+    } as React.CSSProperties}>
       <RoomConversation config={config} party={profile?.agentId === 'warroom'} engaged={partyEngaged} voiceMode={voiceOpen}
         reply={reply} onClearReply={() => setReply(null)}>
       {voiceOpen ? (

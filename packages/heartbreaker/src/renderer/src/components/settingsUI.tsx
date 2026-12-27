@@ -59,7 +59,7 @@ export function SettingsRow({ title, desc, children }: {
   title: string; desc?: string; children: React.ReactNode
 }) {
   return (
-    <div className="hb-tile" style={{
+    <div className="hb-tile hb-setting" style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16,
       padding: '16px 18px',
       background: white(0.03),
@@ -150,7 +150,7 @@ export function ServiceRow({ icon, tint, name, desc, children }: {
   children: React.ReactNode
 }) {
   return (
-    <div className="hb-tile" style={{
+    <div className="hb-tile hb-setting" style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14,
       padding: '12px 16px',
       background: white(0.03),

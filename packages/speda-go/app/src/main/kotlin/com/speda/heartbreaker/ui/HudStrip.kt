@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui
 
+import com.speda.heartbreaker.designsystem.theme.Look
 import com.speda.heartbreaker.designsystem.theme.tracked
 import com.speda.heartbreaker.designsystem.theme.hud
 import androidx.compose.animation.core.RepeatMode
@@ -70,14 +71,14 @@ fun HudStrip(
     LaunchedEffect(Unit) { while (true) { delay(1000); now = LocalDateTime.now() } }
 
     val linkColor = if (health.online) palette.green else palette.red
+    val diagInk = if (Look.dos) palette.void else if (diagOpen) palette.accentBright else palette.textDim
 
     Box(modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .height(22.dp)
-                .background(palette.glassTint)
-                .hbSeamBottom()
+                .then(if (Look.stealth) Modifier else if (Look.dos) Modifier.background(palette.text) else Modifier.background(palette.glassTint).hbSeamBottom())
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -95,10 +96,10 @@ fun HudStrip(
                 HbText(
                     "HEARTBREAKER",
                     style = HbType.hud.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.tracked),
-                    color = palette.accent.copy(alpha = 0.55f),
+                    color = if (Look.dos) palette.void else palette.accent.copy(alpha = 0.55f),
                     maxLines = 1,
                 )
-                HbText("//", style = HbType.hud.copy(fontSize = 9.sp), color = palette.textFaint)
+                HbText("//", style = HbType.hud.copy(fontSize = 9.sp), color = if (Look.dos) palette.void else palette.textFaint)
                 Row(
                     Modifier
                         .weight(1f, fill = false)
@@ -109,11 +110,11 @@ fun HudStrip(
                     HbText(
                         agentName,
                         style = HbType.hud.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.16.tracked),
-                        color = palette.accentBright,
+                        color = if (Look.dos) palette.void else palette.accentBright,
                         caps = true,
                         maxLines = 1,
                     )
-                    if (onAgentClick != null) HbGlyphs.ChevronDown(palette.accent.copy(alpha = 0.7f), size = 7.dp)
+                    if (onAgentClick != null) HbGlyphs.ChevronDown(if (Look.dos) palette.void else palette.accent.copy(alpha = 0.7f), size = 7.dp)
                 }
             }
 
@@ -122,7 +123,7 @@ fun HudStrip(
                 Row(
                     Modifier
                         .height(16.dp)
-                        .hbGlass(shape = HbGlassShape.Tile, state = if (diagOpen) HbGlassState.Active else HbGlassState.Default)
+                        .then(if (Look.dos) Modifier else Modifier.hbGlass(shape = HbGlassShape.Tile, state = if (diagOpen) HbGlassState.Active else HbGlassState.Default))
                         .clickable { diagOpen = !diagOpen }
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -131,9 +132,9 @@ fun HudStrip(
                     HbText(
                         t.hud.diag,
                         style = HbType.hud.copy(fontSize = 9.sp, letterSpacing = 0.1.tracked),
-                        color = if (diagOpen) palette.accentBright else palette.textDim,
+                        color = diagInk,
                     )
-                    HbGlyphs.ChevronDown(if (diagOpen) palette.accentBright else palette.textDim, size = 7.dp)
+                    HbGlyphs.ChevronDown(diagInk, size = 7.dp)
                 }
             }
         }

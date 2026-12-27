@@ -18,7 +18,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.speda.heartbreaker.AppGraph
 import com.speda.heartbreaker.data.HbSettings
 import com.speda.heartbreaker.data.UplinkState
-import com.speda.heartbreaker.designsystem.background.hbVeil
 import com.speda.heartbreaker.designsystem.brand.Brands
 import com.speda.heartbreaker.designsystem.theme.HbTheme
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
@@ -65,7 +64,7 @@ fun HeartbreakerRoot(graph: AppGraph) {
 
     CompositionLocalProvider(LocalStrings provides strings) {
         HbTheme(accentHex = accent, partyEngaged = false, themeId = settings.theme) {
-            Box(Modifier.fillMaxSize().hbVeil().background(LocalHbPalette.current.void)) {
+            Box(Modifier.fillMaxSize().background(LocalHbPalette.current.void)) {
                 when (val s = uplinkState) {
                     null -> Unit // brief DataStore read; the void shows
                     UplinkState.Unconfigured -> UplinkSetupScreen(

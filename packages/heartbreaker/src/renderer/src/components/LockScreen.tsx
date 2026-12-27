@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import LockScreensaver, { AgentCard, CARD_KEYFRAMES } from './LockScreensaver'
+import LockScreensaver, { AgentCard, useAgentLook } from './LockScreensaver'
 import type { SaverAgent } from './LockScreensaver'
 import { useT } from '../lib/i18n'
-import { fade, tones } from '../profile/theme'
+import AgentMark from './AgentMark'
 
 /**
  * SCREEN LOCK — the deck sealed behind a passcode.
@@ -22,27 +22,8 @@ import { fade, tones } from '../profile/theme'
  * is a state of this screen, not a second screen stacked on top of it, so there
  * is never a moment where a keystroke goes somewhere the owner cannot see.
  *
- * Sibling in spirit to LockdownActivation: same vocabulary (hairlines, mono
- * labels in caps, one accent), opposite job — that one is a cinematic that
- * plays and leaves, this one stays until it is answered.
+ * The look is theme/lock.css, one design per theme.
  */
-
-const MONO = 'var(--font-mono)'
-
-const KEYFRAMES = `
-@keyframes lsIn     { from { opacity: 0; } to { opacity: 1; } }
-@keyframes lsRise   { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes lsShake  {
-  0%,100% { transform: translateX(0); }
-  15%     { transform: translateX(-9px); }
-  30%     { transform: translateX(8px); }
-  45%     { transform: translateX(-6px); }
-  60%     { transform: translateX(4px); }
-  80%     { transform: translateX(-2px); }
-}
-@keyframes lsSweep  { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-@keyframes lsFadeIn { from { opacity: 0; } to { opacity: 1; } }
-`
 
 export default function LockScreen({ agent, agents, dwellMs, hasPasscode, screensaverSeconds, onUnlock }: {
   /** Whoever the deck was on when it locked — the keypad states that agent.
@@ -62,6 +43,7 @@ export default function LockScreen({ agent, agents, dwellMs, hasPasscode, screen
   onUnlock: (passcode: string) => Promise<boolean>
 }) {
   const t = useT()
+  const look = useAgentLook(agent.accent)
   const [entry, setEntry] = useState('')
   const [wrong, setWrong] = useState(false)
   const [saver, setSaver] = useState(false)
@@ -126,125 +108,47 @@ export default function LockScreen({ agent, agents, dwellMs, hasPasscode, screen
   useEffect(() => { if (!saver) inputRef.current?.focus() }, [saver])
 
 
-
-
+  const label = hasPasscode ? t.lockScreen.enterPasscode : t.lockScreen.pressEnter
   return (
     <div
+      className="lk"
+      style={look}
       onMouseMove={stir}
       onMouseDown={() => { stir(); inputRef.current?.focus() }}
       onWheel={stir}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 10000,
-        background: tones.inkNight,
-        display: 'flex', flexDirection: 'column',
-        alignItems: 'center', justifyContent: 'center',
-        overflow: 'hidden', userSelect: 'none',
-        animation: 'lsIn 0.22s ease both',
-      }}
     >
-      <style>{KEYFRAMES}</style>
-      <style>{CARD_KEYFRAMES}</style>
-
-      {/* Lit by the agent it is holding, the way the screensaver's beats are. */}
-      <div aria-hidden style={{
-        position: 'absolute', inset: 0, pointerEvents: 'none',
-        background: `radial-gradient(ellipse 70% 55% at 50% 42%, ${fade(agent.accent, 0.11)}, transparent 70%)`,
-      }} />
-
-      {saver && (
-        <div style={{ position: 'absolute', inset: 0, animation: 'lsFadeIn 0.9s ease both' }}>
-          <LockScreensaver
-            agents={agents}
-            dwellMs={dwellMs}
-            lockedLabel={t.lockScreen.locked}
-          />
-        </div>
-      )}
-
-      {!saver && (
-        <>
-          {/* A single hairline crossing the top — the only chrome on the screen. */}
-          <div aria-hidden style={{
-            position: 'absolute', top: 0, left: 0, right: 0, height: 1,
-            background: 'rgba(var(--hb-accent-rgb), 0.18)', overflow: 'hidden',
-          }}>
-            <div style={{
-              width: '38%', height: '100%',
-              background: 'linear-gradient(90deg, transparent, var(--hb-cyan-bright), transparent)',
-              animation: 'lsSweep 5.5s linear infinite',
-            }} />
-          </div>
-
-          <div style={{
-            display: 'flex', flexDirection: 'column', alignItems: 'center',
-            gap: '1.6rem', animation: 'lsRise 0.4s ease 0.05s both',
-          }}>
-            {/* The same card the screensaver parades, at rest — the deck says
-                which agent it is holding before it asks who you are. */}
+      {saver ? (
+        <LockScreensaver agents={agents} dwellMs={dwellMs} lockedLabel={t.lockScreen.locked} />
+      ) : (
+        <div className="lk-page lk-pad">
+          <AgentMark agentId={agent.agentId} finish="flat" className="hb-ghost" />
+          <div aria-hidden className="lk-wash" />
+          <div aria-hidden className="lk-sweep"><i /></div>
+          <div className="lk-stage">
             <AgentCard agent={agent} animate={false} />
-
-            <span style={{
-              fontFamily: MONO, fontSize: '0.62rem', letterSpacing: '0.34em',
-              textTransform: 'uppercase', color: 'var(--hb-text-faint)',
-            }}>
-              {t.lockScreen.locked}
-            </span>
-
-            {/* The passcode line. A hairline, dots, nothing else. */}
-            <div style={{
-              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.9rem',
-              animation: wrong ? 'lsShake 0.5s cubic-bezier(0.36,0.07,0.19,0.97) both' : undefined,
-            }}>
-              <input
-                ref={inputRef}
-                type="password"
-                autoFocus
-                value={entry}
-                readOnly={!hasPasscode}
-                onChange={e => { setEntry(e.target.value); stir() }}
-                placeholder={hasPasscode ? t.lockScreen.enterPasscode : t.lockScreen.pressEnter}
-                aria-label={t.lockScreen.enterPasscode}
-                style={{
-                  width: 'min(340px, 76vw)', height: 46,
-                  background: 'transparent', outline: 'none',
-                  border: 'none',
-                  borderBottom: `1px solid ${wrong ? fade(tones.lockdown, 0.85) : 'rgba(var(--hb-accent-rgb), 0.4)'}`,
-                  textAlign: 'center',
-                  fontFamily: MONO, fontSize: '1.05rem', letterSpacing: '0.5em',
-                  paddingLeft: '0.5em',
-                  color: wrong ? tones.lockdown : 'var(--hb-text)',
-                  transition: 'border-color 0.2s, color 0.2s',
-                  userSelect: 'text',
-                }}
-              />
-              <span style={{
-                fontFamily: MONO, fontSize: '0.58rem', letterSpacing: '0.26em',
-                textTransform: 'uppercase',
-                color: wrong ? tones.lockdown : 'var(--hb-text-faint)',
-                minHeight: '0.9rem',
-              }}>
-                {wrong
-                  ? t.lockScreen.wrong
-                  : hasPasscode ? t.lockScreen.hint : t.lockScreen.noPasscode}
-              </span>
+            <span className="lk-word">{t.lockScreen.locked}</span>
+            <div className={wrong ? 'lk-entry lk-wrong' : 'lk-entry'}>
+              <div className="lk-field">
+                {/* Mark I types into a terminal line; the real field lies over it. */}
+                <span aria-hidden className="lk-echo">{label}: {'*'.repeat(entry.length)}<i /></span>
+                <input
+                  ref={inputRef}
+                  type="password"
+                  autoFocus
+                  value={entry}
+                  readOnly={!hasPasscode}
+                  onChange={e => { setEntry(e.target.value); stir() }}
+                  placeholder={label}
+                  aria-label={t.lockScreen.enterPasscode}
+                />
+                <span className="lk-hint" role="status">
+                  {wrong ? t.lockScreen.wrong : hasPasscode ? t.lockScreen.hint : t.lockScreen.noPasscode}
+                </span>
+              </div>
+              <button onClick={() => void submit()} className="lk-open glass-round">{t.lockScreen.unlock}</button>
             </div>
-
-            <button
-              onClick={() => void submit()}
-              className="glass-round"
-              style={{
-                height: 34, padding: '0 22px',
-                fontFamily: MONO, fontSize: '0.6rem',
-                letterSpacing: '0.28em', textTransform: 'uppercase',
-                border: '1px solid rgba(var(--hb-accent-rgb), 0.32)',
-                background: 'rgba(var(--hb-accent-rgb), 0.1)',
-                color: 'var(--hb-cyan-bright)', cursor: 'pointer',
-              }}
-            >
-              {t.lockScreen.unlock}
-            </button>
           </div>
-        </>
+        </div>
       )}
     </div>
   )

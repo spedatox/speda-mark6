@@ -3,6 +3,7 @@
 
 package com.speda.heartbreaker.ui.shell
 
+import com.speda.heartbreaker.designsystem.theme.Look
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,12 +35,13 @@ fun HomeTabs(current: HomeTab, onSelect: (HomeTab) -> Unit, modifier: Modifier =
     val palette = LocalHbPalette.current
     val t = LocalStrings.current
     Row(
-        modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().then(if (Look.dos) Modifier.background(palette.text) else Modifier).navigationBarsPadding()
+            .then(if (Look.dos) Modifier else Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp)),
         horizontalArrangement = Arrangement.SpaceAround,
     ) {
         HomeTab.entries.forEach { tab ->
             val on = tab == current
-            val ink = if (on) palette.text else palette.icon
+            val ink = if (Look.dos && !on) palette.void else if (on) palette.text else palette.icon
             val label = when (tab) {
                 HomeTab.Chat -> t.news.chat
                 HomeTab.News -> t.news.title
@@ -47,7 +49,7 @@ fun HomeTabs(current: HomeTab, onSelect: (HomeTab) -> Unit, modifier: Modifier =
                 HomeTab.Systems -> t.news.systems
             }
             Box(
-                Modifier.clip(hbPill()).background(if (on) palette.glassTintHi else Color.Transparent)
+                Modifier.clip(hbPill()).background(if (on && Look.dos) palette.void else if (on && !Look.stealth) palette.glassTintHi else Color.Transparent)
                     .selectable(selected = on, role = Role.Tab) { onSelect(tab) }
                     .semantics { contentDescription = label }.size(width = 76.dp, height = 48.dp),
                 contentAlignment = Alignment.Center,
@@ -58,6 +60,7 @@ fun HomeTabs(current: HomeTab, onSelect: (HomeTab) -> Unit, modifier: Modifier =
                     HomeTab.Projects -> HbGlyphs.Folder(ink, 22.dp)
                     HomeTab.Systems -> HbGlyphs.Grid(ink, 22.dp)
                 }
+                if (on && Look.stealth) Box(Modifier.align(Alignment.BottomCenter).size(width = 24.dp, height = 3.dp).clip(hbPill()).background(palette.accent))
             }
         }
     }

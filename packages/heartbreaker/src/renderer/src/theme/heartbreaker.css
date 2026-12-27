@@ -19,6 +19,10 @@
 @import './rich-blocks.css';
 @import './frosted-glass.css';
 @import './looks.css';
+@import './lock.css';
+@import './agents.css';
+@import './stealth.css';
+@import './dos.css';
 
 /* Coordinator rooms: one public transcript, attributed speakers and real membership. */
 .hb-mention-input { width:100%; min-height:25px; max-height:200px; overflow-y:auto; background:transparent; border:0; outline:0; color:var(--hb-text); font:0.9375rem/1.65 var(--font-chat); white-space:pre-wrap; overflow-wrap:anywhere; caret-color:var(--hb-cyan); user-select:text; }
@@ -103,9 +107,9 @@
    This reset comes OFF once the last screen has been converted onto the
    tokens — that is the final step of the revamp, not this one. */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-/* Modern is the theme where every inline corner shows; :where() keeps this
+/* Modern and Stealth are the themes where every inline corner shows; :where() keeps this
    rule as weak as a bare * so the opt-ins below still win. */
-:where(:root:not([data-theme='modern'])) *, :where(:root:not([data-theme='modern'])) *::before, :where(:root:not([data-theme='modern'])) *::after { border-radius: 0 !important; }
+:where(:root:not([data-theme='modern'], [data-theme='stealth'])) *, :where(:root:not([data-theme='modern'], [data-theme='stealth'])) *::before, :where(:root:not([data-theme='modern'], [data-theme='stealth'])) *::after { border-radius: 0 !important; }
 .hb-round, .hb-round * { border-radius: 9999px !important; }   /* opt-out for gauges/dials */
 /* The radius scale opt-ins (.hb-island / .hb-glass / -sm / -xs / .hb-tile) are
    declared AFTER the .glass material further down — that rule also sets a
@@ -262,7 +266,6 @@
   border: 1px solid rgba(var(--hb-accent-rgb), 0.26);
 }
 
-/* ── Embedded widgets opt out of code typography ────────────────────────────
 /* What the owner's message is about: a story or a chat excerpt, above their words. */
 .hb-reply-quote {
   margin: 0 -8px 10px;
@@ -280,6 +283,7 @@
 .hb-reply-quote a { color: inherit; opacity: 0.75; text-decoration: none; }
 .hb-reply-quote a:hover { opacity: 1; text-decoration: underline; }
 
+/* ── Embedded widgets opt out of code typography ────────────────────────────
    Rich blocks (calendar, map, chart) are returned from react-markdown's `code`
    component, so they are mounted INSIDE `.prose code` and silently inherit
    JetBrains Mono at 0.82em. Correct for a code span, wrong for a rendered

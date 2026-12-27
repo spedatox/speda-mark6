@@ -185,9 +185,9 @@ const tr: Dict = {
   agentSwitcher: {
     eyebrow: 'Cephanelik // Speda Mark VI',
     title: 'Ajanını Seç',
-    navigate: 'GEZİN',
-    engage: 'ONAYLA',
-    cancel: 'İPTAL',
+    navigate: 'Gezin',
+    engage: 'Onayla',
+    cancel: 'İptal',
   },
   welcome: {
     goodMorning: 'Günaydın',
@@ -249,7 +249,6 @@ const tr: Dict = {
     transcribing: 'Yazıya dökülüyor…',
     micOnClickToStop: 'Mikrofon açık — durdurmak için tıklayın',
     dropToAttach: 'Eklemek için bırakın',
-    canMakeMistakes: (name: string) => `${name} hata yapabilir`,
     enterToSend: 'Göndermek için Enter',
     shiftEnterNewline: 'Yeni satır için Shift+Enter',
     pasteOrDropImages: 'resim yapıştırın veya sürükleyin',
@@ -302,7 +301,7 @@ const tr: Dict = {
       stark: { name: 'Stark', desc: 'Holografik cam, keskin yazılar' },
       modern: { name: 'Modern', desc: 'Derin renk, iri yazı, yumuşak köşeler' },
       stealth: { name: 'Stealth', desc: 'Mat siyah; cam yok, parıltı yok' },
-      mark1: { name: 'Mark I', desc: 'Ajanın renginde eski bir terminal' },
+      mark1: { name: 'Mark I', desc: 'MS-DOS: piksel yazı, çift çizgili pencereler' },
     },
     telemetryColumn: 'Telemetri sütunu',
     telemetryColumnDesc: 'Sağ sütun: bağlantı durumu, oturum bütçesi, yönlendirme ve araç setleri.',
@@ -344,7 +343,7 @@ const tr: Dict = {
     secondsUnit: 'sn',
   },
   lockScreen: {
-    locked: 'KİLİTLİ',
+    locked: 'Kilitli',
     enterPasscode: 'Parola',
     pressEnter: 'Enter’a basın',
     unlock: 'Kilidi aç',

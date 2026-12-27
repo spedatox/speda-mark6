@@ -463,7 +463,7 @@ export const THEMES = {
     },
   } as Theme,
 
-  /** The stealth suit. Matte black, square, silent; only the accent is lit. */
+  /** The stealth suit. Matte black, silent; only the accent is lit. */
   stealth: {
     hex: {
       '--hb-void': '#000000', '--hb-base': '#030303', '--hb-petrol': '#0d0d0d', '--hb-steel': '#1b1b1b',
@@ -477,13 +477,13 @@ export const THEMES = {
       '--glass-fill': ['#070707', 1], '--glass-menu': ['#0d0d0d', 1],
     },
     accentFloor: 0.2,
-    go: { fonts: 'condensed', corners: 0.15, rim: { white: 0.1 } },
+    go: { fonts: 'condensed', corners: 0.75, rim: { white: 0.1 } },
     vars: {
       '--font-ui': "'Barlow Condensed', 'Rajdhani', 'Segoe UI', sans-serif",
       '--font-read': "'Barlow', 'Inter', 'Segoe UI', sans-serif",
       '--font-mono': "'Barlow', 'Inter', 'Segoe UI', sans-serif",
       '--font-chat': "'Barlow', 'Inter', 'Segoe UI', sans-serif",
-      '--r-island': '3px', '--r-card': '3px', '--r-ctl': '2px', '--r-tile': '2px', '--r-xs': '2px', '--glass-r-pill': '2px', '--r-k': '0.15',
+      '--r-island': '20px', '--r-card': '16px', '--r-ctl': '12px', '--r-tile': '10px', '--r-xs': '7px', '--glass-r-pill': '10px', '--r-k': '0.75',
       '--hb-edge': white(0.1),
       '--hb-holo-blur': 'none',
       '--glass-shadow': 'none', '--glass-shadow-active': 'none', '--hb-holo-shadow-active': 'none',
@@ -493,45 +493,47 @@ export const THEMES = {
     },
   } as Theme,
 
-  /** Built in a cave. One phosphor in the agent's colour, one typeface, scan lines. */
+  /** Built in a cave, on a PC: MS-DOS. One pixel font at one size, grey text on
+   *  black, windows filled with the agent's colour inside double-line frames.
+   *  The screens themselves are drawn in theme/dos.css. */
   mark1: {
     hex: {
-      '--hb-void': '#020704', '--hb-base': '#030a06', '--hb-petrol': '#07150d', '--hb-steel': '#0e2618',
-      '--hb-text': '#a4ecc0', '--hb-text-dim': '#63bd87', '--hb-text-faint': '#469166',
-      '--bg-code': '#030a06', '--bg-code-header': '#07150d',
-      '--hb-icon': '#63bd87', '--hb-icon-dim': '#469166', '--hb-icon-bright': '#8adfab',
+      '--hb-void': '#000000', '--hb-base': '#000000', '--hb-petrol': '#07506a', '--hb-steel': '#0a6381',
+      '--hb-text': '#b4b4b4', '--hb-text-dim': '#969696', '--hb-text-faint': '#808080',
+      '--bg-code': '#000000', '--bg-code-header': '#07506a',
+      '--hb-icon': '#b4b4b4', '--hb-icon-dim': '#969696', '--hb-icon-bright': '#ffffff',
     },
     rgba: {
-      '--hb-line': ['#50c980', 0.22], '--hb-line-bright': ['#50c980', 0.55], '--hb-edge-bright': ['#7ff0ab', 0.8],
-      '--bg-sidebar': ['#030a06', 0.94], '--bg-hover': ['#50c980', 0.1], '--bg-input': ['#030a06', 1], '--bg-user-bubble': ['#50c980', 0.14],
-      '--glass-tint': ['#50c980', 0.06], '--glass-tint-2': ['#50c980', 0.03], '--glass-tint-hi': ['#50c980', 0.16],
-      '--glass-fill': ['#030a06', 0.94], '--glass-menu': ['#05100a', 1],
+      '--hb-line': ['#808080', 0.55], '--hb-line-bright': ['#b4b4b4', 0.8], '--hb-edge-bright': ['#ffffff', 1],
+      '--bg-sidebar': ['#07506a', 1], '--bg-hover': ['#b4b4b4', 0.18], '--bg-input': ['#000000', 1], '--bg-user-bubble': ['#000000', 1],
+      '--glass-tint': ['#000000', 0], '--glass-tint-2': ['#000000', 0], '--glass-tint-hi': ['#b4b4b4', 0.2],
+      '--glass-fill': ['#000000', 1], '--glass-menu': ['#07506a', 1],
     },
     evenLight: true,
-    accentFloor: 0.28,
-    go: { fonts: 'mono', corners: 0, rim: { accent: 0.38 } },
+    accentFloor: 0.32,
+    go: { fonts: 'mono', corners: 0, rim: { accent: 1 } },
     vars: {
-      '--font-ui': "'JetBrains Mono', Consolas, monospace",
-      '--font-read': "'JetBrains Mono', Consolas, monospace",
-      '--font-mono': "'JetBrains Mono', Consolas, monospace",
-      '--font-chat': "'JetBrains Mono', Consolas, monospace",
+      '--font-ui': "'Mark One', 'JetBrains Mono', Consolas, monospace",
+      '--font-read': "'Mark One', 'JetBrains Mono', Consolas, monospace",
+      '--font-mono': "'Mark One', 'JetBrains Mono', Consolas, monospace",
+      '--font-chat': "'Mark One', 'JetBrains Mono', Consolas, monospace",
       '--r-island': '0', '--r-card': '0', '--r-ctl': '0', '--r-tile': '0', '--r-xs': '0', '--glass-r-pill': '0', '--r-k': '0',
-      '--hb-edge': 'rgba(var(--hb-accent-rgb), 0.38)',
+      '--hb-edge': 'rgba(var(--hb-accent-rgb), 0.7)',
       '--hb-holo-blur': 'none',
-      '--glass-shadow': 'none', '--glass-shadow-active': '0 0 14px rgba(var(--hb-accent-rgb), 0.3)', '--hb-holo-shadow-active': '0 0 14px rgba(var(--hb-accent-rgb), 0.3)',
-      '--glass-fill-solid': 'var(--hb-base)', '--glass-menu-solid': 'var(--hb-petrol)',
-      '--deck-bg': 'radial-gradient(120% 95% at 50% 45%, var(--hb-steel) 0%, var(--hb-base) 58%, var(--hb-void) 100%)',
-      '--deck-veil': `repeating-linear-gradient(180deg, ${black(0.24)} 0 1px, transparent 1px 3px), radial-gradient(130% 110% at 50% 50%, transparent 62%, ${black(0.5)} 100%)`,
+      '--glass-shadow': 'none', '--glass-shadow-active': 'none', '--hb-holo-shadow-active': 'none',
+      '--glass-sheen': 'linear-gradient(transparent, transparent)',
+      '--glass-fill-solid': 'var(--hb-void)', '--glass-menu-solid': 'var(--hb-petrol)',
+      '--deck-bg': 'var(--hb-void)', '--deck-veil': 'none',
       '--ambient': '0',
       '--on-accent': 'var(--hb-void)',
     },
     huedTones: {
-      white: '#d3ffe3', textIce: '#c4f7d6', textFrost: '#a4ecc0', textCode: '#a4ecc0', textMist: '#a4ecc0', textField: '#a4ecc0', textMinor: '#63bd87',
-      textGutter: '#469166', textTitle: '#c4f7d6', textBubble: '#a4ecc0', textActive: '#c4f7d6', textBrand: '#c4f7d6', textHeading: '#c4f7d6', textCell: '#a4ecc0',
-      cyan: '#63d98f', steel: '#63bd87', ice: '#8adfab', iceLink: '#a4ecc0', iceLive: '#a4ecc0', iceLabel: '#8adfab', iceNote: '#8adfab',
-      greyText: '#63bd87', greyLabel: '#63bd87', greyBright: '#a4ecc0', greyNote: '#a4ecc0', greyDim: '#469166', greyOff: '#33704d', greyFaint: '#469166',
-      inkVoid: '#020704', inkNight: '#020704', inkWell: '#030a06', inkBase: '#030a06', inkPanel: '#05100a', inkTeal: '#020704', inkSlab: '#07150d', inkRaised: '#0a1c12', inkField: '#07150d',
-      inkDot: '#33704d', inkMuted: '#33704d',
+      white: '#ffffff', textIce: '#ffffff', textFrost: '#d2d2d2', textCode: '#d2d2d2', textMist: '#d2d2d2', textField: '#ffffff', textMinor: '#969696',
+      textGutter: '#808080', textTitle: '#ffffff', textBubble: '#ffffff', textActive: '#ffffff', textBrand: '#ffffff', textHeading: '#ffffff', textCell: '#b4b4b4',
+      cyan: '#54d8ff', steel: '#969696', ice: '#a8ecff', iceLink: '#a8ecff', iceLive: '#ffffff', iceLabel: '#a8ecff', iceNote: '#a8ecff',
+      greyText: '#969696', greyLabel: '#969696', greyBright: '#d2d2d2', greyNote: '#b4b4b4', greyDim: '#808080', greyOff: '#6a6a6a', greyFaint: '#808080',
+      inkVoid: '#000000', inkNight: '#000000', inkWell: '#000000', inkBase: '#000000', inkPanel: '#003b4f', inkTeal: '#000000', inkSlab: '#003b4f', inkRaised: '#00485f', inkField: '#000000',
+      inkDot: '#6a6a6a', inkMuted: '#6a6a6a',
     },
   } as Theme,
 } satisfies Record<string, Theme>

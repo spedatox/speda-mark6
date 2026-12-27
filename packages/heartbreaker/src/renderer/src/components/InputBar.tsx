@@ -8,7 +8,6 @@ import { useSelectionContext } from './SelectionContext'
 import { useChatContext } from '../store/chat'
 import { mayClearSteeringDraft } from '../lib/useLiveSteering'
 import { useSettings } from '../store/settings'
-import { useProfile } from './Sidebar'
 import { useIsMobile } from '../lib/useIsMobile'
 import { fetchModels, fileToImageBlock, fileToDocBlock, getBudgetMode, setBudgetMode, setModelThinking, setModelDaybreak } from '../lib/api'
 import { MicSession, micAvailable, type MicState } from '../lib/mic'
@@ -839,7 +838,6 @@ export default function InputBar({
   const pane = useSidePane()
   const { settings, update } = useSettings()
   const { language, setLanguage } = useLanguage(config)
-  const profile = useProfile()
   const isMobile = useIsMobile()
   const [value, setValueState]      = useState('')
   const draftRevision = useRef(0)
@@ -1291,7 +1289,7 @@ export default function InputBar({
           )}
 
           {/* Text and inline agent mentions */}
-          <div style={{ padding: '1.05rem 1.05rem 0.5rem' }}>
+          <div className="hb-ask" style={{ padding: '1.05rem 1.05rem 0.5rem' }}>
             <AgentMentionInput
               ref={textareaRef}
               value={value}
@@ -1306,7 +1304,7 @@ export default function InputBar({
           </div>
 
           {/* ── Toolbar ────────────────────────────────────────────── */}
-          <div style={{
+          <div className="hb-tools" style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
             padding: '0.25rem 0.6rem 0.5rem',
             borderTop: '1px solid rgba(var(--hb-accent-rgb),0.1)',
@@ -1470,7 +1468,7 @@ export default function InputBar({
         </div>
 
         {/* ── Status strip ──────────────────────────────────────────── */}
-        <div style={{
+        <div className="hb-strip" style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           gap: '0',
           marginTop: '0.4rem',
@@ -1480,12 +1478,11 @@ export default function InputBar({
           userSelect: 'none',
         }}>
           {[
-            t.inputBar.canMakeMistakes(profile?.name ?? 'AI'),
             t.inputBar.enterToSend,
             t.inputBar.shiftEnterNewline,
             t.inputBar.pasteOrDropImages,
           ].map((seg, i) => (
-            <span key={i} data-brand-text={i === 0 ? '' : undefined} style={{ display: 'flex', alignItems: 'center' }}>
+            <span key={i} style={{ display: 'flex', alignItems: 'center' }}>
               {i > 0 && (
                 <span style={{ margin: '0 0.55rem', color: tones.inkDot }}>·</span>
               )}

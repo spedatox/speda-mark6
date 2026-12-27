@@ -1356,6 +1356,7 @@ export default function Message({ message, showAttribution = true, onDelete, onR
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        className="hb-turn-user"
         style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1rem', animation: 'fadeSlideIn 0.2s ease' }}
       >
         <div style={{ maxWidth: '75%', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.375rem' }}>

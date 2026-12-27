@@ -66,18 +66,15 @@ private fun Miniature(id: String, chosen: Boolean) {
         fun corner(dp: Float) = CornerRadius(dp.dp.toPx() * corners)
         if (p.field.isEmpty()) drawRect(p.void)
         else drawRect(Brush.linearGradient(p.field, Offset(size.width, 0f), Offset(0f, size.height)))
-        if (id == "mark1") drawRect(Brush.radialGradient(listOf(p.steel, p.void), center, size.width * 0.7f))
+        val dos = id == "mark1"
+        if (dos) drawRect(p.text, size = Size(size.width, 8.dp.toPx()))
         // The name, his message, a reply, the composer.
-        drawRoundRect(if (p.field.isEmpty()) p.accent else Color.White, Offset(gap, gap), Size(size.width * 0.38f, 9.dp.toPx()), corner(2f))
-        drawRoundRect(p.bgUserBubble, Offset(size.width * 0.58f, 31.dp.toPx()), Size(size.width * 0.42f - gap, 16.dp.toPx()), corner(7f))
+        drawRoundRect(if (p.field.isEmpty() && !dos) p.accent else Color.White, Offset(gap, if (dos) 16.dp.toPx() else gap), Size(size.width * 0.38f, 9.dp.toPx()), corner(2f))
+        drawRoundRect(if (dos) p.petrol else p.bgUserBubble, Offset(size.width * 0.58f, 31.dp.toPx()), Size(size.width * 0.42f - gap, 16.dp.toPx()), corner(7f))
         drawRect(p.textDim, Offset(gap, 54.dp.toPx()), Size(size.width * 0.55f, 3.dp.toPx()))
         drawRect(p.textFaint, Offset(gap, 61.dp.toPx()), Size(size.width * 0.35f, 3.dp.toPx()))
         val top = size.height - gap - 20.dp.toPx()
         drawRoundRect(p.glassTintHi, Offset(gap, top), Size(size.width - gap * 2, 20.dp.toPx()), corner(9f))
         drawRoundRect(p.accent, Offset(size.width - gap - 17.dp.toPx(), top + 3.dp.toPx()), Size(14.dp.toPx(), 14.dp.toPx()), corner(6f))
-        if (id == "mark1") {
-            var y = 0f
-            while (y < size.height) { drawRect(Color.Black.copy(alpha = 0.24f), Offset(0f, y), Size(size.width, 1.dp.toPx())); y += 3.dp.toPx() }
-        }
     }
 }
