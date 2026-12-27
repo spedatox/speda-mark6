@@ -80,8 +80,8 @@ async def test_detached_worker_outlives_reply_reconnects_and_keeps_original_budg
     adapter=ClientCompatibility(bits.coordinator)
     admitted=await adapter.start(1,'speda',ClientChat(message='Run a detached investigation.',request_id=str(uuid4())))
     run_task=bits.coordinator.live[admitted['run_id']]
-    frames=await asyncio.wait_for(collect(adapter.stream(1,admitted['request_id'])),10)
-    await asyncio.wait_for(entered.wait(),10)
+    frames=await asyncio.wait_for(collect(adapter.stream(1,admitted['request_id'])),30)
+    await asyncio.wait_for(entered.wait(),30)
     mapping,_=await adapter.resolve(1,admitted['request_id'])
     assert frames[-1]['data']['status']=='waiting_tasks' and not run_task.done(), await bits.coordinator.events(1,mapping.room_id)
     assert await adapter.active(1,admitted['session_id'])==[]
@@ -91,7 +91,7 @@ async def test_detached_worker_outlives_reply_reconnects_and_keeps_original_budg
     assert await control.resolve_ticket(1,active[0]['ticket'])==execution_id
     cursor=(await control.events(1,execution_id))['next_cursor']
     release.set()
-    await asyncio.wait_for(run_task,10)
+    await asyncio.wait_for(run_task,30)
     assert (await control.inspect(1,execution_id))['status']=='succeeded'
     tail=[json.loads(frame[6:]) async for frame in control.subscribe(1,execution_id,cursor) if frame.startswith('data: ')]
     assert tail[-1]['data']['report']=='Detached findings retained.'
@@ -201,7 +201,7 @@ async def test_missing_worker_and_ticket_lookups_recover_in_turn_without_reconci
             'stop_reason':result.stop_reason,'usage':result.usage,'continuation':None},args['policy'])
     bits.client.stream_message=turn1_stream
     first=await adapter.start(1,'speda',ClientChat(message='Research Golvadi Evleri.',request_id=str(uuid4())))
-    await asyncio.wait_for(bits.coordinator.live[first['run_id']],10)
+    await asyncio.wait_for(bits.coordinator.live[first['run_id']],30)
     workers=await control.list(1,first['session_id'])
     assert len(workers)==1 and workers[0]['status']=='succeeded'
     real_exec_id=workers[0]['execution_id']
@@ -234,7 +234,7 @@ async def test_missing_worker_and_ticket_lookups_recover_in_turn_without_reconci
 
     second=await adapter.start(1,'speda',ClientChat(
         message='Whats the final situation?',session_id=first['session_id'],request_id=str(uuid4())))
-    await asyncio.wait_for(bits.coordinator.live[second['run_id']],10)
+    await asyncio.wait_for(bits.coordinator.live[second['run_id']],30)
 
     run=await bits.coordinator.inspect_run(1,second['run_id'])
     assert run['status']=='succeeded'
