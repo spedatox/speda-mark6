@@ -131,6 +131,10 @@ production.
   `bail`. `bail` is the broker's `reclaim` action: Docker build cache, non-Compose containers
   stopped for over 24 hours, dangling images, journald beyond 100 MB and generated files past 24
   hours. It never touches services, tagged images, volumes, databases or project work.
+- Docker images are cleaned by name, not by `prune -a`: `images` gives each one a verdict and reason and
+  `remove_images` deletes the named ones (`app/services/server_images.py`). Images in use, configured in
+  `PROJECT_CELL_IMAGES`, under 7 days old or a service's previous version are refused. This path talks to
+  Docker from the app and does not need the host broker.
 - Without the owner present the **host** decides: the broker refuses unless it reads its own disk or
   inodes at 95% or more. `lifeboat_auto_reclaim` turns the unattended path off.
 
