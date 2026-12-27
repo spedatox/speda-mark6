@@ -7,7 +7,8 @@ images are idle most of the time, and an older image of a service is its way bac
 to it, one by one, judging each again at that moment.
 
 Verdicts: `keep` is never removed here. `obsolete` is what a cleanup means. `ask` has no known user,
-so the owner decides on it by name.
+so the owner decides on it by name. Orion clears `obsolete` images without being asked when the disk
+runs short; nothing else goes unattended.
 """
 
 import asyncio
@@ -15,6 +16,8 @@ import json
 import time
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
 
@@ -42,6 +45,20 @@ def configured() -> dict[str, list[str]]:
     if settings.project_cell_image:
         uses.setdefault(settings.project_cell_image, []).append("project jobs")
     return uses
+
+
+async def pinned() -> dict[str, list[str]]:
+    """Images project environments are fixed to by ID, whatever the configured image is now."""
+    from app.database import AsyncSessionLocal
+    from app.models.coordination import ProjectOperation
+    async with AsyncSessionLocal() as db:
+        rows = list(await db.scalars(select(ProjectOperation).where(
+            ProjectOperation.kind == "cloud_environment", ProjectOperation.status.in_(["published", "ready"]))))
+    # A new run takes the project's latest published environment; `ready` ones may be published next.
+    latest = {row.project_id: row for row in sorted(
+        (row for row in rows if row.status == "published"), key=lambda row: row.details.get("published_at", ""))}
+    chosen = [*latest.values(), *(row for row in rows if row.status == "ready")]
+    return {row.details["image"]: ["a project environment"] for row in chosen if row.details.get("image")}
 
 
 def _repository(reference: str) -> str:
@@ -98,10 +115,11 @@ async def _get(http: httpx.AsyncClient, path: str, **params):
 
 
 async def _survey(http: httpx.AsyncClient) -> tuple[list[dict], list[dict]]:
-    images, containers = await asyncio.gather(_get(http, "/images/json"), _get(http, "/containers/json", all="true"))
+    images, containers, fixed = await asyncio.gather(
+        _get(http, "/images/json"), _get(http, "/containers/json", all="true"), pinned())
     needed: dict[str, list[str]] = {}
     missing = []
-    for reference, jobs in configured().items():
+    for reference, jobs in [*configured().items(), *fixed.items()]:
         reply = await http.get(f"/images/{reference}/json")
         if reply.status_code == 404:
             missing.append({"image": reference, "needed_for": jobs})
@@ -118,14 +136,14 @@ def _public(row: dict) -> dict:
 
 
 def _unavailable(exc: Exception) -> dict:
-    return {"status": "error", "reason": f"Docker could not be read ({type(exc).__name__}). Nothing was removed."}
+    return {"status": "error", "reason": f"The images could not be checked ({type(exc).__name__}). Nothing was removed."}
 
 
 async def inventory() -> dict:
     try:
         async with client() as http:
             rows, missing = await _survey(http)
-    except (httpx.HTTPError, OSError, ValueError, KeyError) as exc:
+    except (httpx.HTTPError, SQLAlchemyError, OSError, ValueError, KeyError) as exc:
         return _unavailable(exc)
     report = {"status": "ok"}
     for verdict in ("obsolete", "ask", "keep"):
@@ -136,8 +154,21 @@ async def inventory() -> dict:
     return report
 
 
-async def remove(names: list[str]) -> dict:
-    """Delete the named images. What is in use, needed or a way back is refused whatever is asked."""
+async def clear_obsolete() -> dict:
+    """The cleanup Orion does on his own: every obsolete image and nothing else. `ask` lists what the owner may decide."""
+    report = await inventory()
+    if report["status"] != "ok":
+        return {**report, "removed": []}
+    names = [item["image"] for item in report["obsolete"]]
+    result = await remove(names, unattended=True) if names else {"status": "ok", "removed": []}
+    return {**result, "ask": report["ask"][:20]}
+
+
+async def remove(names: list[str], *, unattended: bool = False) -> dict:
+    """Delete the named images. What is in use, needed or a way back is refused whatever is asked.
+
+    Unattended, only what is obsolete at this moment goes; an `ask` image needs the owner.
+    """
     removed, refused, failed = [], [], []
     try:
         async with client() as http:
@@ -150,6 +181,8 @@ async def remove(names: list[str]) -> dict:
                     refused.append({"image": name, "reason": "No image has exactly this name"})
                 elif row["verdict"] == "keep":
                     refused.append({"image": name, "reason": row["reason"]})
+                elif unattended and row["verdict"] != "obsolete":
+                    refused.append({"image": name, "reason": "Nothing known uses it, so the owner decides"})
                 elif row["id"] not in done:
                     done.add(row["id"])
                     # Never forced: Docker itself refuses if a container took the image meanwhile.
@@ -165,9 +198,9 @@ async def remove(names: list[str]) -> dict:
                     else:
                         removed.append(_public(row))
             left = {row["Id"] for row in await _get(http, "/images/json")}
-    except (httpx.HTTPError, OSError, ValueError, KeyError) as exc:
+    except (httpx.HTTPError, SQLAlchemyError, OSError, ValueError, KeyError) as exc:
         return {"status": "unknown" if removed or failed else "error", "removed": removed, "refused": refused,
-                "failed": failed, "reason": f"Docker stopped answering ({type(exc).__name__}). List the images again."}
+                "failed": failed, "reason": f"The images could not be checked ({type(exc).__name__}). List the images again."}
     still = [item for item in removed if known[item["image"]]["id"] in left]
     return {"status": "partial" if failed or refused or still else "ok",
             "removed": [item for item in removed if item not in still], "still_there": still,

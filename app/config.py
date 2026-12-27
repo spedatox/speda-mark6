@@ -247,7 +247,7 @@ class Settings(BaseSettings):
     lifeboat_memory_watch_pct: float = 90.0
     lifeboat_memory_critical_pct: float = 97.0
 
-    lifeboat_auto_reclaim: bool = Field(default=True, description="Let the Lifeboat watch clear garbage by itself when the host is critically full: build cache, stopped one-off containers, dangling images, old logs and expired outputs.")
+    lifeboat_auto_reclaim: bool = Field(default=True, description="Let the Lifeboat watch clear garbage by itself when the host is critically full: build cache, stopped one-off containers, dangling images, old logs and expired outputs. Also lets Orion remove obsolete Docker images when Orion Spark finds the disk under its free-space target.")
 
     # Lockdown Protocol: inbound containment. Engaging always needs the passphrase and always ends by itself.
     lockdown_protocol_enabled: bool = True

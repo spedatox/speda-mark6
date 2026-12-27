@@ -7,8 +7,10 @@ Storage keeper for Orion Spark: deploys must never fill the disk.
 Every deploy leaves an uploaded payload, an evidence folder (with a database
 dump) and a release image behind. Each pass the keeper removes those beyond
 what a rollback needs, so they cannot pile up. While free space is still under
-the minimum it also removes old point-in-time image tags and build cache, and
-when even that is not enough it tells the owner what is left.
+the minimum it also removes old point-in-time image tags and unused build cache.
+When even that is not enough it hands the rest to Orion, who knows which images
+are still needed, clears the obsolete ones and speaks to the owner. Spark itself
+messages the owner only when Orion cannot be reached.
 
 It never removes an image a container uses (running or stopped), the current
 or previous release, a tagged image that something could start from, volumes,
@@ -31,6 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from orion_spark.config import SparkConfig
+from orion_spark.handoff import hand_over
 
 logger = logging.getLogger("orion_spark.storage")
 
@@ -40,6 +43,8 @@ UPLOAD_FOLDER = re.compile(r"speda-deploy-[0-9a-f]{40}-\d+-\d+")
 # A tag that marks a point-in-time copy rather than an image something starts from.
 SNAPSHOT_TAG = re.compile(r"rollback|backup|snapshot|^pre-|^before-|(?<!\d)20\d{6}(?!\d)", re.IGNORECASE)
 NONE = "<none>"
+# Passes Orion may miss before Spark goes to the owner: a restart of Speda is not news.
+HANDOFF_TRIES = 3
 
 
 @dataclass
@@ -75,9 +80,11 @@ def tagged(image: dict) -> bool:
 
 class StorageKeeper:
     def __init__(self, config: SparkConfig, notifier=None, *, run: Callable[..., str] = run_command,
-                 disk: Callable[[str], tuple[int, int]] | None = None, clock: Callable[[], float] = time.time) -> None:
+                 disk: Callable[[str], tuple[int, int]] | None = None, clock: Callable[[], float] = time.time,
+                 orion: Callable[[SparkConfig, dict], dict | None] = hand_over) -> None:
         self.config, self.notifier, self.run, self.clock = config, notifier, run, clock
         self.disk = disk or self._disk
+        self.orion, self.missed = orion, 0
 
     # ── Measurement ──────────────────────────────────────────────────────────
 
@@ -119,7 +126,7 @@ class StorageKeeper:
         if self.free_percent() < target:
             self._prune_build_cache(report)
         report.free_after = self.free_percent()
-        if not report.reached:
+        if not report.reached and not self._hand_to_orion(report):
             self._alert(report)
         return report
 
@@ -275,15 +282,34 @@ class StorageKeeper:
         if self.config.dry_run:
             return
         try:
-            out = self.run(["docker", "builder", "prune", "--force", "--filter",
-                            f"until={int(self.config.storage_snapshot_days * 24)}h"], 600)
+            out = self.run(["docker", "builder", "prune", "--all", "--force", "--filter",
+                            f"until={int(self.config.storage_cache_hours)}h"], 600)
         except (subprocess.CalledProcessError, OSError):
             return
         reclaimed = re.search(r"Total(?: reclaimed space)?:\s*(\S+)", out)
         if reclaimed and re.search(r"[1-9]", reclaimed.group(1)):
             report.actions.append(f"pruned old build cache ({reclaimed.group(1)})")
 
-    # ── Owner report ─────────────────────────────────────────────────────────
+    # ── Orion, then the owner ────────────────────────────────────────────────
+
+    def _hand_to_orion(self, report: StorageReport) -> bool:
+        """True when the shortage is in Orion's hands, or may still get there on a later pass."""
+        if not self.config.speda_api_key:
+            return False
+        if self.config.dry_run:
+            logger.info("[DRY RUN] Would hand the shortage to Orion")
+            return True
+        reply = self.orion(self.config, {"free_percent": report.free_after, "target_percent": report.target,
+                                         "actions": report.actions})
+        if not reply or reply.get("handled") is not True:
+            self.missed += 1
+            return self.missed < HANDOFF_TRIES
+        self.missed = 0
+        if reply.get("removed"):
+            report.actions.append(f"Orion removed {reply['removed']} obsolete images")
+            report.free_after = self.free_percent()
+        return True
+
 
     def _alert(self, report: StorageReport) -> None:
         if self.notifier is None:
@@ -302,6 +328,7 @@ class StorageKeeper:
         self.notifier.send(
             "Orion Spark: disk is below its free-space target.\n\n" + report.summary()
             + "\n\nWhat is left is in use, tagged, or not attributable to deploys, so it needs your decision."
+            + ("\nI could not reach Orion to look into it." if self.config.speda_api_key else "")
             + "\n\n" + usage)
         if self.config.dry_run:  # nothing was sent, so nothing may be throttled
             return

@@ -128,6 +128,11 @@ Settings → Protocols → Lifeboat shows the same reading.
 4. Report from the result: what went, by name and size, what stayed and why.
    If `missing` is not empty, tell him which jobs cannot start.
 
+**When nobody asked.** Orion Spark keeps half the disk free. What it cannot clear
+it hands to you, and the `obsolete` images are already removed when you wake. Say
+what went. `ask` images still need his yes, and `remove_images` refuses them
+while he is not in the conversation.
+
 Never `docker image prune -a` or `docker system prune -a`. On 2026-12-27 that
 command deleted the coding and security job images and the rollback copies,
 because no container was using them at that second. A refused tool is a reason to

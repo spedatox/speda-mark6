@@ -179,6 +179,70 @@ def test_a_dry_run_alert_does_not_silence_the_real_one(host):
     assert len(notes.sent) == 1
 
 
+class Orion:
+    def __init__(self, reply):
+        self.reply, self.reports = reply, []
+
+    def __call__(self, config, report):
+        self.reports.append(report)
+        return self.reply
+
+
+def test_a_shortage_goes_to_orion_and_not_to_the_owner(host):
+    config, *_ = host
+    config.speda_api_key = "key"
+    orion, notes, docker = Orion({"handled": True, "removed": 2}), Notes(), Docker([])
+    subject = StorageKeeper(config, notes, run=docker, disk=Disk(docker, 10), clock=lambda: NOW, orion=orion)
+    report = subject.pass_once()
+    assert orion.reports[0]["free_percent"] == 10 and orion.reports[0]["target_percent"] == 50
+    assert any("build cache" in a for a in orion.reports[0]["actions"])
+    assert not notes.sent and "Orion removed 2 obsolete images" in report.actions
+    config.dry_run = True
+    subject.pass_once()
+    assert len(orion.reports) == 1 and not notes.sent
+
+
+@pytest.mark.parametrize("reply", [None, {"handled": False}])
+def test_the_owner_hears_from_spark_only_after_orion_stays_out_of_reach(host, reply):
+    config, *_ = host
+    config.speda_api_key = "key"
+    orion, notes, docker = Orion(reply), Notes(), Docker([])
+    subject = StorageKeeper(config, notes, run=docker, disk=Disk(docker, 10), clock=lambda: NOW, orion=orion)
+    subject.pass_once()
+    subject.pass_once()
+    assert not notes.sent
+    subject.pass_once()
+    assert len(notes.sent) == 1 and "could not reach Orion" in notes.sent[0]
+
+
+def test_hand_over_speaks_http_and_survives_a_dead_speda():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from orion_spark.handoff import hand_over
+    seen = []
+
+    class Speda(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, self.headers["X-API-Key"], body))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"handled": true, "removed": 0}')
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Speda)
+    config = SparkConfig(speda_port=server.server_port, speda_api_key="key")
+    thread = threading.Thread(target=server.handle_request)
+    thread.start()
+    assert hand_over(config, {"free_percent": 10}) == {"handled": True, "removed": 0}
+    thread.join()
+    server.server_close()
+    assert seen == [("/host/spark/storage", "key", {"free_percent": 10})]
+    assert hand_over(config, {}) is None
+
+
 def test_a_failing_pass_never_reaches_the_watchdog(host):
     config, *_ = host
 

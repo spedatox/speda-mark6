@@ -315,7 +315,7 @@
     "label": "Lockdown length (hours)"
   },
   "lifeboat_auto_reclaim": {
-    "label": "Lifeboat: clear garbage when critical"
+    "label": "Lifeboat: let Orion clear garbage himself"
   },
   "dead_zone_mode": {
     "label": "Dead Zone Protocol"

@@ -24,7 +24,7 @@ class LifeboatProtocolSkill(Skill):
         "every image as obsolete, ask or keep, with the reason, and names configured images that are missing. "
         "action=remove_images then deletes exactly the images you name and refuses any that is in use, needed by jobs that "
         "start on demand, or a service's previous version. The owner's request to clean up covers the obsolete ones; an "
-        "`ask` image needs their yes to that image. Never use `docker image prune -a` or `docker system prune -a`: they "
+        "`ask` image needs their yes to that image. Without the owner in the conversation only obsolete images go. Never use `docker image prune -a` or `docker system prune -a`: they "
         "delete the images of jobs that are not running at that second. For bail: with the owner in the conversation, propose it with the numbers and run it "
         "once they agree. Without them the host allows it only when it is critical. It does nothing for memory pressure: "
         "find the container using the memory instead. Returns JSON with before and after readings and what each step freed.")
@@ -44,11 +44,9 @@ class LifeboatProtocolSkill(Skill):
         if args.get("action") == "images":
             return json.dumps(await server_images.inventory())
         if args.get("action") == "remove_images":
-            if not present:
-                return json.dumps({"status": "denied", "reason": "Removing images needs the owner in the conversation."})
             if not args.get("names"):
                 return json.dumps({"status": "error", "reason": "Name the images to remove, as action=images lists them."})
-            return json.dumps(await server_images.remove(args["names"]))
+            return json.dumps(await server_images.remove(args["names"], unattended=not present))
         if args.get("action") == "bail":
             request = {"action": "reclaim", "autonomous": not present}
         else:

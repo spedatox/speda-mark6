@@ -100,7 +100,11 @@ class SparkConfig:
     storage_keep_deploys: int = 5
     storage_keep_releases: int = 2
     storage_snapshot_days: float = 14.0
+    storage_cache_hours: float = 24.0  # unused build cache older than this goes when space is short
     storage_alert_hours: float = 12.0
+
+    # What Spark may not decide itself goes to Orion inside Speda; empty means straight to the owner
+    speda_api_key: str = ""
 
     # Independent notification settings
     telegram_bot_token: str = ""
@@ -194,7 +198,9 @@ class SparkConfig:
             storage_keep_deploys=int(get_val("storage_keep_deploys", 5)),
             storage_keep_releases=int(get_val("storage_keep_releases", 2)),
             storage_snapshot_days=float(get_val("storage_snapshot_days", 14.0)),
+            storage_cache_hours=float(get_val("storage_cache_hours", 24.0)),
             storage_alert_hours=float(get_val("storage_alert_hours", 12.0)),
+            speda_api_key=str(get_val("speda_api_key", "")),
             telegram_bot_token=str(get_val("telegram_bot_token", "")),
             telegram_chat_id=str(get_val("telegram_chat_id", "")),
             webhook_url=str(get_val("webhook_url", "")),

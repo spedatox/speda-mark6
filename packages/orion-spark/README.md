@@ -17,7 +17,7 @@ Spark is not an AI agent and does not depend on an LLM. Recovery remains strictl
 1. **Host-level isolation**: Spark runs as an independent host service (via `systemd`) outside the Speda Docker Compose stack.
 2. **Zero code dependency**: Spark must never import or depend on Speda application code (`packages/igor`, `app.*`, etc.).
 3. **Speda dead invariant**: Speda may be completely dead or uninstalled while Orion Spark remains operational and reporting.
-4. **Independent notification**: Spark communicates directly with notification endpoints (Telegram Bot API, Webhooks). It never routes messages through Speda's normal agent or tool infrastructure.
+4. **Independent notification**: Spark communicates directly with notification endpoints (Telegram Bot API, Webhooks). Use Orion's bot token: Spark is his extension on the host. Outage notices never pass through Speda. Only a disk shortage is offered to Orion first, over local HTTP, and Spark messages the owner itself when he cannot be reached.
 5. **Bounded recovery**: Spark enforces attempt limits and cooldowns. It will never create an infinite restart or rollback loop.
 
 ---
@@ -33,8 +33,13 @@ a release image. Repeated deploys used to fill the disk, so Spark keeps it at le
    deploy folders, and removes untagged release images other than the current,
    previous and newest two.
 2. **Below the target**: removes snapshot tags older than 14 days (rollback, backup,
-   dated tags) when the repository keeps a regular tag, then build cache older than that.
-3. **Still below**: messages the owner, at most every 12 hours.
+   dated tags) when the repository keeps a regular tag, then unused build cache older than
+   `SPARK_STORAGE_CACHE_HOURS` (24).
+3. **Still below**: hands the shortage to Orion (`POST /host/spark/storage`, needs
+   `SPARK_SPEDA_API_KEY`). He removes the images his inventory calls obsolete and tells
+   the owner what went, or what decision is left.
+4. **Orion unreachable for 3 passes, or no key set**: Spark messages the owner itself, at
+   most every 12 hours.
 
 It never removes an image a container uses, a tagged image something starts from, or
 volumes, and it skips the pass while a deploy holds the lock or the inhibit file.

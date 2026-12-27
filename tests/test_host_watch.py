@@ -199,6 +199,73 @@ async def test_a_failed_handover_is_retried_with_the_same_identity(watch):
     assert [b.idempotency_key for _, b in watch.admissions.sent] == [key] and len(watch.cleared) == 1
 
 
+@pytest.fixture
+def shortage(watch, monkeypatch):
+    def set_to(used, removed=()):
+        async def clear():
+            shortage.cleared += 1
+            return {"status": "ok", "removed": [{"image": name} for name in removed], "ask": []}
+        monkeypatch.setattr("app.services.server_images.clear_obsolete", clear)
+        monkeypatch.setattr("app.services.lifeboat.scan", lambda: {"readings": {"disk_pct": used}})
+    shortage = SimpleNamespace(watch=watch, set=set_to, cleared=0)
+    return shortage
+
+
+async def test_orion_clears_what_spark_could_not_and_reports_it_as_his_work(shortage):
+    watch = shortage.watch
+    shortage.set(40, ["old:1"])
+    assert await watch.storage(45, 50, ["removed 1 old deploy folders"]) == {"handled": True, "removed": 1}
+    (agent, body), = watch.admissions.sent
+    assert agent == "orion" and body.output_mode == "push" and body.payload["level"] == "healthy"
+    assert body.payload["cleared"]["removed"] == [{"image": "old:1"}] and "Ask for nothing" in body.payload["instruction"]
+    shortage.set(40)
+    assert (await watch.storage(45, 50, []))["handled"] and len(watch.admissions.sent) == 1
+
+
+async def test_a_lasting_shortage_is_one_message_a_day(shortage):
+    watch = shortage.watch
+    shortage.set(60)
+    for _ in range(3):
+        assert (await watch.storage(40, 50, []))["handled"]
+    assert len(watch.admissions.sent) == 1 and "one decision" in watch.admissions.sent[0][1].payload["instruction"]
+    state = json.loads(watch.path.read_text())
+    state["storage"]["told_at"] -= 90000
+    watch.path.write_text(json.dumps(state))
+    await watch.storage(40, 50, [])
+    assert len(watch.admissions.sent) == 2 and shortage.cleared == 4
+
+
+async def test_a_storage_report_orion_missed_is_delivered_later(shortage):
+    watch = shortage.watch
+    shortage.set(40, ["old:1"])
+    watch.admissions.down = True
+    assert await watch.storage(45, 50, []) == {"handled": False, "removed": 1}
+    watch.admissions.down = False
+    watch.see("healthy")
+    await watch.lifeboat()
+    assert [body.payload["type"] for _, body in watch.admissions.sent] == ["storage_watch"]
+
+
+async def test_the_owner_can_switch_unattended_clearing_off(shortage, monkeypatch):
+    monkeypatch.setattr(settings, "lifeboat_auto_reclaim", False)
+    shortage.set(60, ["old:1"])
+    await shortage.watch.storage(40, 50, [])
+    assert shortage.cleared == 0 and len(shortage.watch.admissions.sent) == 1
+
+
+async def test_spark_hands_over_with_the_api_key(shortage):
+    from httpx import ASGITransport, AsyncClient
+    from app.main import create_app
+    app = create_app()
+    app.state.host_watch = shortage.watch
+    shortage.set(40)
+    body = {"free_percent": 45, "target_percent": 50, "actions": []}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        assert (await http.post("/host/spark/storage", json=body)).status_code in {401, 403}
+        good = await http.post("/host/spark/storage", json=body, headers={"X-API-Key": settings.speda_api_key})
+    assert good.status_code == 200 and good.json() == {"handled": True, "removed": 0}
+
+
 async def test_watch_endpoints_need_the_n8n_secret(watch, monkeypatch):
     from httpx import ASGITransport, AsyncClient
     from app.main import create_app

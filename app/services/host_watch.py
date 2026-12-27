@@ -7,6 +7,9 @@ bad is reported too.
 
 For a critically full disk the garbage is cleared first and reported after, because a disk that
 fills at four in the morning does not wait for an answer.
+
+Orion Spark, Orion's extension on the host, reports here when its own cleanup leaves the disk under
+its free-space target. Obsolete images go at once, and Orion tells the owner as his own work.
 """
 import asyncio
 import json
@@ -34,6 +37,15 @@ LIFEBOAT = {
                  "lifeboat_protocol(action=assess, hot_spots=true) and give the owner the breakdown and a decision to make. "
                  "Do not delete anything else yourself."),
     "unknown": "The server's resources could not be read, so this watch is blind. Tell the owner in one line and find out why.",
+}
+STORAGE = {
+    "cleaned": ("Spark, your own watchdog on the host, found the disk under its free-space target, and you cleared obsolete "
+                "Docker images. `cleared.removed` is what went and `readings` is the disk now. Tell the owner in one or two "
+                "lines, as your own work. Ask for nothing."),
+    "short": ("Spark, your own watchdog on the host, found the disk under its free-space target. What is safe to clear is "
+              "already cleared: `spark_actions` and `cleared` say what. It was not enough. Find what fills the disk with "
+              "lifeboat_protocol(action=assess, hot_spots=true), then tell the owner briefly what you cleared, what takes the "
+              "space, and the one decision you need. Offer `cleared.ask` images by name and size. Delete nothing else yourself."),
 }
 DOORMAT = {
     "recovered": "The domain is healthy again. Tell the owner in one line.",
@@ -113,6 +125,11 @@ class HostWatch:
 
     async def lifeboat(self):
         from app.services.lifeboat import read, scan
+        async with self.lock:
+            # Images already cleared for Spark are reported even if the disk has room again.
+            state = self._load()
+            if state.get("storage", {}).get("pending"):
+                await self._deliver(state, "storage", 1)
 
         async def prepare(report):
             disk = {report["by_resource"].get("disk"), report["by_resource"].get("inodes")}
@@ -122,6 +139,30 @@ class HostWatch:
             cleared = await completed_operation({"action": "reclaim", "autonomous": True}, uuid4().hex, seconds=240)
             return {"reclaimed": cleared, "after": await asyncio.to_thread(scan)}
         return await self.run("lifeboat", read, LIFEBOAT, prepare=prepare)
+
+    async def storage(self, free, target, actions, *, owner=1) -> dict:
+        """A shortage Spark could not clear. `handled` is true once nothing is left for Spark to tell the owner."""
+        from app.services import server_images
+        from app.services.lifeboat import scan
+        async with self.lock:
+            state = self._load()
+            state.setdefault("storage", {})
+            if state["storage"].get("pending") and not await self._deliver(state, "storage", owner):
+                return {"handled": False, "removed": 0}
+            cleared = await server_images.clear_obsolete() if settings.lifeboat_auto_reclaim else {"removed": []}
+            now = await asyncio.to_thread(scan)
+            used = now["readings"].get("disk_pct")
+            level = "healthy" if used is not None and 100 - used >= target else "short"
+            count, saved = len(cleared["removed"]), state["storage"]
+            known = saved.get("level") == "short" and time.time() - saved.get("told_at", 0) < REMIND_SECONDS
+            if not count and (level == "healthy" or known):
+                return {"handled": True, "removed": 0}
+            state["storage"]["pending"] = {"key": f"storage-watch-{uuid4().hex}", "payload": {
+                "type": "storage_watch", "job": "Orion Spark", "level": level, "free_percent_found": round(free, 1),
+                "target_free_percent": target, "readings": now["readings"], "spark_actions": actions, "cleared": cleared,
+                "instruction": STORAGE["cleaned" if level == "healthy" else "short"]}}
+            self._save(state)
+            return {"handled": await self._deliver(state, "storage", owner), "removed": count}
 
     async def doormat(self):
         from app.services.doormat import DoormatProtocol

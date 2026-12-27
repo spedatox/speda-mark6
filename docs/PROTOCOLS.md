@@ -135,7 +135,12 @@ production.
   `remove_images` deletes the named ones (`app/services/server_images.py`). Images in use, configured in
   `PROJECT_CELL_IMAGES`, under 7 days old or a service's previous version are refused. This path talks to
   Docker from the app and does not need the host broker.
-- Without the owner present the **host** decides: the broker refuses unless it reads its own disk or
+- Orion Spark reports to `POST /host/spark/storage` when its own cleanup leaves the disk under its
+  free-space target (50%). `HostWatch.storage` removes the `obsolete` images at once and wakes Orion, who
+  tells the owner what went, or once a day what decision is left. `ask` images always wait for the owner.
+  Images that published project environments pin by ID count as needed. `lifeboat_auto_reclaim` turns
+  this off too.
+- For `reclaim` without the owner present the **host** decides: the broker refuses unless it reads its own disk or
   inodes at 95% or more. `lifeboat_auto_reclaim` turns the unattended path off.
 
 ## Watches

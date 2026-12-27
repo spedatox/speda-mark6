@@ -138,8 +138,9 @@ not enqueue bulk extraction. Maintenance Telegram prompts remain disabled.
 
 Orion Spark (`orion-spark.service`) is enabled again. It watches the app, pauses
 for every deploy and keeps the disk at least half free: it trims deploy uploads,
-old deploy folders and untagged release images, and messages the owner when that
-is not enough. Docker's application restart policy remains
+old deploy folders, untagged release images and unused build cache, and hands the
+rest to Orion, who removes obsolete images and tells the owner. It uses Orion's bot
+token and messages the owner itself only when Orion cannot be reached. Docker's application restart policy remains
 enabled. Health, authenticated history, live memory-backed chat, arithmetic,
 speech and restart persistence were verified before reopening public traffic.
 

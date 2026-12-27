@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 from app.schemas.skyfall import (SkyfallAbortRequest, SkyfallArm, SkyfallFireRequest, SkyfallProject,
                                  SkyfallProjectWrite, SkyfallResult)
+from app.schemas.trigger import SparkStorageReport
 from app.services import lifeboat, skyfall
 from app.services.n8n import validate_n8n_secret
 from app.services.octavius import OctaviusProtocol, Stage, nightly
@@ -86,6 +87,12 @@ async def lifeboat_watch(request: Request):
     """n8n's resource watch. Clears garbage first when the disk is critical, then wakes Orion."""
     validate_n8n_secret(request)
     return await request.app.state.host_watch.lifeboat()
+
+
+@router.post("/host/spark/storage")
+async def spark_storage(body: SparkStorageReport, request: Request):
+    """Orion Spark's hand-over from the host: Orion clears obsolete images and speaks to the owner."""
+    return await request.app.state.host_watch.storage(body.free_percent, body.target_percent, body.actions)
 
 
 # Skyfall. Projects are written only here, by the owner: there is no tool that reaches these.

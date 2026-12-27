@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -15,6 +15,13 @@ class TriggerRequest(BaseModel):
         if len(json.dumps(value, ensure_ascii=False).encode()) > 24000:
             raise ValueError('Automation payload exceeds 24 KiB')
         return value
+
+
+class SparkStorageReport(BaseModel):
+    """What Orion Spark's own cleanup left: still less free space than its target."""
+    free_percent: float = Field(ge=0, le=100)
+    target_percent: float = Field(gt=0, lt=100)
+    actions: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=10)
 
 
 class TriggerResponse(BaseModel):
