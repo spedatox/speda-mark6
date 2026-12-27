@@ -39,6 +39,7 @@ LISTED_IN_FULL = 12
 
 class TrackStateSkill(Skill):
     name = "track_state"
+    own_records = True
     read_only = False
     description = (
         "Keep the owner's list of open items true: things lost, pending, planned, waiting on someone, or "
@@ -130,6 +131,7 @@ class TrackStateSkill(Skill):
 
 class RememberSkill(Skill):
     name = "remember"
+    own_records = True
     read_only = False
     description = (
         "File one piece of knowledge about the owner's world in its proper place in memory: a person, "

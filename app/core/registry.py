@@ -234,9 +234,11 @@ class CapabilityRegistry:
             tools = [tool for tool in tools if tool['name'] not in {'Task', 'project_delegate', 'coding_job'}]
         if context is not None and context.extra.get('worker_tool_scope') is not None:
             tools = [tool for tool in tools if tool['name'] in context.extra['worker_tool_scope']]
-        if self._bounded_mail_automation(context):
+        if self._bounded_mail_automation(context) or self._colleague_news(context):
+            # Outside text can steer these runs, so they reach nothing but the agents' own records.
             tools = [tool for tool in tools if self.call_is_read_only(tool['name'], {})
-                     or (context.trigger_payload['mail_calendar_create'] and self._mail_calendar_tool(tool['name']))]
+                     or getattr(self._skills.get(tool['name']), 'own_records', False)
+                     or (context.trigger_payload.get('mail_calendar_create') and self._mail_calendar_tool(tool['name']))]
         # Load order, so a newly loaded tool never moves the ones already sent.
         order = {name: i for i, name in enumerate(context.extra.get("tool_order", ()))} if on_demand else {}
         tail = sorted((tool for tool in tools if tool["name"] in on_demand),
@@ -409,6 +411,11 @@ class CapabilityRegistry:
     def _bounded_mail_automation(context):
         return (context is not None and context.task_role == 'background'
                 and 'mail_calendar_create' in context.trigger_payload)
+
+    @staticmethod
+    def _colleague_news(context):
+        return (context is not None and context.task_role == 'background'
+                and context.trigger_payload.get('type') == 'colleague_news')
 
     def _mail_calendar_tool(self, name):
         return (self._mcp_tool_map.get(name) == 'google_calendar'

@@ -258,6 +258,8 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     await registry.register_skill(LegionControlSkill())
     await registry.register_skill(LegionStatusSkill())
     await registry.register_skill(CollaborationSkill())
+    from app.skills.colleague_news import TellColleagueSkill
+    await registry.register_skill(TellColleagueSkill())
     await registry.register_skill(DecisionSkill())
     await registry.register_skill(ProjectStatusSkill())
     from app.skills.collaboration import ProjectReadSkill, StartGitHubProjectSkill

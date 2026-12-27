@@ -19,6 +19,8 @@ class Skill(ABC):
     description: str
     input_schema: dict
     read_only: bool = False  # Set True for research/retrieval skills (Rule 9)
+    # Writes only the agents' own records (memory, open items, their office), never the outside world.
+    own_records: bool = False
     deferred: bool = False
     search_keywords: str = ""
     memoize: bool = True

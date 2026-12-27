@@ -85,6 +85,10 @@ Relevance comes from the owner's context, not from rules:
   roles in the agent roster and names the agent whose jurisdiction it falls in; that
   agent reviews, files and reports it in its own run. Mail in nobody else's
   jurisdiction stays with the watch's agent.
+- **Shared news.** An agent that learns or changes something in a colleague's area, in a
+  chat or an automatic run, passes it on with `tell_colleague`. The colleague files it in
+  a silent run of its own; it cannot pass the news on again, and only the first agent
+  writes to the owner.
 
 Sent-thread capture is Gmail-only for now.
 

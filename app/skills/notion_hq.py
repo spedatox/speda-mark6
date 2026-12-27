@@ -248,6 +248,7 @@ class HQReadSkill(_HQSkill):
 
 class HQCreateSkill(_HQSkill):
     name = "hq_create"
+    own_records = True
     description = (
         "Create a row in one of Ultron HQ's Notion databases, with its page content in Markdown: lecture notes "
         "(lectures), a material (materials), a study note, revision pack or quiz for the owner (left_for_you), or an "
@@ -282,6 +283,7 @@ class HQCreateSkill(_HQSkill):
 
 class HQUpdateSkill(_HQSkill):
     name = "hq_update"
+    own_records = True
     description = (
         "Change an existing row in Ultron HQ's Notion databases: its properties (state, status, summary, topics, "
         "instructor styles) and optionally its Markdown content, appended or replaced. Use it to mark a lecture "
@@ -318,6 +320,7 @@ class HQUpdateSkill(_HQSkill):
 
 class HQFileSkill(_HQSkill):
     name = "hq_file"
+    own_records = True
     description = (
         "File a whole working session into Ultron HQ in one call: a batch of entries, each creating a row "
         "(give database and its fields, as hq_create takes them) or changing one (give page_id and its fields, as "

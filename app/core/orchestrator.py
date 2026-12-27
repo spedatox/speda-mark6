@@ -575,14 +575,18 @@ class AgentOrchestrator:
                 "to the right specialist. Pull the shared evidence or consult the specialist directly, "
                 "retain ownership of the conclusion, and deliver a decisive synthesis."
             )
-            if context.triggered_by == 'user' and "collaborate" in (context.allowed_tools or ()):
+            if ("tell_colleague" in (context.allowed_tools or ())
+                    and context.trigger_payload.get("type") != "colleague_news"):
                 stable += (
-                    "\n- **Hand Over What Belongs to a Colleague:** When this conversation gives you new, lasting knowledge in "
-                    "another agent's jurisdiction, judged by the roles listed under Collaborators, your own memory entry is not "
-                    "enough: that colleague keeps the records and acts on them. In the same turn, "
-                    "use `collaborate` with action='consult' to give them the facts, dates and source, and ask them to file "
-                    "it in their own office and say what it changes. Then tell the owner in one clause that they have it. "
-                    "Do this without asking, once per piece of news, and not for passing mentions or things they already hold."
+                    "\n- **One Team, One Truth:** Colleagues do not see your work, so what you learn stays unknown to them "
+                    "until you tell them. Whenever a conversation, a scheduled check, a watch or your own work gives you new, "
+                    "changed or corrected knowledge in another agent's jurisdiction, judged by the roles listed under "
+                    "Collaborators, hand it to that colleague with `tell_colleague` in the same turn, before you write to "
+                    "the owner: the complete facts, what they were before, and the source. Your own memory entry is not "
+                    "enough, because that colleague keeps the records and acts on them. Tell everyone it concerns, without "
+                    "asking the owner first, once per piece of news. Skip passing mentions and checks that found nothing "
+                    "changed. Say that a colleague has it only after the tool confirms it. In a message to the owner, "
+                    "mention it in one clause at most."
                 )
             if context.triggered_by == 'n8n':
                 stable += (

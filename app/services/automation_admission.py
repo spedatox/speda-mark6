@@ -38,6 +38,8 @@ def display_text(payload):
         if len(messages) > 5:
             lines.append(f'+{len(messages) - 5} more')
         return label + '\n' + '\n'.join(lines)
+    if payload.get('type') == 'colleague_news':
+        return label + '\n' + str(payload.get('news') or '')[:1000]
     if data.get('manual_test'):
         return label + ' · test run'
     return label
