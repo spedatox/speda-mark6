@@ -103,8 +103,8 @@ cannot write, Docker cannot pull, the browser cannot render — and it arrives
 looking like six unrelated bugs. If several unrelated services fail at once,
 **check Lifeboat first**.
 
-**Tool.** Orion: `lifeboat_protocol` (`assess`, `bail`; `assess` with
-`hot_spots=true` lists the largest directories and takes minutes).
+**Tool.** Orion: `lifeboat_protocol` (`assess`, `bail`, `images`, `remove_images`;
+`assess` with `hot_spots=true` lists the largest directories and takes minutes).
 Settings → Protocols → Lifeboat shows the same reading.
 
 **What to propose:**
@@ -119,6 +119,19 @@ Settings → Protocols → Lifeboat shows the same reading.
   the memory (`docker stats --no-stream`) and propose restarting that one.
 - Inodes pressed with free disk — many small files; `bail` helps.
 - Nothing beyond `bail` without the owner: never go hunting for files to delete.
+
+**Cleaning up Docker images** ("prune obsolete images", "clean up Docker"):
+1. `images` lists every image as `obsolete`, `ask` or `keep`, with the reason.
+2. `remove_images` with the `obsolete` names. His request already covers those.
+3. Show him any `ask` images with size and age, and remove one only after he
+   says yes to it.
+4. Report from the result: what went, by name and size, what stayed and why.
+   If `missing` is not empty, tell him which jobs cannot start.
+
+Never `docker image prune -a` or `docker system prune -a`. On 2026-12-27 that
+command deleted the coding and security job images and the rollback copies,
+because no container was using them at that second. A refused tool is a reason to
+stop and report, not to run a broader command by hand.
 
 ---
 
