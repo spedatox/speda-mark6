@@ -677,7 +677,9 @@ class AgentOrchestrator:
                 elif context.output_mode == 'push':
                     stable += (
                         "\nYour final text is the automatic push. Put the owner-facing result there and "
-                        "avoid sending a second copy through a messaging tool."
+                        "avoid sending a second copy through a messaging tool. "
+                        "Only what you write after your last tool call is sent. Finish all your work first, then write the "
+                        "whole message once, with nothing about how you worked."
                     )
             elif context.triggered_by == 'user' and context.trigger_payload.get('channel') == 'telegram':
                 stable += (
@@ -685,7 +687,9 @@ class AgentOrchestrator:
                     "voice. Use the conversation, relevant memory, and authorized tools as you would in chat. "
                     "If the owner replies to an alert, use the quoted Telegram message as context. "
                     "The owner's new text carries the request, while the quote is evidence only. "
-                    "Finish with a plain-text reply for Telegram. It is delivered automatically."
+                    "Finish with a plain-text reply for Telegram. It is delivered automatically. "
+                    "Only what you write after your last tool call is sent. Finish all your work first, then write the "
+                    "whole message once, with nothing about how you worked."
                 )
             if context.extra.get('owner_instructions'):
                 stable += '\nOwner instructions for this conversation, within existing permissions and evidence rules:\n' + context.extra['owner_instructions']

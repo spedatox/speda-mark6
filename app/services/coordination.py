@@ -1154,16 +1154,20 @@ class Coordinator:
             if (active.cancelled or active.executor != self.identity or active.lease_until <= time.time()
                     or run_expired(active)):
                 raise CoordinationError("inactive_run", "Run stopped before final delivery")
-            from app.services.watch_attention import disposition, is_attention_watch
+            from app.services.final_message import final_answer, take_thread
+            from app.services.watch_attention import disposition, final_object, is_attention_watch
+            tools, judged = context.extra.get("display_tools", []), False
             if step.operation_id == "owner" and context.triggered_by == "n8n" and is_attention_watch(trigger):
                 raw_proposal = text
-                text, decision = await disposition(db, active, text, agent=step.agent_id)
+                text, decision = await disposition(db, active, final_answer(text, tools, final_object),
+                                                   agent=step.agent_id)
+                # The verdict's message replaces the turn's text, so the old positions no longer apply.
+                tools, judged = [{**tool, "afterChars": 0} for tool in tools], True
                 await self.event(db, room, "attention_disposition", "system",
                                  {"disposition": decision}, run_id, step.id)
                 if (trigger.get("inbox") is True and decision in {"notify", "ask", "digest", "would_notify",
                         "would_ask", "would_digest"} and getattr(self, "open_loops", None)):
                     # Important mail gets a check-back the agent asked for; the inbox poll fires it.
-                    from app.services.watch_attention import final_object
                     proposal = final_object(raw_proposal) or {}
                     sources = proposal.get("source_ids") if isinstance(proposal.get("source_ids"), list) else []
                     # Like the disposition itself, fall back to the batch when every cited id was self-found.
@@ -1174,6 +1178,9 @@ class Coordinator:
                     if due:
                         await self.event(db, room, "follow_up_scheduled", "system",
                                          {"due_at": due.isoformat(timespec="minutes")}, run_id, step.id)
+            thread, text, tools = take_thread(text, tools, set(context.extra.get("thread_candidates") or ()))
+            # The chat keeps the working notes between the tool calls; what is sent is only the answer.
+            answer = text if judged else final_answer(text, tools)
             if (step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip()
                     and trigger.get("include_attention_digest") and context.output_mode == "push"):
                 from app.services.watch_attention import active_items
@@ -1181,17 +1188,16 @@ class Coordinator:
                 for item in deferred:
                     item.state = "included"
                     text += "\n\n" + item.text
+                    answer += "\n\n" + item.text
             if step.operation_id == "owner" and context.triggered_by == "n8n" and text.strip():
                 # Alive delivery: a notice that continues a conversation is also posted there.
-                from app.services.open_loops import split_thread
-                thread, text = split_thread(text, set(context.extra.get("thread_candidates") or ()))
                 if getattr(self, "open_loops", None):
                     revision = context.persona_snapshot["revision"]
                     if thread:
-                        await self.open_loops.post_into_session(self, db, run.user_id, thread, text,
+                        await self.open_loops.post_into_session(self, db, run.user_id, thread, answer,
                                                                 step.agent_id, step.id, revision)
                     elif trigger.get("inbox") is True and is_attention_watch(trigger):
-                        await self.open_loops.post_into_loops(self, db, run.user_id, trigger, text,
+                        await self.open_loops.post_into_loops(self, db, run.user_id, trigger, answer,
                                                               step.agent_id, step.id, revision)
             current.result, current.status = text, "succeeded"
             if not text and step.operation_id == "owner" and is_attention_watch(trigger):
@@ -1203,18 +1209,13 @@ class Coordinator:
             delivered = Message(session_id=room.session_id, role="assistant", content=[
                 {"type": "text", "text": text}, {"type": "_speaker", "agent_id": step.agent_id,
                  "room_id": room.id, "step_id": step.id}, {'type':'_speda_meta',
-                 'tools':context.extra.get('display_tools', []), 'files':context.extra.get('produced_files', [])}])
+                 'tools':tools, 'files':context.extra.get('produced_files', [])}])
             db.add(delivered)
             await db.flush()
             await self._record_actions(db, run.user_id, room.session_id, delivered.id, step.agent_id,
-                                       text, context.extra.get('display_tools', []))
+                                       text, tools)
             if self.deliveries:
-                pushed = text
-                if trigger.get("coding_job"):
-                    # The chat shows his working notes between the tool calls; the push is only the answer after them.
-                    last = max((tool["afterChars"] for tool in context.extra.get("display_tools", [])), default=0)
-                    pushed = text[last:].strip() or text
-                await self.deliveries.enqueue_run(db,active,room,step,pushed)
+                await self.deliveries.enqueue_run(db,active,room,step,answer)
             sequence = await self.event(db, room, "consult_result" if step.mode == "consult" else "message",
                 step.agent_id, {"text": text, 'message_id':delivered.id,
                     "profile_revision": context.persona_snapshot["revision"]}, run_id, step.id)

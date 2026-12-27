@@ -199,10 +199,11 @@ async def test_notice_is_posted_into_the_loop_conversation(memory):
 
 
 def test_thread_tag_is_only_honoured_for_offered_conversations():
-    from app.services.open_loops import split_thread, thread_candidates
-    assert split_thread('[[thread:42]] Shipped.', {42}) == (42, 'Shipped.')
-    assert split_thread('[[thread:7]] Shipped.', {42}) == (None, 'Shipped.')  # never a room it was not offered
-    assert split_thread('No tag here', {42}) == (None, 'No tag here')
+    from app.services.open_loops import thread_candidates
+    from app.services.final_message import take_thread
+    assert take_thread('[[thread:42]] Shipped.', [], {42}) == (42, 'Shipped.', [])
+    assert take_thread('[[thread:7]] Shipped.', [], {42}) == (None, 'Shipped.', [])  # never a room it was not offered
+    assert take_thread('No tag here', [], {42}) == (None, 'No tag here', [])
     context = SimpleNamespace(extra={'open_loops': [{'session_id': 5, 'title': 'Lid', 'agent': 'speda'},
                                                     {'session_id': None, 'title': 'Mail', 'agent': 'speda'}]},
                               memory_packet=SimpleNamespace(recent_conversation=[

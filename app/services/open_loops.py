@@ -103,15 +103,6 @@ def thread_candidates(context):
     return list(found.values())[:8]
 
 
-def split_thread(text, allowed):
-    """Strip a leading [[thread:N]] tag. Returns (session_id or None, clean text). Unknown ids are ignored."""
-    match = THREAD_TAG.match(text or "")
-    if not match:
-        return None, text
-    sid = int(match.group(1))
-    return (sid if sid in allowed else None), text[match.end():]
-
-
 class OpenLoops:
     def __init__(self, sessions, client, memory_runtime=None):
         self.sessions, self.client, self.memory_runtime = sessions, client, memory_runtime
