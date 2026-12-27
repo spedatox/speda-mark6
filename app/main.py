@@ -348,6 +348,8 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     coordinator.operation_waits = OperationWaits(coordinator)
     app.state.operation_waits = coordinator.operation_waits
     from app.services.device_bridge import DeviceBridge
+    from app.services.calls import Calls
+    coordinator.calls = app.state.calls = Calls(AsyncSessionLocal, settings, app.state.automation_admissions)
     coordinator.device_bridge = app.state.device_bridge = DeviceBridge(AsyncSessionLocal, coordinator.operation_waits)
     app.state.coordinator = coordinator
     app.state.coordination_budget = coordination_budget

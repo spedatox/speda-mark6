@@ -1085,6 +1085,37 @@ export const resolvePhoneCommand = (config: AppConfig, id: string, operation: st
     method: 'POST', headers: authHeaders(config),
   })
 
+// ── When agents may call: the owner's rules and how recent calls went ───────
+
+export interface CallRule { id: string; words: string; once: boolean; at_night: boolean; agent: string }
+export interface AgentCall {
+  id: string
+  agent: string
+  /** Owner's local time, already formatted by the server. */
+  at: string
+  reason: string
+  matter: string
+  status: string
+  reaction: 'wanted' | 'unwanted' | 'missing' | null
+}
+
+async function callsRequest(config: AppConfig, path = '', init: RequestInit = {}) {
+  const res = await fetch(`${config.apiBase}/calls${path}`, { headers: authHeaders(config), ...init })
+  const body = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`)
+  return body
+}
+
+export const getCalls = (config: AppConfig): Promise<{ rules: CallRule[]; calls: AgentCall[] }> => callsRequest(config)
+
+export const endCallRule = (config: AppConfig, id: string) =>
+  callsRequest(config, `/rules/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+export const reactToCall = (config: AppConfig, id: string, reaction: 'wanted' | 'unwanted') =>
+  callsRequest(config, `/${encodeURIComponent(id)}/reaction`, {
+    method: 'POST', headers: authHeaders(config, { 'Content-Type': 'application/json' }), body: JSON.stringify({ reaction }),
+  })
+
 export async function notionLoginUrl(config: AppConfig): Promise<{ auth_url?: string; error?: string }> {
   const res = await fetch(`${config.apiBase}/connections/notion/login`, { headers: authHeaders(config)})
   if (!res.ok) return { error: `HTTP ${res.status}` }

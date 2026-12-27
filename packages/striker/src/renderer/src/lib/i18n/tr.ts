@@ -368,6 +368,7 @@ const tr: Dict = {
       system_info: 'Sistem durumu kontrol ediliyor',
       text_to_speech: 'Ses üretiliyor',
       device_call: 'Sizi arıyor',
+      call_rules: 'Arama kuralları güncelleniyor',
       device_notifications: 'Telefonunuzdaki bildirimler okunuyor',
       device_notification_reply: 'Yanıt için onayınız isteniyor',
       speech_to_text: 'Ses yazıya dökülüyor',

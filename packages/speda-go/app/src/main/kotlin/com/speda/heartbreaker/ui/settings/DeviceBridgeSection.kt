@@ -127,6 +127,7 @@ internal fun DeviceBridgeSection(graph: AppGraph) {
                 SettingsButton(t.agentCallsAllowContacts, { askCalls.launch(callPermissions) })
             }
             if (callFailed) Hint(t.agentCallsTestFailed)
+            if (callsReady) CallLogSection(graph.bridge::callLog)
             InboxAccess(graph)
         }
         status.message?.let { Hint(it) }

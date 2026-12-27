@@ -79,4 +79,6 @@ SPEDA Go has its switch under Settings ▸ Connections ▸ This phone; Heartbrea
 lists every phone under Settings ▸ Connections ▸ Phones (allow, remove, clear an
 unknown outcome). Both show the same localized phone states in a waiting turn
 (`phone-bridge.test.cjs`, `RoomParityTest.kt`). Per-capability toggles are still
-open on both.
+open on both. When agents may call (`/calls`, BRIDGE_DESIGN §15.1) is in both as
+well: the owner's call rules with a remove button, and recent calls with a verdict
+(`CallLogTest.kt`, `phone-bridge.test.cjs`).

@@ -480,6 +480,11 @@ class AgentOrchestrator:
                     from app.services.situation import Situation
                     self._situation = Situation(self._registry)
                 context.extra["situation"] = await self._situation.snapshot(context)
+            # Outside the block above: a mail run is where many of the owner's call rules come true.
+            calls = getattr(context.coordination, "calls", None)
+            if calls and "device_call" in {tool["name"] for tool in self._registry.list_tools(context)}:
+                context.extra["calls"] = {"rules": [calls.rule_view(r) for r in await calls.rules(context.user_id)],
+                                          "lessons": await calls.lessons(context.user_id)}
             domain_context = await self._registry.context_data(context)
             if domain_context:
                 dynamic += ('\n<domain_context>\n' + json.dumps(domain_context, ensure_ascii=False)
@@ -828,6 +833,14 @@ class AgentOrchestrator:
                             "unwell). State as fact only what the evidence agrees on; where it disagrees, notice the "
                             "gap and reason about it or ask naturally, the way someone who knows them would. Use it "
                             "before asking them anything it already answers.")
+        if (calls := context.extra.get("calls")) and (calls["rules"] or calls["lessons"]):
+            live_prompt += (
+                "\n<calls>\n" + json.dumps(calls, ensure_ascii=False) + "\n</calls>\n`rules` is what the owner asked to "
+                "be phoned about, whichever agent they told. When something you learn or do in this turn makes one true, "
+                "call them with `device_call`, reason `rule`; a message alone breaks their rule. Judge by what they "
+                "meant, and do not stretch a rule to something similar. `lessons` is how they took earlier calls: "
+                "`wanted`, `unwanted`, or `missing` where they said a message should have been a call. Learn from them "
+                "when you consider a call of your own.")
         if loops := context.extra.get("open_loops"):
             live_prompt += (
                 "\n<open_loops>\n" + json.dumps([{k: v for k, v in loop.items() if k != "session_id"} for loop in loops],

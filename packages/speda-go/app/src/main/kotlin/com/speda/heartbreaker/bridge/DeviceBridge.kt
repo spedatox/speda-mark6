@@ -169,6 +169,16 @@ class DeviceBridge(
         publish(message = error.message)
     }
 
+    /** When agents may call, and how recent calls went. [change] runs first. Null when the server cannot be reached. */
+    suspend fun callLog(change: suspend (BridgeClient) -> Unit = {}): CallLog? = try {
+        client()?.let { change(it); it.calls() }
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w(TAG, "call log failed: ${error.message}")
+        null
+    }
+
     /** Tell the server right away that a permission changed, instead of at the next pass. */
     suspend fun permissionsChanged() {
         if (enabledLocally) runCatching { client()?.let { syncManifest(it) } }

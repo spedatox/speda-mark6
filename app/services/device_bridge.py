@@ -26,6 +26,7 @@ from app.database import write_session
 from app.models.device_bridge import DeviceCommand, DeviceEnrollment
 from app.models.operation_wait import ExecutorCursor, OperationBinding
 from app.schemas.llm import ProviderError
+from app.services.calls import Calls
 
 logger = logging.getLogger(__name__)
 
@@ -383,6 +384,8 @@ class DeviceBridge:
                 command.status = 'finished'
             # Saved before the phone's report is acknowledged, so a crash here is repaired by its resend.
             unanswered = await self._leave_message(db, command, event.get('result') or {})
+            if command is not None and command.tool == 'device_call':
+                await Calls.settle(db, command.operation_id, event.get('result') or {'status': 'failed'})
         if unanswered:
             self._deliver(row.user_id)
         signal = self.finished.get((event['executor'], event.get('operation_id')))
@@ -411,7 +414,8 @@ class DeviceBridge:
             return False
         a = command.arguments
         return await deliveries.enqueue_missed_call(db, command.user_id, a['agent'], command.operation_id,
-            caller=a['caller'], text=a['message'], locale=a.get('locale'), speech_scope=call_speech_scope(command.operation_id))
+            caller=a['caller'], text=a['message'], locale=a.get('locale'),
+            speech_scope=None if a.get('asks_verdict') else call_speech_scope(command.operation_id))
 
     def _deliver(self, user_id):
         # Best effort now; n8n drains whatever is still pending.
@@ -441,6 +445,8 @@ class DeviceBridge:
             async with write_session(self.sessions) as db:
                 enrollment = await db.get(DeviceEnrollment, executor.enrollment_id)
                 if enrollment is None or not enrollment.enabled or enrollment.revoked:
+                    if tool == 'device_call':
+                        await Calls.settle(db, identity, {'status': 'denied'})
                     return {'status': 'denied', 'code': 'bridge_disabled',
                             'message': 'The device bridge is off for this phone.'}
                 binding = (await db.scalars(select(OperationBinding).where(
@@ -516,6 +522,9 @@ class DeviceBridge:
                 run = await db.get(CoordinationRun, binding.run_id)
                 if run is None or not run.cancelled:
                     unanswered = await self._leave_message(db, command, {})
+                if command.tool == 'device_call':
+                    await Calls.settle(db, command.operation_id, None,
+                        silent='unknown' if command.status == 'claimed' else 'not_reached')
         if unanswered:
             self._deliver(binding.user_id)
         async with write_session(self.sessions) as db:
@@ -531,6 +540,8 @@ class DeviceBridge:
                 run = await db.get(CoordinationRun, binding.run_id)
                 if run is not None and run.cancelled:
                     command.status = 'withdrawn'
+                    if command.tool == 'device_call':
+                        await Calls.settle(db, command.operation_id, {'status': 'cancelled'})
                     return {'status': 'cancelled', 'code': 'withdrawn'}
                 if now > command.deadline:
                     command.status = 'expired'

@@ -1,7 +1,7 @@
 """Explicit registrations for migrated domain capabilities; no engine bootstrap."""
 from importlib import import_module
 
-DOMAIN_ROUTERS = ("mail", "reminders", "voice", "telegram", "automations", "academic", "navigation", "aircraft", "files", "health_data", "browser", "web_watch", "news", "hisar", "media", "protocols", "device_bridge")
+DOMAIN_ROUTERS = ("mail", "reminders", "voice", "telegram", "automations", "academic", "navigation", "aircraft", "files", "health_data", "browser", "web_watch", "news", "hisar", "media", "protocols", "device_bridge", "calls")
 DOMAIN_SKILLS = {
     "telegram": ("SendTelegramMessageSkill", "SendTelegramFileSkill"),
     "atomix_reports": ("GenerateDailyTrainingProgramSkill",),
@@ -40,7 +40,7 @@ DOMAIN_SKILLS = {
     "doormat": ("DoormatProtocolSkill",),
     "protocols": ("LockdownProtocolSkill", "SkyfallProtocolSkill", "HousePartySkill"),
     "device": ("DeviceStatusSkill", "DeviceAlarmSkill", "DeviceMediaSkill", "DeviceOpenSkill",
-        "DeviceCallSkill", "DeviceNotificationsSkill", "DeviceNotificationReplySkill"),
+        "DeviceCallSkill", "CallRulesSkill", "DeviceNotificationsSkill", "DeviceNotificationReplySkill"),
 }
 
 

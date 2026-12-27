@@ -25,7 +25,8 @@ from app.services.device_bridge import BridgeError, DeviceBridge, executor_name,
 from app.services.operation_waits import OperationWaits
 from app.skills.device import (CALL_LINES, DeviceAlarmSkill, DeviceCallSkill, DeviceMediaSkill, DeviceNotificationReplySkill,
     DeviceNotificationsSkill, DeviceOpenSkill,
-    DeviceStatusSkill, in_quiet_hours)
+    DeviceStatusSkill)
+from app.services.calls import Calls, in_quiet_hours
 from tests.test_coordination import setup, reply
 
 PHONE = 'speda-go-google-pixel-8'
@@ -414,12 +415,14 @@ class FakeVoice:
 async def start_call(memory, tmp_path, *, fail=False, link=True, args=None):
     from app.services.delivery import Deliveries
     request = LLMMessage([Block(type='tool_use', id='call-one', name='device_call',
-        input=args or {'message': 'Orion here. The server is down.'})], 'tool_use',
+        input=args or {'reason': 'asked', 'message': 'Orion here. The server is down.'})], 'tool_use',
         continuation={'type': '_provider_state', 'origin': 'kimi:kimi-k2.6', 'protocol': 'chat', 'payload': {}})
     bits = await setup(memory, [request, reply('Done.')])
     await bits.engine._registry.register_skill(DeviceCallSkill())
     waits = bits.coordinator.operation_waits = OperationWaits(bits.coordinator)
     voice = bits.coordinator.voice = FakeVoice(tmp_path, fail)
+    bits.coordinator.calls = Calls(memory.sessions, SimpleNamespace(owner_timezone='Europe/Istanbul',
+        agent_calls_quiet_start=0, agent_calls_quiet_end=0))
     config = SimpleNamespace(telegram_bot_tokens='{}', telegram_bot_token='bot', temp_outputs_dir=str(tmp_path),
                              fcm_credentials_file='')
     deliveries = bits.coordinator.deliveries = Deliveries(memory.sessions, config, bits.profiles, voice=voice)
@@ -522,14 +525,14 @@ async def test_no_recording_means_no_ringing(memory, tmp_path):
     assert await t.bridge.pending(t.row) == []
 
 
-def test_quiet_hours_cover_midnight_and_spare_the_owners_own_requests():
+def test_quiet_hours_cover_midnight():
     assert [in_quiet_hours(h, 23, 8) for h in (22, 23, 3, 7, 8)] == [False, True, True, True, False]
     assert not in_quiet_hours(3, 0, 0) and in_quiet_hours(13, 12, 14)
     from datetime import datetime, timezone
     config = SimpleNamespace(owner_timezone='Europe/Istanbul', agent_calls_quiet_start=23, agent_calls_quiet_end=8)
     night = datetime(2026, 1, 1, 21, tzinfo=timezone.utc)   # midnight in Istanbul
-    assert DeviceCallSkill._quiet(SimpleNamespace(task_role='background'), config, night)
-    assert not DeviceCallSkill._quiet(SimpleNamespace(task_role='interactive'), config, night)
+    assert Calls(None, config).quiet(night)
+    assert not Calls(None, config).quiet(night.replace(hour=9))
 
 
 def test_every_agent_has_its_own_fictional_line():

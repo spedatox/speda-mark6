@@ -471,6 +471,16 @@ data class AppStrings(
         val agentCallsTest: String,
         val agentCallsTestMessage: String,
         val agentCallsTestFailed: String,
+        val callRulesTitle: String,
+        val callRulesIntro: String,
+        val callRulesFailed: String,
+        val callRulesNone: String,
+        val callRuleWhen: (once: Boolean, atNight: Boolean) -> String,
+        val callRuleEnd: String,
+        val callsShow: String,
+        val callsHide: String,
+        val callReactions: Map<String, String>,
+        val callStatuses: Map<String, String>,
     )
 
     /** What the phone itself shows when an agent sets an alarm or asks to open something. */

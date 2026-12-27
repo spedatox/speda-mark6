@@ -238,6 +238,8 @@ class CapabilityRegistry:
             # Outside text can steer these runs, so they reach nothing but the agents' own records.
             tools = [tool for tool in tools if self.call_is_read_only(tool['name'], {})
                      or getattr(self._skills.get(tool['name']), 'own_records', False)
+                     # Ringing the owner is allowed there only for a rule they made; the tool enforces it.
+                     or getattr(self._skills.get(tool['name']), 'owner_rules', False)
                      or (context.trigger_payload.get('mail_calendar_create') and self._mail_calendar_tool(tool['name']))]
         # Load order, so a newly loaded tool never moves the ones already sent.
         order = {name: i for i, name in enumerate(context.extra.get("tool_order", ()))} if on_demand else {}

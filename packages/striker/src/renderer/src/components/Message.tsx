@@ -47,6 +47,7 @@ const TOOL_STATUS: Record<string, string> = {
   system_info:            'Checking system status',
   text_to_speech:         'Generating audio',
   device_call:            'Calling you',
+  call_rules:             'Updating your call rules',
   device_notifications:   "Reading your phone's notifications",
   device_notification_reply: 'Asking you to approve a reply',
   speech_to_text:         'Transcribing audio',

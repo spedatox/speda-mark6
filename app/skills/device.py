@@ -7,10 +7,9 @@ Results are device observations, not owner assertions.
 import json
 import logging
 import time
-from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
+from app.services.calls import Refused
 from app.skills.base import Skill
 
 logger = logging.getLogger(__name__)
@@ -209,82 +208,208 @@ CALL_LINES = {agent: f'+1202555{100 + n:04d}' for n, agent in enumerate(
 UNLISTED_LINE = '+12025550199'
 
 
-def in_quiet_hours(hour, start, end):
-    if start == end:
-        return False
-    return start <= hour < end if start < end else hour >= start or hour < end
+# Asked at the end of a call the owner did not request, in the language the agent speaks.
+CALL_VERDICT = {
+    'tr': "Bu arama yerindeyse 1'e, bunun için aranmak istemiyorsanız 2'ye basın.",
+    'en': "Press 1 if this call was worth it, or 2 if you don't want calls about this."}
+
+
+def _calls(context):
+    return getattr(getattr(context, 'coordination', None), 'calls', None)
+
+
+def _with_owner(context):
+    """The owner is in this conversation, so what they say about calls is theirs."""
+    return context.triggered_by == 'user' and context.task_role == 'interactive' and not context.parent_step_id
+
+
+def _refusal(exc):
+    status = 'needs_review' if exc.code in {'check_first', 'earlier_call_required'} else 'denied'
+    return json.dumps({'status': status, 'code': exc.code, 'message': exc.message, **exc.details}, ensure_ascii=False)
 
 
 class DeviceCallSkill(DeviceSkill):
     name = 'device_call'
     capability = 'device.call'
     read_only = False
+    # A run steered by outside text may only ring for a rule the owner made.
+    owner_rules = True
     # Unclaimed until then is a definite "never rang"; the phone also stops ringing late calls itself.
     timeout = 600
     ring_window = 300
     search_keywords = 'phone call ring me voice call urgent important alert notify ara beni telefon et arama acil haber ver'
     description = (
-        "Rings the owner's phone as a real incoming call from you and speaks `message` in your own voice when they "
-        "answer. Use it when the owner asks to be called, or for something important enough that a person would "
-        "phone about it: time-critical, costly or a safety matter. Everything else belongs in a normal message, "
-        "because a phone that rings for small things stops being answered. Write the message as speech, in the "
-        "owner's language: who you are, what happened, what they need to do, in a few sentences. You may ask for a "
-        "key, such as 'press 1 to approve the reminder'; pressed keys come back in `keys`. Star replays the "
-        "message, so do not assign it. A key press is not proof of identity: never use one to authorise a payment, "
-        "a deletion or a message sent as the owner. urgency `critical` also rings during quiet hours and tries a second time if missed; "
-        "reserve it for emergencies. The result's `outcome` is answered, declined, missed or busy, with "
-        "`heard_all` telling whether they listened to the end. If the call is not answered, the same recording "
-        "goes to the owner's linked Telegram by itself, so do not send it again or call repeatedly."
+        "Rings the owner's phone as a real incoming call from you and speaks `message` in your own voice. A call needs "
+        "one of four reasons; feeling that something is important is not one of them. `asked`: the owner asks in this "
+        "conversation to be called now. `rule`: one of their call rules came true; pass `rule_id`. `emergency`: a "
+        "confirmed security breach, their server being down, or a person in danger. `deadline`: your own idea, only "
+        "outside a conversation, when they lose something concrete by reading your message too late. It does not ring "
+        "at once: write your normal message in this run, and if they stay silent you are woken shortly before the "
+        "deadline to check again and call. Anything else is a normal message. For all but `asked`, the first attempt may "
+        "return recent calls to compare with, so nobody is called twice about one matter. Write the message as "
+        "speech in the owner's language: who you are, what happened, what they need to do, in a few sentences. In a call "
+        "they asked for you may request a key press, which comes back in `keys`; star replays the message. In other calls "
+        "keys 1 and 2 are taken: the system itself asks whether the call was worth it. A key press is not proof of "
+        "identity: never use one to authorise a payment, a deletion or a message sent as the owner. The result's "
+        "`outcome` is answered, declined, missed or busy, with `heard_all` telling whether they listened to the end. An "
+        "unanswered call reaches the owner's linked Telegram by itself, so do not send it again or call repeatedly."
     )
     input_schema = {'type': 'object', 'properties': {
+        'reason': {'type': 'string', 'enum': ['asked', 'rule', 'emergency', 'deadline']},
         'message': {'type': 'string', 'minLength': 1, 'maxLength': 900, 'description': 'What you say when they answer.'},
-        'urgency': {'type': 'string', 'enum': ['important', 'critical'], 'default': 'important'},
+        'matter': {'type': 'string', 'maxLength': 300, 'description': 'What this is about, in one line a colleague would '
+            'recognise. Required unless `asked`.'},
+        'rule_id': {'type': 'string', 'maxLength': 12, 'description': 'For `rule`.'},
+        'emergency': {'type': 'string', 'enum': ['security_breach', 'server_down', 'person_in_danger'], 'description': 'For `emergency`.'},
+        'deadline': {'type': 'string', 'maxLength': 40, 'description': 'For `deadline`: ISO 8601 with UTC offset.'},
+        'loss': {'type': 'string', 'maxLength': 500, 'description': 'For `deadline`: what the owner loses after it.'},
+        'last_call_seen': {'type': 'string', 'maxLength': 12, 'description': 'Only as told by a `check_first` result.'},
+        'earlier_call': {'type': 'string', 'maxLength': 12, 'description': 'Id of the recent call about the same matter, or "none".'},
+        'changed': {'type': 'string', 'maxLength': 500, 'description': 'What changed since that earlier call.'},
         'locale': {'type': 'string', 'maxLength': 16, 'description': "Language tag of the message, e.g. tr-TR; defaults to the owner's voice language."},
-        'device': _DEVICE_ARG}, 'required': ['message'], 'additionalProperties': False}
+        'device': _DEVICE_ARG}, 'required': ['reason', 'message'], 'additionalProperties': False}
 
     def available(self, context):
-        # A silent run only stores its result; it never reaches out to the owner.
-        return (super().available(context) and getattr(context, 'output_mode', 'respond') != 'silent'
+        calls = _calls(context)
+        # A silent run only stores its result; it never reaches out to the owner. The exception is
+        # the run that was started to decide about a held call.
+        return (super().available(context) and calls is not None
+                and (getattr(context, 'output_mode', 'respond') != 'silent' or calls.held_id(context) is not None)
                 and getattr(context.coordination, 'voice', None) is not None)
 
     @staticmethod
-    def _quiet(context, config, now=None):
-        # The owner asking for a call in the conversation is not an interruption.
-        if context.task_role != 'background':
-            return False
-        zone = ZoneInfo(config.owner_timezone)
-        return in_quiet_hours((now or datetime.now(zone)).astimezone(zone).hour,
-            config.agent_calls_quiet_start, config.agent_calls_quiet_end)
+    def _reason(args, context, calls):
+        """Which reasons this kind of run may use at all."""
+        reason, held = args.get('reason'), calls.held_id(context)
+        if reason not in {'asked', 'rule', 'emergency', 'deadline'}:
+            raise Refused('reason_required', 'Give one of the four reasons, or send a normal message.')
+        if held and reason != 'deadline':
+            raise Refused('wrong_reason', 'This run is about the held call: use reason `deadline`.')
+        if 'mail_calendar_create' in (context.trigger_payload or {}) and reason != 'rule':
+            raise Refused('rule_only', 'An incoming mail may only ring the owner for one of their call rules. Send your normal message.')
+        if reason == 'asked' and not _with_owner(context):
+            raise Refused('not_asked', 'The owner is not in this conversation. If they asked for this call earlier, it is a '
+                          'call rule: use reason `rule`. Otherwise send a normal message.')
+        if reason == 'deadline' and not held and _with_owner(context):
+            raise Refused('in_conversation', 'The owner is talking to you. Tell them here.')
+        if reason != 'asked' and not held and not str(args.get('matter') or '').strip():
+            raise Refused('matter_required', 'Say in `matter` what this is about.')
+        if reason == 'emergency' and args.get('emergency') not in {'security_breach', 'server_down', 'person_in_danger'}:
+            raise Refused('emergency_required', 'Name the emergency. If none of the listed ones is confirmed, send a normal message.')
+        return reason
+
+    def _verdict(self, context, reason, locale):
+        if reason == 'asked':
+            return ''
+        config = getattr(context.coordination.voice, 'config', None)
+        language = (locale or getattr(config, 'tts_locale', '') or 'en').split('-')[0].lower()
+        return CALL_VERDICT.get(language, '')
 
     async def execute(self, args, context):
-        bridge = self._bridge(context)
+        bridge, calls = self._bridge(context), _calls(context)
         target = self._target(bridge, args, context) if bridge else None
-        if target is None:
+        if target is None or calls is None:
             return json.dumps({'status': 'unavailable', 'code': 'no_capable_phone',
                 'message': 'No enabled phone currently accepts calls from agents.'})
-        from app.config import settings
         from app.schemas.llm import ProviderError
         from app.schemas.voice import SpeakRequest
         from app.services.coordination_budget import CoordinationError
         from app.services.device_bridge import call_speech_scope
-        urgency = args.get('urgency') or 'important'
-        if urgency != 'critical' and self._quiet(context, settings):
-            return json.dumps({'status': 'denied', 'code': 'quiet_hours',
-                'message': 'It is quiet hours for the owner, so the phone was not rung. Send a normal message instead.'})
-        executor = bridge.executor(target)
-        operation_id = executor.identity(args, context)
         message, locale = args['message'].strip(), args.get('locale')
         try:
-            # One paid recording per call. The Telegram copy of an unanswered call reuses it.
-            speech = await context.coordination.voice.speak(context.user_id, SpeakRequest(text=message,
-                agent_id=context.agent_id, locale=locale), cache_scope=call_speech_scope(operation_id))
+            reason = self._reason(args, context, calls)
+            if reason == 'deadline' and not calls.held_id(context):
+                row = await calls.hold(context, args)
+                return json.dumps({'status': 'held', 'calls_at': calls.local(row.call_at), 'message':
+                    'Nothing has rung. Now tell the owner in your normal message what is at stake and by when. If they '
+                    'write to anyone before then, there will be no call; otherwise you are woken to check again and call. '
+                    'If this run sends no message, the call is dropped.'})
+            await calls.check(context, args)
+        except Refused as exc:
+            return _refusal(exc)
+        executor = bridge.executor(target)
+        operation_id = executor.identity(args, context)
+        verdict = self._verdict(context, reason, locale)
+        try:
+            # One paid recording per call. The Telegram copy of an unanswered call reuses it, unless
+            # the recording ends in the question about the call itself, which only fits a live call.
+            speech = await context.coordination.voice.speak(context.user_id, SpeakRequest(
+                text=f'{message} {verdict}'.strip(), agent_id=context.agent_id, locale=locale),
+                cache_scope=call_speech_scope(operation_id))
         except (CoordinationError, ProviderError, ValueError, OSError) as exc:
             logger.warning('agent_call_speech_failed', extra={'agent': context.agent_id, 'code': getattr(exc, 'code', type(exc).__name__)})
             return json.dumps({'status': 'failed', 'code': 'voice_unavailable',
                 'message': 'The spoken message could not be recorded, so the phone was not rung. Tell the owner in text.'})
+        try:
+            await calls.begin(context, args, operation_id)
+        except Refused as exc:
+            return _refusal(exc)
         profile = context.persona_snapshot if isinstance(getattr(context, 'persona_snapshot', None), dict) else {}
         return await context.coordination.operation_waits.submit({'tool': self.name, 'timeout': self.timeout, 'arguments': {
             'call_id': operation_id, 'agent': context.agent_id, 'caller': profile.get('name') or context.agent_id.upper(),
             'number': CALL_LINES.get(context.agent_id, UNLISTED_LINE), 'clip': Path(speech['path']).name,
-            'message': message, 'locale': locale, 'urgency': urgency,
+            'message': message, 'locale': locale, 'asks_verdict': bool(verdict),
+            # The phone rings a missed critical call a second time.
+            'urgency': 'critical' if reason == 'emergency' else 'important',
             'ring_before': int(time.time()) + self.ring_window}}, context, executor=executor)
+
+
+class CallRulesSkill(DeviceSkill):
+    name = 'call_rules'
+    capability = 'device.call'
+    read_only = False
+    memoize = False
+    search_keywords = 'call me if when phone rule call rules arama kuralı ararsan beni ara haber ver aramalısın aramamalıydın'
+    description = (
+        "Keeps what the owner told you about phone calls, shared by all agents. `save` when they ask to be called about "
+        "something later (\"call me if the server goes down\", \"call me when it is finished\"): keep their meaning in "
+        "`words`, set `once` when it is a single event, and decide `at_night`. `end` when they no longer want a rule. "
+        "`react` when they say a past call was right or should not have happened, and `should_have_called` when they say "
+        "you should have called instead of writing; both teach every agent. `list` shows the rules and recent calls. "
+        "Only the owner's own words in this conversation change anything here; for a call right now use `device_call`. "
+        "A rule rings only if something notices the event, so after saving check that an automation, watch or running "
+        "job will see it, or set one up, and tell the owner how it will be noticed and whether it rings at night."
+    )
+    input_schema = {'type': 'object', 'properties': {
+        'action': {'type': 'string', 'enum': ['list', 'save', 'end', 'react', 'should_have_called']},
+        'words': {'type': 'string', 'maxLength': 600, 'description': "For `save`: when to call, as the owner put it, with names and limits."},
+        'once': {'type': 'boolean', 'description': 'For `save`: the rule ends after its first call.'},
+        'at_night': {'type': 'boolean', 'description': "For `save`: also ring during quiet hours. Follow the owner; if they did not say, only for what cannot wait until morning."},
+        'rule_id': {'type': 'string', 'maxLength': 12, 'description': 'For `end`.'},
+        'call_id': {'type': 'string', 'maxLength': 12, 'description': 'For `react`; find it with `list`.'},
+        'reaction': {'type': 'string', 'enum': ['wanted', 'unwanted'], 'description': 'For `react`.'},
+        'matter': {'type': 'string', 'maxLength': 300, 'description': 'For `should_have_called`: what it was about.'},
+        'comment': {'type': 'string', 'maxLength': 500, 'description': "What the owner said about it, close to their words."}},
+        'required': ['action'], 'additionalProperties': False}
+
+    def available(self, context):
+        return super().available(context) and _calls(context) is not None and _with_owner(context)
+
+    async def execute(self, args, context):
+        calls, action = _calls(context), args.get('action')
+        if calls is None or not _with_owner(context):
+            return json.dumps({'status': 'denied', 'message': 'Only the owner changes call rules, in a conversation with you.'})
+        owner, comment = context.user_id, str(args.get('comment') or '').strip()
+        try:
+            if action == 'list':
+                return json.dumps({'status': 'ok', **await calls.overview(owner)}, ensure_ascii=False)
+            if action == 'save':
+                words = str(args.get('words') or '').strip()
+                if not words or not isinstance(args.get('once'), bool) or not isinstance(args.get('at_night'), bool):
+                    raise Refused('incomplete', '`save` needs `words`, `once` and `at_night`.')
+                row = await calls.save_rule(owner, context.agent_id, words, once=args['once'],
+                                            at_night=args['at_night'], run_id=context.run_id)
+                return json.dumps({'status': 'saved', 'rule': calls.rule_view(row), 'message': 'Now make sure something will '
+                    'notice the event, and tell the owner what that is. If nothing can, say so.'}, ensure_ascii=False)
+            if action == 'end':
+                return json.dumps({'status': 'ended', 'rule': calls.rule_view(
+                    await calls.end_rule(owner, str(args.get('rule_id') or '')))}, ensure_ascii=False)
+            if action == 'react' and args.get('reaction') in {'wanted', 'unwanted'}:
+                row = await calls.react(owner, str(args.get('call_id') or ''), args['reaction'], comment)
+            elif action == 'should_have_called' and str(args.get('matter') or '').strip():
+                row = await calls.should_have_called(owner, context.agent_id, args['matter'].strip(), comment)
+            else:
+                raise Refused('incomplete', '`react` needs `call_id` and `reaction`; `should_have_called` needs `matter`.')
+            return json.dumps({'status': 'saved', 'call': calls.view(row)}, ensure_ascii=False)
+        except Refused as exc:
+            return _refusal(exc)

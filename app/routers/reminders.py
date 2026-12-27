@@ -28,6 +28,8 @@ async def tick(request:Request,body:ReminderTickRequest):
     validate_n8n_secret(request)
     result=await request.app.state.reminders.tick(1,body.agent,[s.model_dump() for s in body.reminders])
     await request.app.state.deliveries.drain(1)
+    # n8n is the only clock: this tick also decides about calls held back behind a message.
+    if calls:=getattr(request.app.state,'calls',None): await calls.tick(1)
     return result
 
 

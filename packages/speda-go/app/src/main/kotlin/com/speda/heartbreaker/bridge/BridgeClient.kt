@@ -114,6 +114,14 @@ class BridgeClient(
     suspend fun resolve(operationId: String): JsonObject =
         call("POST", "/device-bridge/enrollments/$enrollmentId/commands/$operationId/resolve", signed = false)
 
+    /** Owner route: the owner's call rules and how recent agent calls went. */
+    suspend fun calls(): CallLog = CallLog.of(call("GET", "/calls", signed = false))
+
+    suspend fun endCallRule(id: String): JsonObject = call("DELETE", "/calls/rules/$id", signed = false)
+
+    suspend fun reactToCall(id: String, reaction: String): JsonObject =
+        call("POST", "/calls/$id/reaction", body = buildJsonObject { put("reaction", reaction) }, signed = false)
+
     /** Download what the agent says on a claimed call. */
     suspend fun recording(operationId: String, into: File): File = withContext(Dispatchers.IO) {
         val url = "${apiBase.trimEnd('/')}/device-bridge/commands/$operationId/recording".toHttpUrl()

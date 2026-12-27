@@ -453,12 +453,47 @@ this supersedes ADR-005 item 1.
 - **Not answered** (missed, declined, phone unreachable or outcome unknown): the
   same recording goes to Telegram once, queued before the phone's report is
   acknowledged. Without a linked bot the agent only learns the outcome.
-- **Restraint**: background work may not ring between `AGENT_CALLS_QUIET_START`
-  and `AGENT_CALLS_QUIET_END` (default 23 to 8, owner time zone) unless `critical`.
-  A missed critical call rings once more after 15 s. The phone refuses to ring more
+- **Restraint**: §15.1 decides whether an agent may ring at all. Calls that respect
+  quiet hours do not ring between `AGENT_CALLS_QUIET_START`
+  and `AGENT_CALLS_QUIET_END` (default 23 to 8, owner time zone).
+  A missed emergency call rings once more after 15 s. The phone refuses to ring more
   than 5 minutes after the agent asked. Do Not Disturb applies as to any caller.
 - One bridge command runs at a time, so other phone tools wait during a call.
 
-Tests: `tests/test_device_bridge.py`, `DeviceCallTest`, and `AgentCallDeviceTest`,
+### 15.1 When an agent may call
+
+Owner decision (27 Dec 2026): strict at first, tuned by reacting to calls.
+`app/services/calls.py` enforces it; `app/models/calls.py` holds rules and calls.
+
+| `reason` | when it rings |
+|---|---|
+| `asked` | the owner asks for a call in the conversation: now, at any hour |
+| `rule` | something the owner asked to be called about happens. Any agent may use any rule. A one-time rule ends when it rings and returns if the phone refused the call. At night only if the owner allowed that for the rule |
+| `emergency` | a security breach, the server down, or a person in danger: now, at any hour |
+| `deadline` | the agent's own idea. It must name the deadline and what is lost, and message the owner first |
+
+- **Own ideas are held.** The call is due 30 minutes before the deadline, at
+  least 10 minutes after the message. n8n's `/reminders/tick` decides then. If the
+  owner has written to any agent since, or no message was sent, there is no call.
+  Otherwise the same agent runs once more, silently, checks that the matter is
+  still open, and calls. Quiet hours always apply to these.
+- **One call per matter, across agents.** Every call after the first in 7 days is
+  refused until the agent has seen the recent calls and said whether one of them
+  was about the same matter. If so, it must state what changed. The model judges
+  what the same matter is; the server only makes sure it has looked.
+- **The owner's verdict.** After a call the owner did not ask for, 1 means a good
+  call and 2 means not worth one. The same choice is in the settings of
+  Heartbreaker and SPEDA Go. "You should have called me" in a conversation is
+  recorded too. All agents see the verdicts of the last 90 days, and an own idea
+  that repeats a matter marked as not worth a call is refused.
+- **Mail and calendar text cannot make the phone ring** except through a rule the
+  owner made: runs started by them may only use `rule`.
+
+Rules are made and ended in conversation (`call_rules`, only when the owner is
+present) and can be ended in both apps (`/calls`, `/calls/rules/{id}`,
+`/calls/{id}/reaction`).
+
+Tests: `tests/test_agent_calls.py`, `tests/test_device_bridge.py`, `DeviceCallTest`, `CallLogTest`,
+`phone-bridge.test.cjs`, and `AgentCallDeviceTest`,
 which rings the real dialer of a device or emulator. Not yet proven: the signed
 release on the owner's own phone, with push, headset and car.

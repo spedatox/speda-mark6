@@ -19,6 +19,7 @@ import PersonalityTab from './PersonalityTab'
 import McpServersPanel from './McpServersPanel'
 import PortalsPanel from './PortalsPanel'
 import PhoneBridgePanel from './PhoneBridgePanel'
+import CallRulesPanel from './CallRulesPanel'
 import GlassSelect from './GlassSelect'
 import ThemePicker from './ThemePicker'
 import ScreenLockSettings from './ScreenLockSettings'
@@ -764,6 +765,7 @@ export default function SettingsModal({ config, onClose, onEngageLockdown }: Pro
 
                 <SettingsSection title={t.phoneBridge.title} />
                 <PhoneBridgePanel config={config} />
+                <CallRulesPanel config={config} />
               </div>
             )}
 

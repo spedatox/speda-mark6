@@ -25,6 +25,21 @@ test('every phone state is written in both languages', () => {
   for (const dict of [en, tr]) assert.deepEqual(Object.keys(dict.phoneBridge.states).sort(), [...STATES].sort())
 })
 
+// Statuses and verdicts of app/services/calls.py. SPEDA Go's CallLogTest holds the same lists.
+const CALLS = ['waiting', 'checking', 'seen', 'dropped', 'ringing', 'answered', 'declined', 'missed', 'busy', 'not_reached', 'unknown', 'failed', 'feedback']
+test('every call outcome and verdict is written in both languages, and verdicts reach the server', async () => {
+  for (const dict of [en, tr]) {
+    assert.deepEqual(Object.keys(dict.agentCalls.statuses).sort(), [...CALLS].sort())
+    assert.deepEqual(Object.keys(dict.agentCalls.reactions).sort(), ['unwanted', 'wanted'])
+  }
+  const sent = []
+  const api = load('lib/api.ts', { fetch: async (url, init) => { sent.push([init.method ?? 'GET', url, init.body]); return { ok: true, json: async () => ({ rules: [], calls: [] }) } } })
+  const config = { apiBase: 'http://backend.invalid', apiKey: 'test', agentId: 'speda' }
+  await api.getCalls(config); await api.endCallRule(config, 'r1'); await api.reactToCall(config, 'c1', 'unwanted')
+  assert.deepEqual(sent, [['GET', 'http://backend.invalid/calls', undefined], ['DELETE', 'http://backend.invalid/calls/rules/r1', undefined],
+    ['POST', 'http://backend.invalid/calls/c1/reaction', '{"reaction":"unwanted"}']])
+})
+
 test('a turn waiting on the phone says so, then clears when it resumes', () => {
   const waiting = [event(1, 'speaker_started'), event(2, 'step_waiting', { status: 'Waiting for the phone.', phone: 'waiting' })]
   assert.equal(liveStatus(play(waiting)[0], tr.phoneBridge.states), 'Telefonunuz bekleniyor')
