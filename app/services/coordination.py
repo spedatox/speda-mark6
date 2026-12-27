@@ -1209,7 +1209,12 @@ class Coordinator:
             await self._record_actions(db, run.user_id, room.session_id, delivered.id, step.agent_id,
                                        text, context.extra.get('display_tools', []))
             if self.deliveries:
-                await self.deliveries.enqueue_run(db,active,room,step,text)
+                pushed = text
+                if trigger.get("coding_job"):
+                    # The chat shows his working notes between the tool calls; the push is only the answer after them.
+                    last = max((tool["afterChars"] for tool in context.extra.get("display_tools", [])), default=0)
+                    pushed = text[last:].strip() or text
+                await self.deliveries.enqueue_run(db,active,room,step,pushed)
             sequence = await self.event(db, room, "consult_result" if step.mode == "consult" else "message",
                 step.agent_id, {"text": text, 'message_id':delivered.id,
                     "profile_revision": context.persona_snapshot["revision"]}, run_id, step.id)

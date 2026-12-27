@@ -13,19 +13,9 @@ from app.models.academic import Device
 from app.services.coordination_budget import digest,insert_for,CoordinationError,run_expired
 from app.services.remote_tools import request_bytes
 from app.services.speech_text import MAX_CHARS
+from app.services.telegram_format import chunks,telegram_message
 from app.schemas.llm import ProviderError
 from app.schemas.voice import SpeakRequest
-
-
-def chunks(text,limit=3800):
-    # UTF-16 units are the conservative Telegram length boundary.
-    result=[]; chunk=''; size=0
-    for character in text:
-        width=2 if ord(character)>0xffff else 1
-        if size+width>limit: result.append(chunk); chunk=''; size=0
-        chunk+=character; size+=width
-    if chunk: result.append(chunk)
-    return result
 
 
 class Deliveries:
@@ -73,9 +63,20 @@ class Deliveries:
         return bool(await db.scalar(select(Delivery.id).where(Delivery.user_id==run.user_id,
             Delivery.payload['origin_run'].as_string()==run.id).limit(1)))
 
+    async def more_to_come(self,db,run):
+        """A coding job that is still moving ends in a later report; the owner gets that one, not each step."""
+        trigger=run.policy.get('trigger_payload') or {}
+        if run.policy.get('origin')!='n8n' or not trigger.get('coding_job'): return False
+        from app.models.coding_job import CodingGate,CodingJob
+        job=await db.get(CodingJob,trigger['coding_job'])
+        if job is None: return False
+        if job.status in {'queued','working','reviewing','publishing'}: return True
+        return bool(await db.scalar(select(CodingGate.id).where(CodingGate.job_id==job.id,
+            CodingGate.reported.is_(False),CodingGate.id!=trigger.get('gate','')).limit(1)))
+
     async def enqueue_run(self,db,run,room,step,text):
         if run.policy.get('output_mode')!='push' or step.mode=='consult' or not text.strip(): return
-        if await self.asked_instead(db,run): return
+        if await self.asked_instead(db,run) or await self.more_to_come(db,run): return
         link=await db.get(TelegramLink,(run.user_id,step.agent_id))
         if not link or not link.chat_id:
             # Explicit fallback only when this agent has no linked bot.
@@ -288,7 +289,7 @@ class Deliveries:
                 elif payload.get('voice') is True:
                     result,status,detail=await self.send_telegram_voice(owner,identity,agent,payload)
                 else:
-                    wire={'chat_id':payload['chat_id'],'text':payload['text']}
+                    wire={'chat_id':payload['chat_id'],**telegram_message(payload['text'])}
                     if payload.get('reply_markup'): wire['reply_markup']=payload['reply_markup']
                     result=await self.telegram(payload['bot_agent'],'sendMessage',wire)
                 remote_id=None

@@ -45,6 +45,9 @@ async def loop(memory, tmp_path, upstream, steps, executor=None):
     bits = await coding_fixture(memory, tmp_path, upstream, [], executor)
     bits.client.script = Script(bits, steps)
     await bits.engine._registry.register_skill(RepoWorkSkill())
+
+    async def no_cells(name): return True  # whatever Docker says on the machine running the tests
+    bits.coordinator.coding.remove_cells = no_cells
     return bits
 
 
@@ -341,6 +344,44 @@ async def test_red_ci_comes_back_with_its_log_and_the_fix_turns_it_green(memory,
         gates = (await db.execute(select(CodingGate).order_by(CodingGate.created_at))).scalars().all()
     assert [g.status for g in gates] == ['failed', 'passed'] and all(g.reported for g in gates)
     assert len([c for c in ci.bits.calls if c[0] == 'POST']) == 1  # one pull request throughout
+
+
+class Outbox:
+    """The real decision on what is pushed; only the transport is a fixture."""
+    def __init__(self, bits, sent):
+        from app.services.delivery import Deliveries
+        self.real, self.sent = Deliveries(bits.coordinator.sessions, bits.projects.settings, bits.profiles), sent
+
+    async def enqueue_run(self, db, run, room, step, text):
+        if run.policy.get('output_mode') == 'push' and not await self.real.more_to_come(db, run):
+            self.sent.append(text)
+
+    async def drain(self, owner): pass
+
+
+async def test_the_owner_gets_one_short_message_when_the_job_is_finished(memory, tmp_path, upstream):
+    def note(text, call_id, **args):
+        def build(messages):
+            step = work(call_id, **args)(messages)
+            step.content.insert(0, Block(type='text', text=text))
+            return step
+        return build
+    ci = await watched(memory, tmp_path, upstream, [
+        note('Reading the log now.', 'r', action='read', path='app.py'),
+        note('A small fix.', 'e', action='edit', path='app.py', old_text='print("bye")', new_text='print("hello!")'),
+        note('Checking it.', 'd', action='diff'), note('Committing.', 'c', action='commit', message='Say hello'),
+        reply('Fixed and committed.'),
+        note('Looking once more.', 'r2', action='read', path='app.py'), reply('**Done.** The greeting works.')],
+        [check('tests', 'failure')])
+    sent = []
+    ci.bits.coordinator.deliveries = Outbox(ci.bits, sent)
+    await ci.push('print("bye")\n')
+    while len(ci.bits.client.calls) < 5:
+        await asyncio.sleep(.02)
+    ci.state['runs'] = [check('tests', 'success')]
+    await asyncio.wait_for(ci.quiet(), 60)
+    assert not ci.bits.client.script
+    assert sent == ['**Done.** The greeting works.']  # not the repair on the way, and none of the notes
 
 
 async def test_ci_attempts_end_with_the_owner_and_a_restart_keeps_watching(memory, tmp_path, upstream):
