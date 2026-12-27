@@ -18,7 +18,7 @@ class AutomationsSkill(Skill):
         'action':{'type':'string','enum':['list','create','update','toggle','delete','test','runs','reconcile','sync']},
         'automation_id':{'type':'integer','minimum':1},'expected_version':{'type':'integer','minimum':1},
         'request_id':{'type':'string','maxLength':64},'agent_id':{'type':'string'},'active':{'type':'boolean'},
-        'spec':{'type':'object','description':'name, instruction, template (briefing/task/reminder/proactive_ask/hook_keyword/hook_address/hook_mail), schedule {frequency, at, date/days/dom}; or kind with cron/url/feed_url/domain. For a read-only mail watch, use attention_only=true when the owner requests consequential alerts only. Optional attention_quiet is [start, end] in local hours; there is no quiet window unless the owner asks for one. To snooze an attention watch, set attention_snoozed_until to a timestamp with an offset. Supply a native specification.'}},
+        'spec':{'type':'object','description':'name, instruction, template (briefing/task/reminder/proactive_ask/hook_keyword/hook_address/hook_mail), schedule {frequency, at, date/days/dom}; reminder sends one plain message per firing, without buttons or repeats; when the owner should be asked again until answering, use proactive_ask with options (answer button labels), every_minutes and max_asks as spec fields rather than only describing them in the instruction; for a course that ends, set expires_at (ISO timestamp with offset) after the last firing or duration_days; or kind with cron/url/feed_url/domain. For a read-only mail watch, use attention_only=true when the owner requests consequential alerts only. Optional attention_quiet is [start, end] in local hours; there is no quiet window unless the owner asks for one. To snooze an attention watch, set attention_snoozed_until to a timestamp with an offset. Supply a native specification.'}},
         'required':['action'],'additionalProperties':False}
 
     async def execute(self,args,context):
@@ -45,4 +45,6 @@ class AutomationsSkill(Skill):
             elif action=='test': result=await service.test(owner,identity)
             elif action=='runs': result={'runs':await service.runs(owner,identity)}
             else: result=await service.sync(owner,identity,observe_only=action=='reconcile',context=context)
+        if action in {'create','update'} and (result.get('spec') or {}).get('template')=='reminder':
+            result={**result,'delivery':'One plain message per firing, no answer buttons and no repeats. If the owner asked to be reminded until answering, update this to proactive_ask with options, every_minutes and max_asks.'}
         return json.dumps(result,ensure_ascii=False,default=str)

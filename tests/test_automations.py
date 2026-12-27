@@ -161,3 +161,52 @@ async def test_editing_an_imported_question_gives_it_the_identity_its_send_requi
     replaced=await service.edit(1,row['id'],{'expected_version':3,'spec':question})
     assert replaced['spec']['reminder_id']=='evening'
     await bits.coordinator.shutdown()
+
+
+async def test_a_plain_reminder_may_still_ask_and_a_stored_question_keeps_the_owner_settings(memory):
+    import json
+    from app.services.reminders import Reminders
+    from app.skills.automations import AutomationsSkill
+    from app.skills.reminders import RemindersSkill
+    from tests.test_delivery import channel,pair
+    bits,gateway,delivery,calls=await channel(memory)
+    reminders=Reminders(bits.coordinator,delivery)
+    service=Automations(bits.coordinator,AutomationAdmissions(bits.coordinator),Settings(_env_file=None,n8n_api_url='http://n8n:5678',
+        n8n_api_key='fixture-n8n-key',speda_callback_url='http://native:8000',speda_api_key='fixture-callback-key',n8n_secret='fixture-secret'))
+    service.client=N8n()
+    await pair(gateway)
+    async def active(context): pass
+    coordination=SimpleNamespace(automations=service,reminders=reminders,ensure_active=active)
+    def context(**extra): return SimpleNamespace(coordination=coordination,user_id=1,agent_id='sentinel',task_role='lead',
+        request_id='request',tool_call_id='call',triggered_by='user',trigger_payload={},**extra)
+    schedule={'frequency':'daily','at':'22:00'}
+    plain={'name':'Course dose','template':'reminder','instruction':'Ask every 5 minutes with buttons','schedule':schedule}
+    made=json.loads(await AutomationsSkill().execute({'action':'create','spec':plain},context()))
+    assert made['status']=='active' and 'proactive_ask' in made['delivery']
+
+    async def fire(revision,identity,**asked):
+        event=context()
+        async with memory.sessions() as db: key=(await db.get(Automation,made['id'])).public_key
+        event.triggered_by='n8n'
+        event.trigger_payload={'automation_key':key,'automation_revision':revision}
+        return json.loads(await RemindersSkill().execute({'action':'ask','reminder_id':identity,'text':'Did you take it?',**asked},event))
+    # Exactly how the missed doses were stored: the repeat settings exist only in the agent's call.
+    assert (await fire(1,'plain',options=['taken'],every_minutes=5,max_asks=12))['status']=='queued'
+    first=(await reminders.list(1))[0]
+    assert first['max_asks']==12
+    await reminders.answer(1,first['cycle_id'],'taken','owner_api')
+
+    question={**plain,'template':'proactive_ask','reminder_id':'course','options':['taken','later'],'every_minutes':5,'max_asks':12}
+    fixed=json.loads(await AutomationsSkill().execute({'action':'update','automation_id':made['id'],
+        'expected_version':made['version'],'spec':question},context()))
+    assert fixed['status']=='active' and 'delivery' not in fixed
+    assert (await fire(2,'course',max_asks=99))['status']=='queued'
+    opened=(await reminders.list(1))[0]
+    assert opened['max_asks']==12
+    async with memory.sessions() as db:
+        from app.models.reminder import ReminderCycle
+        due=(await db.get(ReminderCycle,opened['cycle_id'])).next_ask_at
+    assert len((await reminders.tick(1,'sentinel',now=due+1))['queued'])==1
+    await delivery.drain(1)
+    assert len([c for c in calls if c[1]=='sendMessage'])==3
+    await bits.coordinator.shutdown()

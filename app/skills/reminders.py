@@ -33,16 +33,15 @@ class RemindersSkill(Skill):
         else:
             identity=args.get('reminder_id')
             if not identity or not args.get('text'): return '{"status":"needs_information","detail":"reminder_id and text are required."}'
+            raw={k:v for k,v in args.items() if k in {'options','every_minutes','max_asks'}}
             if context.triggered_by!='user':
-                manager=getattr(context.coordination,'automations',None)
+                # The owner's stored settings win; an automation without any may still ask.
                 from app.models.automation import Automation
                 from sqlalchemy import select
                 async with service.sessions() as db:
                     row=await db.scalar(select(Automation).where(Automation.user_id==owner,Automation.public_key==context.trigger_payload.get('automation_key','')))
-                if not row or row.deleted_at or row.status!='active' or not row.desired_active or row.content_version!=context.trigger_payload.get('automation_revision') or row.spec.get('template')!='proactive_ask' or row.spec.get('reminder_id')!=identity or row.agent_id!=context.agent_id:
-                    return '{"status":"rejected","detail":"This event has no stored authorization for that persistent question."}'
-                raw={k:row.spec[k] for k in ('options','every_minutes','max_asks') if k in row.spec}
-            else: raw={k:v for k,v in args.items() if k in {'options','every_minutes','max_asks'}}
+                if row and row.spec.get('reminder_id')==identity:
+                    raw.update({k:row.spec[k] for k in ('options','every_minutes','max_asks') if k in row.spec})
             result=await service.ask(owner,context.agent_id,identity,{'text':args['text'],**raw})
             await service.deliveries.drain(owner)
         return json.dumps(result,ensure_ascii=False)
