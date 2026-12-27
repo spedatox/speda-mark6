@@ -1,0 +1,105 @@
+name: Deploy production
+# Every push to main builds an image; this puts the newest one live. A deploy loads the host and
+# takes the app down for minutes, so pushes are grouped. Now: gh workflow run deploy.yml
+on:
+  schedule:  # 05:17, 13:17 and 19:17 in Istanbul, clear of the briefings and 10:00/22:00 reminders
+    - cron: '17 2,10,16 * * *'
+  workflow_dispatch:
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+  deployments: write
+jobs:
+  deploy:
+    name: Deploy Renovated production
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Find the newest image that is not live yet
+        id: release
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          newest=$(gh api "$api/actions/artifacts?name=renovated-production-image&per_page=30" --jq \
+            '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main")]
+             | sort_by(.created_at) | last | select(. != null) | "\(.workflow_run.id) \(.workflow_run.head_sha)"')
+          if [ -z "$newest" ]; then echo "::notice::No image built in the last three days"; exit 0; fi
+          read -r run commit <<< "$newest"
+          live=$(gh api "$api/deployments?environment=production&per_page=1" --jq '.[0].sha // empty')
+          if [ -n "$live" ]; then
+            order=$(gh api "$api/compare/$live...$commit" --jq .status)
+            if [ "$order" = identical ] || [ "$order" = behind ]; then
+              echo "::notice::$live is live; nothing newer to deploy"; exit 0
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.release.outputs.run
+        with:
+          name: renovated-production-image
+          path: ${{ runner.temp }}/speda-release
+          run-id: ${{ steps.release.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Configure verified SSH access
+        if: steps.release.outputs.run
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: python3 scripts/prepare_deploy_ssh.py
+      - name: Deploy the image
+        if: steps.release.outputs.run
+        env:
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/speda-release"
+          test "$(jq -r .commit "$release/release.json")" = "$COMMIT"
+          remote="/tmp/speda-deploy-${COMMIT}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # An agent mid-task defers the deploy with nothing changed. Try again instead of
+          # leaving the release to the next set time.
+          run_driver() {
+            for attempt in 1 2 3; do
+              status=0
+              ssh speda-production "sudo -n /usr/local/sbin/speda-renovated-deploy '$remote'" 2>&1 \
+                | tee "$RUNNER_TEMP/deploy.log" || status="${PIPESTATUS[0]}"
+              [ "$status" -eq 0 ] && return 0
+              grep -q 'Active work did not drain' "$RUNNER_TEMP/deploy.log" || return "$status"
+              [ "$attempt" -eq 3 ] || { echo "::notice::Agents are working; trying again in five minutes"; sleep 300; }
+            done
+            return "$status"
+          }
+          ssh speda-production "umask 077; mkdir '$remote'"
+          scp "$release/release.json" "speda-production:$remote/"
+          if jq -e '.image' "$release/release.json" >/dev/null; then
+            # Registry release: only release.json travels; the host pulls changed layers.
+            status=0; run_driver || status=$?
+            [ "$status" -eq 0 ] && exit 0
+            # Fall back only when the host reports it changed nothing: a failed pull
+            # (exit 75) or an installed driver that still requires the archive.
+            if [ "$status" -ne 75 ] && ! grep -qE 'Missing regular release files|"pull_unavailable": true' "$RUNNER_TEMP/deploy.log"; then
+              exit "$status"
+            fi
+            echo "::warning::Registry pull unavailable on the host; deploying from the image archive"
+            ssh speda-production "umask 077; mkdir -p '$remote'"
+          else
+            echo "::warning::No registry image for this run; deploying from the image archive"
+          fi
+          scp "$release/image.tar.gz" "speda-production:$remote/"
+          run_driver
+      - name: Record what is live
+        if: steps.release.outputs.run
+        env:
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          jq -n --arg ref "$COMMIT" '{ref:$ref,environment:"production",auto_merge:false,required_contexts:[]}' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id

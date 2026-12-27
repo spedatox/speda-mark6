@@ -93,8 +93,8 @@ class Settings(BaseSettings):
     llm_turn_context_in_message: bool = Field(default=True, description='Send per-turn context (clock, recalled memory, local records) with the current message instead of inside the system prompt, so the instructions and earlier history stay byte-identical between turns and remain cacheable.')
 
     # Iacon foreground memory
-    memory_prepare_deadline_ms: int = Field(default=4000, ge=100, le=60000, description='Longest time automatic memory may take before the first answer. On expiry the turn keeps the standing context, if the standing-context fallback is enabled.')
-    memory_recent_deadline_ms: int = Field(default=4000, ge=100, le=60000, description='Longest time the recent-conversation search may take before the first answer.')
+    memory_prepare_deadline_ms: int = Field(default=8000, ge=100, le=60000, description='Longest time automatic memory may take before the first answer. On expiry the turn keeps the standing context, if the standing-context fallback is enabled.')
+    memory_recent_deadline_ms: int = Field(default=8000, ge=100, le=60000, description='Longest time the recent-conversation search may take before the first answer.')
     memory_recent_tail_hours: int = Field(default=36, ge=1, le=336, description='How far back the latest owner conversation is always supplied, by recency, whatever the new message is about.')
     memory_recent_tail_messages: int = Field(default=8, ge=0, le=40, description='Most messages from the latest owner conversations supplied by recency with every turn.')
     memory_recent_restore_deadline_ms: int = Field(default=2500, ge=100, le=60000, description='Longest time restoring referenced earlier excerpts may take when a turn resumes.')
@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     memory_owner_model_budget_bytes: int = Field(default=24000, ge=0, le=200000, description='Largest owner model, in UTF-8 bytes (about four bytes per token).')
     memory_owner_model_entry_chars: int = Field(default=280, ge=40, le=4000, description='Longest one-line summary for a person, project or course in the owner model.')
     memory_owner_model_max_units: int = Field(default=600, ge=1, le=10000, description='Most published units considered when building the owner model.')
-    memory_owner_model_deadline_ms: int = Field(default=1500, ge=50, le=30000, description='Time allowed to build the owner model and continuity log before the turn proceeds without them.')
+    memory_owner_model_deadline_ms: int = Field(default=8000, ge=50, le=30000, description='Time allowed to build the owner model and continuity log before the turn proceeds without them. They load alongside automatic memory, so a value up to its deadline adds no further wait.')
     memory_continuity_log_enabled: bool = Field(default=True, description='Serve recent states with their lifecycle (open, waiting, closed, superseded) as an always-on, cached prompt block.')
     memory_continuity_log_budget_bytes: int = Field(default=12000, ge=0, le=200000, description='Largest continuity log, in UTF-8 bytes (about four bytes per token).')
     memory_continuity_log_window_days: int = Field(default=14, ge=1, le=365, description='How many days of state changes the continuity log covers; older ones stay searchable.')

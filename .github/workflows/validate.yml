@@ -30,7 +30,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 60
-      # Tests run locally before pushing; CI only builds, releases and deploys.
+      # Tests run locally before pushing; CI only builds and releases. deploy.yml puts the
+      # newest image live at set times, so a run of pushes costs one restart, not one each.
       - name: Build the production runtime image
         run: |
           python3 scripts/write_build_info.py
@@ -153,53 +154,6 @@ jobs:
           path: ${{ runner.temp }}/heartbreaker-release
           compression-level: 0
           if-no-files-found: error
-  deploy:
-    name: Deploy Renovated production
-    # Deploy as soon as the backend image exists; client builds don't gate it.
-    needs: backend
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: renovated-production-image
-          path: ${{ runner.temp }}/speda-release
-      - name: Configure verified SSH access
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          SSH_KEY: ${{ secrets.SSH_KEY }}
-        run: python3 scripts/prepare_deploy_ssh.py
-      - name: Deploy the tested image
-        run: |
-          set -euo pipefail
-          release="$RUNNER_TEMP/speda-release"
-          remote="/tmp/speda-deploy-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          run_driver() {
-            ssh speda-production "sudo -n /usr/local/sbin/speda-renovated-deploy '$remote'" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
-            return "${PIPESTATUS[0]}"
-          }
-          ssh speda-production "umask 077; mkdir '$remote'"
-          scp "$release/release.json" "speda-production:$remote/"
-          if jq -e '.image' "$release/release.json" >/dev/null; then
-            # Registry release: only release.json travels; the host pulls changed layers.
-            status=0; run_driver || status=$?
-            [ "$status" -eq 0 ] && exit 0
-            # Fall back only when the host reports it changed nothing: a failed pull
-            # (exit 75) or an installed driver that still requires the archive.
-            if [ "$status" -ne 75 ] && ! grep -qE 'Missing regular release files|"pull_unavailable": true' "$RUNNER_TEMP/deploy.log"; then
-              exit "$status"
-            fi
-            echo "::warning::Registry pull unavailable on the host; deploying from the image archive"
-            ssh speda-production "umask 077; mkdir -p '$remote'"
-          else
-            echo "::warning::No registry image for this run; deploying from the image archive"
-          fi
-          scp "$release/image.tar.gz" "speda-production:$remote/"
-          run_driver
   publish-heartbreaker:
     name: Publish Heartbreaker release
     needs: [backend, clients, heartbreaker]

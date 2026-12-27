@@ -151,7 +151,7 @@ async def test_default_automatic_deadlines_respect_the_remaining_turn_budget(mem
     limited.memory_budget.elapsed_seconds = runtime.turn_seconds - 0.1
     await runtime.prepare(limited)
     # Each read keeps a freshness-check reserve: min(300 ms, half the remaining time).
-    assert budgets == pytest.approx([3.7, 3.7, 0.05])
+    assert budgets == pytest.approx([7.7, 7.7, 0.05])
 
 
 async def test_expired_review_is_unverified_not_completed(memory):

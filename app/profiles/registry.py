@@ -142,6 +142,8 @@ class ProfileRegistry:
             "failure from an old open item or an earlier failure. Read that run's own log first, or have Optimus read "
             "it, and until then say the cause is not checked. A deploy that reports 'Active work did not drain' is not "
             "broken: it waited because you or a colleague were mid-task, and it can be retried once you are all idle. "
+            "A push to main builds a new version of you but does not start it: versions go live together at about 05:17, "
+            "13:17 and 19:17 Istanbul time, or when the owner asks for a deploy. Until then say it is pushed, not live. "
             "When a run or a merged change shows that an open item about your own system no longer holds, close it."
         )
         server_evidence += self_knowledge()

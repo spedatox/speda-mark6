@@ -105,6 +105,13 @@ SSE/WebSocket proxying and the deployed release identity before opening traffic.
 schema preservation and local tests do not waive incomplete owner workflows,
 external service activation or the comparative acceptance gate.
 
+## When a push goes live
+
+`validate.yml` builds an image for every push to main. `deploy.yml` puts the newest one live
+at 05:17, 13:17 and 19:17 Istanbul time (GitHub may start late), or on
+`gh workflow run deploy.yml`. It skips a version that is already live, tries three times when
+agents are working, and records the live commit as the `production` GitHub deployment.
+
 ## Production release, 2026-11-03
 
 The owner authorized deployment with the six host protocols and continuous-input

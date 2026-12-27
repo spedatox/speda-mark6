@@ -37,6 +37,11 @@ from observations. Stable identities, attribution, temporal qualifiers and evide
 must survive selection. n8n is the only scheduler. No production deployment or
 dataset replacement is part of local development.
 
+A push to main builds an image but does not deploy it. `.github/workflows/deploy.yml` puts
+the newest image live at 05:17, 13:17 and 19:17 Istanbul time; each deploy takes the app down
+for minutes. Do not start one per push. When the owner wants it live now:
+`gh workflow run deploy.yml`.
+
 Renovation modules:
 - models/memory_serving.py: durable changes, prepared units, publication epoch.
 - schemas/memory_runtime.py: evidence/packet/result contracts and request budget.
