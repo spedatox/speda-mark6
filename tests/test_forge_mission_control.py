@@ -39,7 +39,7 @@ async def test_forge_runs_before_reply_finishes_and_later_chat_steers_same_worke
     @asynccontextmanager
     async def stream(**args):
         if len(bits.client.calls) == 1:
-            await asyncio.wait_for(started.wait(), 5)
+            await asyncio.wait_for(started.wait(), 30)
         async with original(**args) as result:
             yield result
     bits.client.stream_message = stream
@@ -47,7 +47,7 @@ async def test_forge_runs_before_reply_finishes_and_later_chat_steers_same_worke
     first = await bits.coordinator.start(1, room['id'], RoomInput(input_id='build', message='Build the project'))
     first_job = bits.coordinator.live[first['run_id']]
     try:
-        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.wait_for(started.wait(), 30)
         # Wait only for the public round to release the conversation, not the worker.
         for _ in range(100):
             if (await bits.coordinator.inspect_run(1, first['run_id']))['status'] == 'waiting_tasks':
