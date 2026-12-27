@@ -12,10 +12,15 @@ export function useProjectNavigation(config: AppConfig, select: (sessionId:numbe
   const key = `speda-project-navigation:${scope}`
   const [restored, setRestored] = useState<string|null>(null)
   const restoring = useRef<string|null>(null)
+  // A restart returns to the open chat. Choosing an agent opens their welcome screen.
+  const launch = useRef(scope)
+  const switched = useRef(false)
+  if (launch.current !== scope) switched.current = true
   useEffect(() => {
     if (!state.sessionsLoaded || restoring.current === scope) return
     if (state.config?.agentId !== config.agentId || state.config?.apiBase !== config.apiBase) return
     restoring.current = scope
+    if (switched.current) { setRestored(scope); return }
     let alive = true
     const epoch = live.current.viewEpoch
     const restore = async () => {

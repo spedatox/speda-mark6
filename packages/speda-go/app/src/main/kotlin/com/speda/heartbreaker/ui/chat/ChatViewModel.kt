@@ -424,7 +424,7 @@ class ChatViewModel(
         }
     }
 
-    /** Cold start (or coming back to this agent): find a turn sent before the
+    /** Cold start: find a turn sent before the
      *  process died and open the session that holds it. */
     private fun recoverPending(cfg: AppConfig) {
         recoverJob?.cancel()
@@ -471,13 +471,15 @@ class ChatViewModel(
         activeRunsWatcherJob?.cancel()
         sendJob?.cancel(); reattachJob?.cancel()
         runId = null; turnSessionId = null; turnOriginSessionId = null; turnInFlight = false; attached.clear()
-        // The previous agent's turn stays on disk; it is recovered when the owner
-        // comes back to that agent.
+        // The previous agent's turn stays on disk in case the app dies while away.
         resumeJob?.cancel(); recoverJob?.cancel(); pendingTurn = null
         dispatch(ChatAction.SetConfig(config))
         dispatch(ChatAction.NewChat())
         refreshSessions()
-        recoverPending(config)
+        // Only a launch reopens an interrupted turn. Choosing an agent opens their
+        // welcome screen, and the answer waits in the chat list.
+        if (previous == null || previous.agentId == config.agentId) recoverPending(config)
+        else rememberPending(null, config.agentId)
     }
 
     /** [projectId] binds the new chat to a project; null starts a loose one. */
