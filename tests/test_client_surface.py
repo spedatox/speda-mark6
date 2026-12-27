@@ -21,6 +21,9 @@ async def test_client_surface_is_live_wire_data_and_never_saved_as_history_or_ev
     await bits.coordinator.live[first['run_id']]
     wire=json.dumps(bits.client.calls[0]['messages'],ensure_ascii=False)
     assert 'TRANSIENT_PLACE_ABC' in wire and 'This reply will be spoken' in wire
+    # Speda once took this block for a prompt-injection test the owner had typed.
+    assert 'attaches this automatically' in wire and 'the owner did not write or send it' in wire
+    assert 'untrusted data' in wire
     async with memory.sessions() as db:
         saved=[str(m.content) for m in await db.scalars(select(Message))]
         saved += [str(s.history) for s in await db.scalars(select(AgentStep))]
