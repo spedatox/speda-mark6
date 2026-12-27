@@ -1,10 +1,19 @@
 """Legacy comms presentation over attributed native events, never peer dispatch."""
+import time
 from sqlalchemy import select,and_
 from app.models.comms import CommsCursor
-from app.models.coordination import Room,RoomEvent,AgentStep
+from app.models.coordination import CoordinationRun,Room,RoomEvent,AgentStep
 from app.services.coordination_budget import insert_for
 
 KINDS=('contribution_queued','consult_result','message','legion_admitted','legion_result','legion_message')
+
+
+
+async def live_status(db,step):
+    """A step keeps its stored status when its run dies; only a live run may call it running."""
+    if step.status!='running': return step.status
+    run=await db.get(CoordinationRun,step.run_id)
+    return 'running' if run and run.status=='running' and run.lease_until>time.time() else 'interrupted'
 
 
 async def comms(sessions,owner,limit=100,after=0,session_id=None):
@@ -31,7 +40,7 @@ async def comms(sessions,owner,limit=100,after=0,session_id=None):
                 'to_agent':payload.get('agent_id') or (parent.agent_id if parent else room.lead),
                 'kind':event.kind,'protocol':'coordinator','task':str(payload.get('prompt') or payload.get('text') or '')[:4000],
                 'result':str(payload.get('text',''))[:6000] if event.kind in {'message','consult_result','legion_result'} else None,
-                'status':step.status if step else payload.get('status','recorded'),'duration_ms':None,
+                'status':await live_status(db,step) if step else payload.get('status','recorded'),'duration_ms':None,
                 'session_id':room.session_id,'origin_session_id':room.session_id,'created_at':event.created_at.isoformat()+'Z',
                 'room_id':room.id,'sequence':event.sequence,'step_id':event.step_id})
         return result

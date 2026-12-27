@@ -67,6 +67,7 @@ object MessageJson {
             sessionId = o["sessionId"].asIntOrNull(),
             speaker = o["speaker"].asStringOrNull(),
             coordinationStepId = o["coordinationStepId"].asStringOrNull(),
+            coordinationRunId = o["coordinationRunId"].asStringOrNull(),
             serverMessageId = o["serverMessageId"].asIntOrNull(),
             roomSequence = (o["roomSequence"] as? JsonPrimitive)?.longOrNull,
             roomOrder = (o["roomOrder"] as? JsonPrimitive)?.longOrNull,
@@ -184,6 +185,7 @@ object MessageJson {
         m.sessionId?.let { put("sessionId", it) }
         m.speaker?.let { put("speaker", it) }
         m.coordinationStepId?.let { put("coordinationStepId", it) }
+        m.coordinationRunId?.let { put("coordinationRunId", it) }
         m.serverMessageId?.let { put("serverMessageId", it) }
         m.roomSequence?.let { put("roomSequence", it) }
         m.roomOrder?.let { put("roomOrder", it) }

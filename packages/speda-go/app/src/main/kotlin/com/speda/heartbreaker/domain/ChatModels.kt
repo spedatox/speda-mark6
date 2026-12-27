@@ -134,6 +134,8 @@ data class ChatMessage(
     val thinkingMs: Long? = null,
     val speaker: String? = null,
     val coordinationStepId: String? = null,
+    /** Lets a run-wide stop end this reply; run events name no step. */
+    val coordinationRunId: String? = null,
     val serverMessageId: Int? = null,
     val roomSequence: Long? = null,
     val roomOrder: Long? = null,

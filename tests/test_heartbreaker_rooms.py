@@ -202,3 +202,21 @@ async def test_real_http_routes_require_auth_and_negotiate_room_stream(memory, m
             rows = (await http.get(f'/sessions/{sid}/messages', headers=headers)).json()
             assert rows[-1]['speaker'] == 'speda' and '###' not in rows[-1]['content']
         await bits.coordinator.shutdown()
+
+
+def test_a_cancelled_wait_covers_its_own_events_so_clients_do_not_replay_it():
+    from datetime import datetime
+    from types import SimpleNamespace as Row
+    from app.services.client_room_projection import history
+    def event(sequence, kind, step='s', **payload):
+        return Row(room_id='room', run_id='run', sequence=sequence, step_id=step, speaker='orion', kind=kind,
+            payload=payload, created_at=datetime(2026, 12, 16))
+    events = [event(1, 'speaker_started'), event(2, 'delta', text='Checking.'), event(3, 'step_waiting', mode='address'),
+        event(4, 'speaker_started', 'later'), event(5, 'operation_finished')]
+    def rows(status):
+        return history([], events, [Row(id='s', mode='address', status=status), Row(id='later', mode='address', status='running')])
+    first, second = rows('cancelled')
+    assert (first['coordinationStepId'], first['roomSequence'], first['roomOrder'], first['isError']) == ('s', 5, 1, True)
+    assert second['coordinationStepId'] == 'later'
+    # A wait that can still resume must keep accepting later events.
+    assert rows('waiting_operations')[0]['roomSequence'] == 1

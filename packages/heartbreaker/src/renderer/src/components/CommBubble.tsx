@@ -181,7 +181,7 @@ export function CopyBtn({ text, tint }: { text: string; tint: string }) {
    does not look for one.
    ════════════════════════════════════════════════════════════════════════════ */
 
-const FAILED = ['error', 'timeout', 'offline', 'refused']
+const FAILED = ['error', 'timeout', 'offline', 'refused', 'interrupted']
 
 /** A working agent — the same ring the tool chain and the deck use. */
 export function Working({ id, label }: { id: string; label: string }) {

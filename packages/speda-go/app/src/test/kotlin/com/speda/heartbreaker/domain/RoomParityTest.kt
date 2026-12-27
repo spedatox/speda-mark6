@@ -19,6 +19,34 @@ class RoomParityTest {
         assertEquals(0, historyMessageCount(messages))
         assertEquals(messages, foldRoomMessages(messages, event, "placeholder", 1))
     }
+    @Test fun reopening_a_chat_ends_a_resumed_reply_whose_run_stopped() {
+        fun event(sequence: Long, kind: String, step: String? = "s", status: String? = null) = RoomEvent("room", sequence,
+            runId = "run", stepId = step, speaker = "orion", kind = kind,
+            payload = buildJsonObject { status?.let { put("status", it); put("reason", "Held.") } })
+        fun stop(sequence: Long, status: String) = event(sequence, "run_stopped", null, status)
+        fun replay(rows: List<ChatMessage>, events: List<RoomEvent>): List<ChatMessage> {
+            val feed = RoomFeed()
+            return events.filter(feed::replays).fold(rows) { all, e -> foldRoomMessages(all, e, "", 1) }
+        }
+        val saved = listOf(ChatMessage("coord:s", Role.Assistant, "Checking.", speaker = "orion", coordinationStepId = "s", roomSequence = 1, roomOrder = 1))
+        val resumed = listOf(event(1, "speaker_started"), event(2, "step_waiting"), event(3, "step_resumed"))
+        assertTrue(replay(saved, resumed).single().isStreaming)
+        for (status in listOf("reconciling", "cancelled", "failed")) {
+            val rows = replay(saved, resumed + stop(4, status))
+            assertFalse(rows.first().isStreaming)
+            assertEquals("Checking.", rows.first().content)
+            assertEquals(if (status == "reconciling") listOf("Held.") else emptyList<String>(), rows.drop(1).map { it.errorNote })
+            assertEquals(rows, replay(rows, resumed + stop(4, status)))
+        }
+        // Stopped while still waiting: the "command running" line goes too.
+        assertNull(replay(saved, resumed.take(2) + stop(3, "cancelled")).single().status)
+        // The owner resumed the run: the old stop neither ends the live reply nor leaves its notice behind.
+        val again = replay(saved, resumed + stop(4, "reconciling") + event(5, "resume_requested", null) + event(6, "step_resumed"))
+        assertTrue(again.single().isStreaming)
+        assertEquals(again, foldRoomMessages(again, stop(4, "cancelled"), "", 1))
+        // Another run's stop is not this reply's stop.
+        assertEquals(again, foldRoomMessages(again, stop(7, "cancelled").copy(runId = "other"), "", 1))
+    }
     @Test fun pending_progress_is_visible_and_replay_safe() {
         val start = RoomEvent("room", 1, stepId = "step", speaker = "orion", kind = "speaker_started", payload = buildJsonObject {})
         val progress = start.copy(sequence = 2, kind = "progress", payload = buildJsonObject { put("text", "Checking the saved server receipt.") })

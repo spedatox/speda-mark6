@@ -60,6 +60,7 @@ def history(rows, events, steps):
                 row['isError'], row['errorNote'] = True, data['reason']
     unbound = [row for row in rows if row['id'] not in sequenced]
     statuses = {step.id: step.status for step in steps}
+    last = {event.step_id: event.sequence for event in events if event.step_id}
     for step_id, row in list(partials.items()):
         if statuses.get(step_id) == 'succeeded':
             # Finished on purpose without a message (a watch that decided to stay silent):
@@ -68,6 +69,10 @@ def history(rows, events, steps):
             continue
         if statuses.get(step_id) not in {'running', 'queued'}:
             row['isError'] = True
+            if statuses.get(step_id) in {'cancelled', 'failed'}:
+                # Its events are all in this row. Clients replay only newer ones, so an old
+                # "command running" line cannot come back. Its place in the chat stays.
+                row['roomOrder'], row['roomSequence'] = row['roomSequence'], last[step_id]
             row.setdefault('errorNote', 'This contribution stopped before final delivery. Partial output is retained.')
     for stop in stopped.values():
         sequenced[f'hold:{stop.sequence}'] = {'id': f'coord:hold:{stop.run_id}',

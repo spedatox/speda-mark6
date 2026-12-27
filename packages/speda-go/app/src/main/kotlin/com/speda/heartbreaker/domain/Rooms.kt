@@ -57,16 +57,46 @@ private fun orderedRoomRows(messages: List<ChatMessage>): List<ChatMessage> {
     return messages.map { if (it.roomOrder != null) ordered.next() else it }
 }
 
+/** Picks the durable events an open chat replays: membership, steps that waited on a command, and the
+ *  end of those steps' runs. Run events name no step, so they are matched by run. */
+class RoomFeed {
+    private val steps = mutableSetOf<String>()
+    private val runs = mutableSetOf<String>()
+    fun replays(event: RoomEvent): Boolean {
+        if (event.kind == "step_waiting" && event.payload.roomText("mode") != "consult" && event.stepId != null) {
+            steps.add(event.stepId)
+            event.runId?.let { runs.add(it) }
+        }
+        if (event.kind == "membership") return true
+        if (event.stepId != null) return event.stepId in steps
+        return event.runId in runs && event.kind in setOf("run_stopped", "resume_requested", "round_finished")
+    }
+}
+
+/** A stopped run speaks no more: end its unfinished replies, except any that resumed after this stop. */
+private fun settleRun(messages: List<ChatMessage>, event: RoomEvent): List<ChatMessage> {
+    fun open(m: ChatMessage) = m.coordinationRunId == event.runId &&
+        maxOf(m.roomEventSequence, m.roomSequence ?: 0) < event.sequence && (m.isStreaming || !m.status.isNullOrEmpty())
+    if (messages.none(::open)) return messages
+    return messages.map { if (open(it)) it.copy(isStreaming = false, thinkingDone = true, status = null, phone = null,
+        roomEventSequence = event.sequence) else it }
+}
+
 /** Public room-v1 frames only. Per-step sequence fences keep replay from erasing newer history. */
-fun foldRoomMessages(messages: List<ChatMessage>, event: RoomEvent, placeholderId: String, sessionId: Int): List<ChatMessage> {
+fun foldRoomMessages(current: List<ChatMessage>, event: RoomEvent, placeholderId: String, sessionId: Int): List<ChatMessage> {
     val p = event.payload
-    if (event.kind == "run_stopped" && event.runId != null && p.roomText("status") == "reconciling") {
+    val messages = if (event.kind == "run_stopped" && event.runId != null) settleRun(current, event) else current
+    if (event.kind == "run_stopped" && event.runId != null) {
+        if (p.roomText("status") != "reconciling") return messages
         val id = "coord:hold:${event.runId}"
-        if (messages.any { it.id == id && (it.roomSequence ?: 0) >= event.sequence }) return messages
+        if (messages.any { it.id == id && (it.roomSequence ?: 0) >= event.sequence ||
+                it.coordinationRunId == event.runId && it.isError && it.errorNote == p.roomText("reason") }) return messages
         return orderedRoomRows(messages.filter { it.id != id && it.id != placeholderId } + ChatMessage(
             id, Role.Assistant, "", isError = true, errorNote = p.roomText("reason") ?: "The outcome is being verified.",
             roomSequence = event.sequence, roomOrder = event.sequence, roomEventSequence = event.sequence, sessionId = sessionId))
     }
+    if (event.runId != null && (event.kind == "resume_requested" || event.kind == "round_finished"))
+        return messages.filterNot { it.id == "coord:hold:${event.runId}" && (it.roomSequence ?: 0) < event.sequence }
     if (event.kind == "membership") {
         val id = "room:${event.roomId}:${event.sequence}"
         if (messages.any { it.id == id }) return messages
@@ -92,7 +122,7 @@ fun foldRoomMessages(messages: List<ChatMessage>, event: RoomEvent, placeholderI
     if (event.kind == "speaker_started") {
         if (p.roomText("mode") == "consult") return messages
         val row = (existing ?: ChatMessage("coord:$step", Role.Assistant, "")).copy(
-            id = "coord:$step", speaker = event.speaker, coordinationStepId = step, sessionId = sessionId,
+            id = "coord:$step", speaker = event.speaker, coordinationStepId = step, coordinationRunId = event.runId, sessionId = sessionId,
             content = "", tools = kotlinx.collections.immutable.persistentListOf(), files = null, thinking = null,
             thinkingDone = false, thinkingRedacted = false, isStreaming = true, isError = false, errorNote = null,
             roomSequence = event.sequence, roomOrder = event.sequence, roomEventSequence = event.sequence)
@@ -101,7 +131,7 @@ fun foldRoomMessages(messages: List<ChatMessage>, event: RoomEvent, placeholderI
     }
     if (existing == null && event.kind == "step_waiting") return messages + ChatMessage(
         id = "coord:$step", role = Role.Assistant, content = p.roomText("text").orEmpty(),
-        speaker = event.speaker, coordinationStepId = step, sessionId = sessionId,
+        speaker = event.speaker, coordinationStepId = step, coordinationRunId = event.runId, sessionId = sessionId,
         isStreaming = false, status = p.roomText("status") ?: "Command running", phone = p.roomText("phone"), roomSequence = event.sequence, roomOrder = event.sequence,
         roomEventSequence = event.sequence)
     if (existing == null) return messages
@@ -130,6 +160,6 @@ fun foldRoomMessages(messages: List<ChatMessage>, event: RoomEvent, placeholderI
         "contribution_stopped", "contribution_skipped" -> existing.copy(isStreaming = false, isError = true,
             thinkingDone = true, errorNote = p.roomText("reason") ?: "Contribution stopped", status = null)
         else -> return messages
-    }.copy(roomEventSequence = event.sequence)
+    }.copy(roomEventSequence = event.sequence, coordinationRunId = event.runId ?: existing.coordinationRunId)
     return messages.mapIndexed { at, m -> if (at == index) next else m }
 }

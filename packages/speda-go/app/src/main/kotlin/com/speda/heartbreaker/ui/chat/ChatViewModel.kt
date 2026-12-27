@@ -713,7 +713,7 @@ class ChatViewModel(
         fun current() = viewEpoch == epoch && state.value.config == cfg && state.value.activeSessionId == sessionId
         roomJob = viewModelScope.launch {
             var cursor = 0L
-            val operationSteps = mutableSetOf<String>()
+            val feed = RoomFeed()
             var room: RoomInfo? = null
             while (isActive && current()) {
                 try {
@@ -724,8 +724,7 @@ class ChatViewModel(
                         if (!current()) return@launch
                         dispatch(ChatAction.SetRoom(page.room, sessionId))
                         page.events.forEach { event ->
-                            if (event.kind == "step_waiting" && event.payload.roomText("mode") != "consult") event.stepId?.let { operationSteps.add(it) }
-                            if (event.kind == "membership" || event.stepId?.let { it in operationSteps } == true) dispatch(ChatAction.RoomFrame(event, "", sessionId))
+                            if (feed.replays(event)) dispatch(ChatAction.RoomFrame(event, "", sessionId))
                         }
                         cursor = page.nextCursor
                         _roomConnection.value = null

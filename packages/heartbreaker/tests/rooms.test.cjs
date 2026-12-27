@@ -36,6 +36,30 @@ test('reconciliation is visible once and does not count as a saved message', () 
   assert.equal(foldRoomMessages(messages, event, 'placeholder', 1), messages)
 })
 
+test('reopening a chat ends a resumed reply whose run stopped', () => {
+  const { foldRoomMessages, roomFeed } = load('lib/roomFold.ts')
+  const replay = (rows, events) => { const wanted = roomFeed(); return events.filter(wanted).reduce((all, event) => foldRoomMessages(all, event, '', 1), rows) }
+  const saved = [{ id: 'coord:s', coordinationStepId: 's', speaker: 'orion', role: 'assistant', content: 'Checking.', tools: [], isStreaming: false, isError: false, roomSequence: 1, roomOrder: 1 }]
+  const resumed = [frame(1, 'speaker_started', 's', 'orion'), frame(2, 'step_waiting', 's', 'orion'), frame(3, 'step_resumed', 's', 'orion')]
+  const stop = (sequence, status) => frame(sequence, 'run_stopped', null, 'system', { status, reason: 'Held.' })
+  assert.equal(replay(saved, resumed)[0].isStreaming, true)
+  for (const status of ['reconciling', 'cancelled', 'failed']) {
+    const rows = replay(saved, [...resumed, stop(4, status)])
+    assert.equal(rows[0].isStreaming, false)
+    assert.equal(rows[0].content, 'Checking.')
+    assert.deepEqual(rows.slice(1).map(row => row.errorNote), status === 'reconciling' ? ['Held.'] : [])
+    assert.deepEqual(replay(rows, [...resumed, stop(4, status)]), rows)
+  }
+  // Stopped while still waiting: the "command running" line goes too.
+  assert.equal(replay(saved, [...resumed.slice(0, 2), stop(3, 'cancelled')])[0].status, undefined)
+  // The owner resumed the run: the old stop neither ends the live reply nor leaves its notice behind.
+  const again = replay(saved, [...resumed, stop(4, 'reconciling'), frame(5, 'resume_requested', null, 'owner'), frame(6, 'step_resumed', 's', 'orion')])
+  assert.deepEqual(again.map(row => [row.id, row.isStreaming]), [['coord:s', true]])
+  assert.equal(foldRoomMessages(again, stop(4, 'cancelled'), '', 1), again)
+  // Another run's stop is not this reply's stop.
+  assert.equal(foldRoomMessages(again, { ...stop(7, 'cancelled'), run_id: 'other' }, '', 1), again)
+})
+
 test('Android and Heartbreaker show the same peer exchange without an owner relay', () => {
   const trace = JSON.parse(fs.readFileSync(path.join(__dirname, '../../speda-go/app/src/test/resources/fixtures/room_v1.json'), 'utf8'))
   const state = trace.reduce(apply, begin([{ id: 'local-user', role: 'user', content: 'Plan the week', tools: [], isStreaming: false, isError: false }]))

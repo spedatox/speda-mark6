@@ -34,16 +34,47 @@ const phoneOf = (event: RoomEvent) => typeof event.payload.phone === 'string' ? 
 export const liveStatus = (message: Pick<ChatMessage, 'status' | 'phone'>, phoneStates: Record<string, string>) =>
   message.status && message.phone && Object.hasOwn(phoneStates, message.phone) ? phoneStates[message.phone] : message.status
 
+/** Picks the durable events an open chat replays: membership, steps that waited on a command, and the
+ *  end of those steps' runs. Run events name no step, so they are matched by run. */
+export function roomFeed() {
+  const steps = new Set<string>(), runs = new Set<string>()
+  return (event: RoomEvent): boolean => {
+    if (event.kind === 'step_waiting' && event.payload.mode !== 'consult' && event.step_id) {
+      steps.add(event.step_id)
+      if (event.run_id) runs.add(event.run_id)
+    }
+    if (event.kind === 'membership') return true
+    if (event.step_id) return steps.has(event.step_id)
+    return !!event.run_id && runs.has(event.run_id) && ['run_stopped', 'resume_requested', 'round_finished'].includes(event.kind)
+  }
+}
+
+/** A stopped run speaks no more: end its unfinished replies, except any that resumed after this stop. */
+function settleRun(messages: ChatMessage[], event: RoomEvent): ChatMessage[] {
+  const open = (message: ChatMessage) => message.coordinationRunId === event.run_id &&
+    (message.roomSequence ?? 0) < event.sequence && (message.isStreaming || !!message.status)
+  if (!messages.some(open)) return messages
+  return messages.map(message => open(message) ? { ...message, isStreaming: false, thinkingDone: true,
+    status: undefined, phone: undefined, roomSequence: event.sequence } : message)
+}
+
 /** Fold the server's public speaking slot. Replays restart a step, never concatenate twice. */
 export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, placeholderId: string, sessionId?: number): ChatMessage[] {
-  if (event.kind === 'run_stopped' && event.run_id && event.payload.status === 'reconciling') {
+  if (event.kind === 'run_stopped' && event.run_id) {
+    messages = settleRun(messages, event)
+    if (event.payload.status !== 'reconciling') return messages
     const id = `coord:hold:${event.run_id}`
-    if (messages.some(message => message.id === id && (message.roomSequence ?? 0) >= event.sequence)) return messages
+    if (messages.some(message => (message.id === id && (message.roomSequence ?? 0) >= event.sequence) ||
+      (message.coordinationRunId === event.run_id && message.isError && message.errorNote === event.payload.reason))) return messages
     return orderedRoomRows([...messages.filter(message => message.id !== id && message.id !== placeholderId), {
       id, role: 'assistant', content: '', tools: [], isStreaming: false, isError: true,
       errorNote: String(event.payload.reason ?? 'The outcome is being verified.'),
       roomSequence: event.sequence, roomOrder: event.sequence, createdAt: event.created_at, sessionId,
     }])
+  }
+  if (event.run_id && (event.kind === 'resume_requested' || event.kind === 'round_finished')) {
+    const held = (message: ChatMessage) => message.id === `coord:hold:${event.run_id}` && (message.roomSequence ?? 0) < event.sequence
+    return messages.some(held) ? messages.filter(message => !held(message)) : messages
   }
   if (event.kind === 'membership') {
     const notice = membershipNotice(event)
@@ -71,7 +102,7 @@ export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, plac
   if (event.kind === 'speaker_started') {
     if (event.payload.mode === 'consult') return messages
     const next: ChatMessage = { ...existing, id: roomMessageId(step), role: 'assistant', speaker: event.speaker,
-      coordinationStepId: step, sessionId, content: '', tools: [], files: [], thinking: undefined,
+      coordinationStepId: step, coordinationRunId: event.run_id ?? undefined, sessionId, content: '', tools: [], files: [], thinking: undefined,
       thinkingDone: false, thinkingRedacted: false, isStreaming: true, isError: false,
       errorNote: undefined, status: undefined, phone: undefined, roomSequence: event.sequence, roomOrder: event.sequence, createdAt: event.created_at }
     // Replace a history row in place by step ID; preserve attached worker cards.
@@ -80,7 +111,7 @@ export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, plac
   }
   if (!existing && event.kind === 'step_waiting') return [...messages, {
     id: roomMessageId(step), role: 'assistant', content: String(event.payload.text ?? ''), tools: [],
-    speaker: event.speaker, coordinationStepId: step, sessionId, isStreaming: false, isError: false,
+    speaker: event.speaker, coordinationStepId: step, coordinationRunId: event.run_id ?? undefined, sessionId, isStreaming: false, isError: false,
     status: String(event.payload.status ?? 'Command running'), phone: phoneOf(event), roomSequence: event.sequence, roomOrder: event.sequence,
   }]
   if (!existing) return messages
@@ -109,5 +140,6 @@ export function foldRoomMessages(messages: ChatMessage[], event: RoomEvent, plac
       next = { ...existing, isStreaming: false, isError: true, thinkingDone: true,
         errorNote: String(event.payload.reason ?? 'Contribution stopped'), status: undefined, phone: undefined }; break
   }
-  return next === existing ? messages : messages.map((message, at) => at === index ? { ...next, roomSequence: event.sequence } : message)
+  return next === existing ? messages : messages.map((message, at) => at === index ? { ...next, roomSequence: event.sequence,
+    coordinationRunId: event.run_id ?? next.coordinationRunId } : message)
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useChatContext } from '../store/chat'
 import { changeRoomMember, fetchRoomEvents, fetchSessionRoom, canonicalRoomAgent } from '../lib/rooms'
+import { roomFeed } from '../lib/roomFold'
 import { BRANDS } from '../profile/brands'
 import { ROSTER } from '../lib/agents'
 import { useT } from '../lib/i18n'
@@ -48,7 +49,7 @@ export default function RoomConversation({ config, party, voiceMode, reply, onCl
     let timer: ReturnType<typeof setTimeout> | undefined
     let cursor = 0
     let roomId: string | undefined
-    const operationSteps = new Set<string>()
+    const replays = roomFeed()
     const load = async () => {
       try {
         if (!roomId) {
@@ -63,10 +64,7 @@ export default function RoomConversation({ config, party, voiceMode, reply, onCl
           if (controller.signal.aborted) return
           dispatch({ type: 'SET_ROOM', payload: { room: page.room, sessionId: sid } })
           for (const event of page.events) {
-            if (event.kind === 'step_waiting' && event.payload.mode !== 'consult' && event.step_id) operationSteps.add(event.step_id)
-            if (event.kind === 'membership' || (event.step_id && operationSteps.has(event.step_id))) {
-              dispatch({ type: 'ROOM_MEMBERSHIP', payload: { event, sessionId: sid } })
-            }
+            if (replays(event)) dispatch({ type: 'ROOM_MEMBERSHIP', payload: { event, sessionId: sid } })
           }
           cursor = page.next_cursor
           more = page.events.length === 200

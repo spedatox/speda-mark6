@@ -127,7 +127,7 @@ export default function PartyStream({ config, commanderId = 'speda' }: {
               </AgentSay>
             ) : e.result ? (
               <AgentSay id={e.to_agent}>
-                {['error', 'timeout', 'offline', 'refused'].includes(e.status) ? (
+                {['error', 'timeout', 'offline', 'refused', 'interrupted'].includes(e.status) ? (
                   <span style={{ color: '#e88a7c' }}>{e.status}: {e.result}</span>
                 ) : (
                   <div className="prose hb-comm-md" style={{ fontSize: 'inherit', lineHeight: 'inherit' }}>

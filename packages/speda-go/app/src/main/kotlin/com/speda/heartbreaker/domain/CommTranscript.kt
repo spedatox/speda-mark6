@@ -25,7 +25,7 @@ import java.time.Instant
  */
 object CommTranscript {
 
-    private val FAILED = setOf("error", "timeout", "offline", "refused")
+    private val FAILED = setOf("error", "timeout", "offline", "refused", "interrupted")
 
     /** A quiet stretch earns a separator, the way any chat client marks one. */
     const val GAP_MS = 5 * 60 * 1000L

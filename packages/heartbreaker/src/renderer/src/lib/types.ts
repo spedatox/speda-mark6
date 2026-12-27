@@ -138,6 +138,7 @@ export interface ChatMessage {
   roomNotice?: { action: 'invite' | 'dismiss' | 'handoff'; agent_id: string }
   createdAt?: string
   coordinationStepId?: string
+  coordinationRunId?: string  // lets a run-wide stop end this reply
   isWorkerAnchor?: boolean
   id: string
   role: Role

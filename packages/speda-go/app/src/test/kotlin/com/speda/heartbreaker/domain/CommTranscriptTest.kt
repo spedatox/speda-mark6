@@ -71,6 +71,16 @@ class CommTranscriptTest {
     }
 
     @Test
+    fun `a dispatch whose run died is shown as interrupted, not working`() {
+        val msgs = CommTranscript.messages(
+            listOf(entry(1, "speda", "orion", result = null, status = "interrupted", durationMs = null)),
+        )
+        assertEquals(2, msgs.size)
+        assertFalse(msgs[1].running)
+        assertEquals("interrupted", msgs[1].text)
+    }
+
+    @Test
     fun `a failure still speaks, carrying its status`() {
         val msgs = CommTranscript.messages(
             listOf(entry(1, "speda", "ultron", result = null, status = "timeout", durationMs = 30_000)),
