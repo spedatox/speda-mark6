@@ -29,6 +29,10 @@ export function translate(text, language) {
   return language === 'tr' ? (turkish[text] ?? text) : text
 }
 const turkish = {
+  "Bookkeeping tools": "Muhasebe araçları",
+  "Accounting entries, reports and closing months. You do not need these to follow your own money.": "Muhasebe kayıtları, raporlar ve dönem kapama. Kendi paranızı takip etmek için bunlara ihtiyacınız yok.",
+  "Show bookkeeping tools": "Muhasebe araçlarını göster",
+  "Hide bookkeeping tools": "Muhasebe araçlarını gizle",
   "New categories added:": "Eklenen yeni kategori sayısı:",
   "Some categories could not be created.": "Bazı kategoriler eklenemedi.",
   "Accounts must already exist; new category names are added automatically. Importing the same file again does not record anything twice.": "Hesaplar önceden eklenmiş olmalı; dosyadaki yeni kategoriler kendiliğinden eklenir. Aynı dosyayı tekrar yüklemek hiçbir işlemi iki kez kaydetmez.",

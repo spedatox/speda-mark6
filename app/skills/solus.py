@@ -60,6 +60,7 @@ class SolusAccountingSkill(Skill):
         'Ledger lines carry printed names, not relations: for my sister, kardeşim or my landlord take the name from context or memory_lookup, then pass its full forms together in search.terms (e.g. maiden and married name). '
         'Report count and totals from the result, follow next_cursor for the rest, and mention possible matches separately; when those are plainly the same person, search once more with the form they use for an exact total. For per-month, per-person or per-category questions set search.group_by; never add up items yourself. If nothing is found, say which names were searched. '
         'A payee is a saved set of printed names and IBANs for one party. When the owner confirms that a printed name or a possible match is someone, save it with configure payee_put (name, add_names, confirm_events, reject_events) so it counts from then on; never save one on your own guess. '
+        'habits compares a month with the usual month before it per category, with money received, spent and left each month and what repeats; start there for any question about spending habits, saving or what could be invested. '
         'export delivers every match of the same search fields as an Excel or CSV file card. '
         'Set counterparty on capture whenever the person or merchant is known. '
         'Use books/accounts to see names, configure for book/account/card-calendar setup or to set default accounts (payment_account, card_account, expense_category, income_account, income_category), and receipt to read a saved result. '
@@ -70,9 +71,10 @@ class SolusAccountingSkill(Skill):
         'A needs_information result means only that an account or book could not be resolved; pick from the returned candidates and retry once. '
         'A date_note means a date was assumed; tell the owner or record the correction. This records bookkeeping only and never moves money.')
     input_schema = {'type':'object','properties':{
-        'operation':{'type':'string','enum':['books','accounts','search','export','payees','events','summary','schedules','plans','statement','forecast','business','positions','reconciliations','capture','configure','receipt']},
+        'operation':{'type':'string','enum':['books','accounts','search','export','payees','events','summary','habits','schedules','plans','statement','forecast','business','positions','reconciliations','capture','configure','receipt']},
         'book_id':{'type':'string','maxLength':120}, 'period':{'type':'string','pattern':r'^\d{4}-\d{2}$'},
         'account_id':{'type':'string','maxLength':36},'cursor':{'type':'string','maxLength':200},
+        'months':{'type':'integer','minimum':1,'maximum':24,'description':'For habits: how many earlier months to compare with; 6 by default.'},
         'command_key':{'type':'string','maxLength':200}, 'facts':Capture.model_json_schema(),'search':Search.model_json_schema(),'format':{'type':'string','enum':['xlsx','csv'],'description':'For export; xlsx by default.'},'language':{'type':'string','enum':['tr','en'],'description':'Column language for export.'},
         'configuration':{'type':'object','description':'book_create, account_create, card_calendar_put or payee_put fields with that operation (payee_put: name or payee_id, plus any of rename, add_names, remove_names, confirm_events, reject_events, active=false to remove); or default accounts (operation routing_put, or no operation) given as account names or ids for payment_account, income_account, card_account, expense_category, income_category, plus optional card_payment_allocation unallocated|oldest_billed. book_id may be given here or at the top level. No journal commands.'},
         'quote':{'type':'string','maxLength':12000}},
@@ -179,6 +181,9 @@ class SolusAccountingSkill(Skill):
                     between=reports.period_bounds(args['period']) if args.get('period') else None))
             if op=='schedules': return await reports.schedules(db,context.user_id,book.id,period=period,after=args.get('cursor'))
             if op=='plans': return await reports.plans(db,context.user_id,book.id)
+            if op=='habits':
+                from app.services.solus.insights import habits
+                return await habits(db,context.user_id,book.id,period,months=args.get('months',6))
             if op=='summary': return await reports.summary(db,context.user_id,book.id,period)
             if op=='forecast': return await reports.forecast(db,context.user_id,book.id,period)
             if op=='statement': return await reports.statement(db,context.user_id,book.id,args['account_id'],period)

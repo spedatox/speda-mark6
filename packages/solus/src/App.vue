@@ -285,6 +285,12 @@ const mainNav = ['Overview', 'Transactions', 'Accounts', 'Plans', 'Import & hist
 const tabNav = mainNav.slice(0, 4), sheetNav = mainNav.slice(4)
 const sheetOpen = ref(false)
 const advancedNav = ['Journal', 'Cards & statements', 'Obligations', 'Investments', 'Reports', 'Period controls']
+// Company bookkeeping stays out of a personal book unless the owner asks for it.
+const bookkeepingNav = ['Journal', 'Reports', 'Period controls']
+const showBookkeeping = ref(false)
+try { showBookkeeping.value = localStorage.getItem('solus_bookkeeping') === '1' } catch {}
+function setBookkeeping(value) { showBookkeeping.value = value; try { if (value) localStorage.setItem('solus_bookkeeping', '1'); else localStorage.removeItem('solus_bookkeeping') } catch {} }
+const moreNav = computed(() => showBookkeeping.value || (book.value && book.value.kind !== 'personal') ? advancedNav : advancedNav.filter(item => !bookkeepingNav.includes(item)))
 const showAdvanced = ref(advancedNav.includes(page.value))
 function go(target) { if (target !== page.value) history.pushState({page:target}, ''); show(target) }
 function show(target) { page.value = target; sheetOpen.value = false; notice.value = ''; error.value = ''; if (advancedNav.includes(target)) showAdvanced.value = true; window.scrollTo?.({top:0}); if (authenticated.value) loadPageData().catch(fail) }
@@ -556,7 +562,7 @@ onMounted(async () => {
         <div class="nav-rest" :class="{open:sheetOpen}">
           <button v-for="item in sheetNav" :key="item" :class="{selected:page===item}" @click="go(item)"><span class="nav-icon" :data-icon="item" aria-hidden="true"></span>{{ t(item) }}</button>
           <button class="nav-group" :aria-expanded="showAdvanced" @click="showAdvanced=!showAdvanced"><span class="nav-icon" data-icon="Advanced" aria-hidden="true"></span>{{ t("Advanced") }}<span class="chevron" aria-hidden="true">{{ showAdvanced ? '▾' : '▸' }}</span></button>
-          <template v-if="showAdvanced || sheetOpen"><button v-for="item in advancedNav" :key="item" class="sub" :class="{selected:page===item}" @click="go(item)">{{ t(item) }}</button></template>
+          <template v-if="showAdvanced || sheetOpen"><button v-for="item in moreNav" :key="item" class="sub" :class="{selected:page===item}" @click="go(item)">{{ t(item) }}</button></template>
           <button :class="{selected:page==='Settings'}" @click="go('Settings')"><span class="nav-icon" data-icon="Settings" aria-hidden="true"></span>{{ t("Settings") }}</button>
           <button class="sheet-lock" @click="logout" :disabled="busy"><span class="nav-icon" data-icon="Lock" aria-hidden="true"></span>{{ t("Lock workspace") }}</button>
         </div>
@@ -575,6 +581,7 @@ onMounted(async () => {
         <p v-else>{{ t("To install, choose Install or Add to Home Screen in your browser menu. Chrome, Edge and Safari support this.") }}</p>
         <div v-if="pwa.supported" class="app-update"><button class="secondary small" @click="lookForUpdate" :disabled="updateCheck==='Checking…'">{{ t("Check for updates") }}</button><small role="status">{{ pwa.updateReady ? '' : t(updateCheck) }}</small></div>
       </section>
+      <section v-if="page==='Settings'" class="panel"><h2>{{ t("Bookkeeping tools") }}</h2><p>{{ t("Accounting entries, reports and closing months. You do not need these to follow your own money.") }}</p><button type="button" class="secondary" :aria-pressed="showBookkeeping" @click="setBookkeeping(!showBookkeeping)">{{ t(showBookkeeping ? 'Hide bookkeeping tools' : 'Show bookkeeping tools') }}</button></section>
       <section v-if="page==='Settings'" class="panel"><h2>{{ t("Password & security") }}</h2><button class="secondary" @click="logout" :disabled="busy">{{ t("Lock workspace") }}</button><p>{{ t("Changing your password signs out every Solus browser session. Your accounting records remain intact.") }}</p><form @submit.prevent="changePassword" class="form-grid"><label>{{ t("Current password") }}<input :disabled="busy" v-model="password" type="password" autocomplete="current-password" required maxlength="256"></label><label>{{ t("New password") }}<input :disabled="busy" v-model="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>{{ t("Confirm new password") }}<input :disabled="busy" v-model="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><button :disabled="busy">{{ t("Change password & sign out") }}</button></form><p>{{ t("Login attempts are limited. Sessions expire after 30 minutes of inactivity or 8 hours, and authorize only the Solus API. Passwords are stored as salted, memory-hard hashes.") }}</p></section>
       <template v-if="book">
         <div v-if="page==='Overview'" class="home">

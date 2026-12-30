@@ -119,6 +119,15 @@ sides and kind follow from the chosen accounts, as in Sentinel's capture. Journa
 card dates, obligations, investments, reports and period closing sit under
 Advanced.
 
+A personal book hides Journal, Reports and Period controls; Settings > Bookkeeping
+tools brings them back, and business books always show them. Entries are listed by
+when they happened, so older history can be imported at any time.
+
+Sentinel's `habits` report (`services/solus/insights.py`) compares a month with
+the median of the complete months before it: per category, money received, spent
+and left, and names that repeat. A running month is compared up to the same day.
+It only counts; the advice on saving and investing is Sentinel's.
+
 CSV import accepts a simple format: `date, description, amount, account,
 category[, installments, first_installment, statement, currency, event_ref]`. A negative amount leaves
 `account`; a positive one arrives. The category is a spending or income

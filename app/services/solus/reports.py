@@ -58,14 +58,16 @@ async def events(db, user_id, book_id, *, before=None, limit=50, event_id=None, 
     if between:
         query = query.where(SolusEvent.occurred_on.between(*between))
     if before:
-        # Stable cursor uses persisted (created_at,id); dates are never user supplied cursors.
+        # Stable cursor uses the anchor's persisted order; dates are never user supplied cursors.
         anchor = await db.get(SolusEvent, before)
         if not anchor or anchor.book_id != book_id:
             raise SolusError("Event cursor not found.", 404)
         from sqlalchemy import or_, and_
-        query = query.where(or_(SolusEvent.created_at < anchor.created_at,
-                               and_(SolusEvent.created_at == anchor.created_at, SolusEvent.id < anchor.id)))
-    rows = (await db.execute(query.order_by(SolusEvent.created_at.desc(), SolusEvent.id.desc()).limit(min(limit, 100) + 1))).scalars().all()
+        query = query.where(or_(SolusEvent.occurred_on < anchor.occurred_on,
+            and_(SolusEvent.occurred_on == anchor.occurred_on, or_(SolusEvent.created_at < anchor.created_at,
+                and_(SolusEvent.created_at == anchor.created_at, SolusEvent.id < anchor.id)))))
+    # Newest by when it happened: importing old history must not bury recent money.
+    rows = (await db.execute(query.order_by(SolusEvent.occurred_on.desc(), SolusEvent.created_at.desc(), SolusEvent.id.desc()).limit(min(limit, 100) + 1))).scalars().all()
     selected = rows[:min(limit, 100)]
     ids = [e.id for e in selected]
     postings = (await db.execute(select(SolusPosting, SolusAccount).join(SolusAccount,

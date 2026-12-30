@@ -526,3 +526,45 @@ async def test_statement_membership_includes_printed_boundary_and_preserves_retr
     assert await run_financial_command(ctx,canonical)==saved
     with pytest.raises(ValueError,match="Idempotency"):
         await run_financial_command(ctx,{**canonical,"description":"changed"})
+
+
+async def test_older_history_imported_later_does_not_bury_recent_entries(ledger):
+    ctx, factory, book, ids = ledger
+    for day in ("2026-08-10", "2022-10-22", "2026-08-10", "2024-01-05"):
+        await run_financial_command(ctx, purchase(book, ids, occurred_on=day))
+    async with factory() as db:
+        seen, cursor = [], None
+        while True:
+            page = await reports.events(db, 1, book, limit=1, before=cursor)
+            seen += [(e["occurred_on"], e["id"]) for e in page["items"]]
+            cursor = page["next_cursor"]
+            if not cursor: break
+    assert [day for day, _ in seen] == ["2026-08-10", "2026-08-10", "2024-01-05", "2022-10-22"]
+    assert len({key for _, key in seen}) == 4
+
+
+async def test_habits_compare_a_running_month_with_the_same_days_before(ledger):
+    from app.services.solus.insights import habits
+    ctx, factory, book, ids = ledger
+    async def put(day, amount, text="Shoes", kind="expense", debit="Clothing", credit="Bank"):
+        return await run_financial_command(ctx, purchase(book, ids, occurred_on=day, description=text, kind=kind,
+            lines=[{"account_id": ids[debit], "side": "debit", "amount": amount}, {"account_id": ids[credit], "side": "credit", "amount": amount}]))
+    await put("2026-04-20", "9999.00")  # the month the record begins in is no baseline
+    for month in ("05", "06", "07"):
+        await put(f"2026-{month}-05", "100.00")
+        await put(f"2026-{month}-25", "400.00")
+        await put(f"2026-{month}-01", "1000.00", "Salary", "income", "Bank", "Earnings")
+    await put("2026-08-03", "250.00")
+    wrong = await put("2026-08-04", "5000.00")
+    await run_financial_command(ctx, {"operation": "reverse", "command_key": str(uuid4()), "book_id": book,
+        "event_id": wrong["event_id"], "occurred_on": "2026-08-04", "reason": "Mistake"})
+    async with factory() as db:
+        seen = await habits(db, 1, book, "2026-08", today=date(2026, 8, 10))
+        assert seen["compared_months"] == ["2026-05", "2026-06", "2026-07"]
+        clothing = seen["categories"][0]
+        assert (clothing["spent"], clothing["usual_month"], clothing["usual_by_this_day"], clothing["difference"]) == ("250.00", "500.00", "100.00", "150.00")
+        assert [(m["left"], m.get("running")) for m in seen["months"]] == [("500.00", None)] * 3 + [("-250.00", True)]
+        assert seen["months"][0]["received_from"] == {"Earnings": "1000.00"}
+        assert seen["repeated"][0]["purchases"] == 7 and seen["repeated"][0]["months"] == 4
+        with pytest.raises(ValueError, match="not started"):
+            await habits(db, 1, book, "2026-09", today=date(2026, 8, 10))
