@@ -143,7 +143,9 @@ async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_r
         assert folder == bits.projects.state / 'office' / 'acme' / 'widgets'
         assert spec.allow_network and spec.max_iterations == 200 and spec.timeout_s == 600 and spec.memory_mb == 2560
         if len(rounds) == 1:
-            assert 'Repository acme/widgets' in spec.task and not (folder / '.git').exists()
+            assert 'Repository acme/widgets' in spec.task
+            # Its git stands on the commit the job started from, so git diff shows exactly this job's change.
+            assert (folder / '.git' / 'HEAD').read_text().strip() == git(upstream, 'rev-parse', 'main').stdout.strip()
             (folder / 'app.py').write_text('print("hello, world")\n', encoding='utf-8')
             (folder / 'old.txt').unlink()
             (folder / 'tests').mkdir()
@@ -205,7 +207,8 @@ async def test_an_owner_repository_round_runs_in_the_office_and_opens_one_pull_r
 
     # A second round from another chat continues in place, on the same branch and pull request.
     first_head = job.head_commit
-    bits.client.script.extend([coding_call('code2', action='continue', job_id=job.id, goal='Add an exclamation mark',
+    bits.client.script.extend([coding_call('code2', action='continue', job_id=job.id, same_change=True,
+                                           goal='Add an exclamation mark',
                                            acceptance=['python -m pytest passes']), reply('Continuing.'), reply('Done.')])
     other = await bits.coordinator.create(1, CreateRoom(lead='optimus'))
     assert (await send(bits, other, message='Add an exclamation mark'))['status'] == 'succeeded'

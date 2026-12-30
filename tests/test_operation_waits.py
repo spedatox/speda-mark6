@@ -62,6 +62,27 @@ async def test_suspends_without_paid_polling_and_resumes_with_original_pair(memo
         assert (await db.scalars(select(OperationContinuation))).one().status == 'consumed'
 
 
+async def test_a_coding_turn_keeps_its_step_allowance_across_a_wait(memory, monkeypatch):
+    # Chat 2651: a phone call paused a coding turn and it came back with 30 steps instead of 150.
+    boundary, restore, resumed = OperationWaits.boundary, OperationWaits.restore, []
+
+    async def hands_on(self, context, *args):
+        context.extra['hands_on_steps'] = 150
+        await boundary(self, context, *args)
+
+    async def spy(self, context):
+        await restore(self, context)
+        resumed.append(context.extra.get('hands_on_steps'))
+    monkeypatch.setattr(OperationWaits, 'boundary', hands_on)
+    monkeypatch.setattr(OperationWaits, 'restore', spy)
+    bits, waits, run_id, _, _, event = await start_wait(memory, monkeypatch)
+    resumed.clear()
+    await waits.accept(event)
+    await waits.drain()
+    await bits.coordinator.live[run_id]
+    assert resumed == [150]
+
+
 async def test_immediate_completion_and_event_attach_only_once(memory, monkeypatch):
     bits, waits, run_id, _, submissions, event = await start_wait(memory, monkeypatch, immediate=True)
     await waits.accept(event)

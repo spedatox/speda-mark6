@@ -117,6 +117,8 @@ def carry(old, new):
             path = (relative / name).as_posix()
             if source.is_symlink():
                 continue
+            if name == ".git":
+                continue  # it describes the old line; true_git builds the new one
             if name in _EXCLUDED_DIRS:
                 destination = new / path
                 if not destination.exists() and not destination.is_symlink():
@@ -143,6 +145,14 @@ def carry(old, new):
                 pass
 
 
+def discard(path):
+    """Delete a folder, including git's read-only object files."""
+    def writable(function, target, _):
+        os.chmod(target, 0o700)
+        function(target)
+    shutil.rmtree(path, onerror=writable)
+
+
 def rebuild(folder, staging):
     """Put `staging` in place of `folder`, keeping the folder's local-only entries."""
     folder, staging = Path(folder), Path(staging)
@@ -150,10 +160,10 @@ def rebuild(folder, staging):
         carry(folder, staging)
         retired = folder.with_name(folder.name + ".retired")
         if retired.exists():
-            shutil.rmtree(retired)
+            discard(retired)
         folder.rename(retired)
         staging.rename(folder)
-        shutil.rmtree(retired)
+        discard(retired)
     else:
         folder.parent.mkdir(parents=True, exist_ok=True)
         staging.rename(folder)
@@ -175,6 +185,15 @@ def hand_to_cell(folder):
         os.chown(folder, CELL_UID, -1)
     except OSError:
         pass
+
+
+def points_at(git, commit):
+    """Whether the folder's own git still stands on `commit`. A link, a branch or a local commit does not count."""
+    head = git / "HEAD"
+    if git.is_symlink() or not git.is_dir() or head.is_symlink() or not head.is_file():
+        return False
+    with head.open("rb") as handle:
+        return handle.read(64).strip() == commit.encode()
 
 
 class CodingJobs:
@@ -242,11 +261,17 @@ class CodingJobs:
         view = await self._settle(job.id, status="open", detail="", room_id=context.room_id)
         return {**view, "next": "The folder is ready. Work in it with repo_work (job_id): read, edit, run, then diff and commit."}
 
-    async def proceed(self, context, job_id, instructions, acceptance, *, by="autobot"):
+    async def proceed(self, context, job_id, instructions, acceptance, *, by="autobot", same_change=False):
         """More work on the same job, from the folder as it stands: by Optimus himself or another Autobot round."""
         job = await self._owned(context.user_id, job_id)
         if job.status in ACTIVE:
             raise CoordinationError("coding_busy", "This job's current round has not finished yet.", 409)
+        await self.still_open(job)
+        if job.head_commit and context.triggered_by == "user" and not same_change:
+            raise CoordinationError("same_change", f"Job {job.id} is already published"
+                                    + (f" as {job.pr_url}" if job.pr_url else "") + f". Its goal: {job.goal[:600]}\n"
+                                    "If the new work belongs in that same change, repeat this call with same_change true. "
+                                    "If it is a different problem, open its own job with action start.", 409)
         if by == "self":
             return await self._take(context, job.id)
         limit = self.settings.optimus_office_max_rounds
@@ -255,9 +280,8 @@ class CodingJobs:
                                     "Tell the owner where it stands and ask before running more.", 429)
         task = (f"Continue coding job {job.id} on {job.repository}. The folder holds the work so far.\n"
                 f"Original goal: {job.goal[:3000]}\nNew instructions: {instructions}\n"
-                "First commit the folder to your local git as a new baseline (`git init -q` if needed, then "
-                "`git add -A && git commit -qm baseline --allow-empty`). Make the change, run the relevant checks and report what "
-                "you changed and verified. Do not push: Optimus reads your diff, checks it and commits it.")
+                "`git status` and `git diff` show everything this job has not published yet, earlier rounds included; do not commit. "
+                "Make the change, run the relevant checks and report what you changed and verified. Do not push: Optimus reads your diff, checks it and commits it.")
         return await self._round(context, job.id, task, acceptance)
 
     async def note(self, owner, repository, summary=None, notes=None):
@@ -295,7 +319,7 @@ class CodingJobs:
             for gate in (await db.execute(select(CodingGate).where(CodingGate.job_id.in_([j.id for j in jobs]))
                                           .order_by(CodingGate.created_at))).scalars() if jobs else ():
                 gates.setdefault(gate.job_id, {})[gate.kind] = {
-                    "commit": gate.commit[:12], "status": gate.status, **({"detail": gate.detail} if job_id else {})}
+                    **({} if gate.kind == "command" else {"commit": gate.commit[:12]}), "status": gate.status, **({"detail": gate.detail} if job_id else {})}
         return [{**self.view(job, tasks, full=bool(job_id), mine=job.repository in mine),
                  **({"gates": gates[job.id]} if job.id in gates else {})} for job in jobs]
 
@@ -411,6 +435,13 @@ class CodingJobs:
             busy = busy or await db.scalar(select(CodingJob.id).where(
                 CodingJob.user_id == job.user_id, CodingJob.repository == job.repository, CodingJob.id != job.id,
                 CodingJob.status.in_(["reviewing", "publishing"])).limit(1))
+            command = await db.scalar(select(CodingGate.job_id).join(CodingJob, CodingJob.id == CodingGate.job_id).where(
+                CodingJob.user_id == job.user_id, CodingJob.repository == job.repository,
+                CodingGate.kind == "command", CodingGate.status == "running").limit(1))
+        if command:
+            raise CoordinationError("command_running", f"A background command of job {command} is running in this folder. Its result "
+                                    "comes to the chat by itself. Read it so far with repo_work output, or end it with repo_work "
+                                    "stop.", 409)
         if busy:
             raise CoordinationError("office_busy", f"Job {busy} is using the {job.repository} folder; "
                                     "continue that job or wait for it to finish.", 409)
@@ -418,6 +449,9 @@ class CodingJobs:
     async def _prepare_or_explain(self, desk, job):
         try:
             await self._prepare(desk, job)
+            async with self.sessions() as db:
+                project = await db.get(Project, desk.project_id)
+            await self.true_git(job, Path(project.path))
         except (GitHubAccessError, CoordinationError, OSError) as exc:
             raise CoordinationError("office_folder", "Could not prepare the office folder: "
                                     + str(getattr(exc, "detail", exc))[:500]) from exc
@@ -796,11 +830,36 @@ class CodingJobs:
         failed += [r for r in workflows.get("workflow_runs", []) if not runs and r.get("conclusion") in _CI_FAILED
                    and r.get("name") not in known]
         if not failed:
-            return "passed", {"checks": sorted({str(r.get("name")) for r in runs})[:50]}
+            return "passed", {"checks": sorted({str(r.get("name")) for r in runs if r.get("conclusion") != "skipped"})[:50],
+                              "skipped": sorted({str(r.get("name")) for r in runs if r.get("conclusion") == "skipped"})[:20],
+                              "not_run": await self._not_run(job, workflows.get("workflow_runs", []))}
         return "failed", {"failed": [{"name": str(r.get("name"))[:200], "conclusion": r.get("conclusion"),
                                       "check_id": r.get("id"), "app": (r.get("app") or {}).get("slug"),
                                       "url": r.get("html_url") or r.get("details_url")} for r in failed][:20],
                           "passed": sum(1 for r in runs if r.get("conclusion") == "success")}
+
+    async def _not_run(self, job, ran):
+        """The repository's workflows that did not run on this commit: what a green result says nothing about."""
+        try:
+            listed, _ = await self.github.api.get(f"/repos/{job.repository}/actions/workflows", job.repository, params={"per_page": 100})
+        except GitHubAccessError:
+            return []
+        done = {r.get("workflow_id") for r in ran}
+        return sorted(f"{w.get('name')} ({w.get('path')})" for w in listed.get("workflows", [])
+                      if w.get("state") == "active" and w.get("id") not in done)[:20]
+
+    async def _changed_paths(self, job, commit):
+        code, out, _ = await self.github.mirrors.run(job.repository, [
+            "diff", "--no-renames", "--name-only", "-z", job.base_commit or _EMPTY_TREE, commit])
+        return [p.decode("utf-8", "replace") for p in out.split(b"\0") if p] if code == 0 else []
+
+    async def _pull_line(self, job):
+        pull = await self.pull(job)
+        if pull.get("merged"):
+            return "The pull request is already merged: do not ask the owner to merge it.\n"
+        if pull.get("state") == "closed":
+            return "The pull request was closed without a merge: do not ask the owner to merge it.\n"
+        return "The pull request is open and waits for the owner to merge it.\n" if pull else ""
 
     async def _ci_logs(self, job, failed):
         from app.skills.github import GitHubReadSkill
@@ -842,11 +901,17 @@ class CodingJobs:
         head = f"CI report: commit {gate.commit[:12]} of coding job {job.id} ({where}): "
         detail = gate.detail or {}
         if gate.status == "passed":
+            changed = await self._changed_paths(job, gate.commit)
             text = (head + f"green. Checks: {', '.join(detail.get('checks') or []) or 'all passed'}.\n"
-                    "Compare the job with its goal. If work remains, carry on with the same job. If it is complete, tell the "
+                    + (f"Skipped: {', '.join(detail['skipped'])}.\n" if detail.get("skipped") else "")
+                    + (f"Workflows that did not run on this commit: {', '.join(detail['not_run'])}.\n" if detail.get("not_run") else "")
+                    + (f"Changed files ({len(changed)}): {', '.join(changed[:20])}.\n" if changed else "")
+                    + "Green covers only what these checks build and test. If none of them covers the changed files, the change is "
+                    "unverified: say that instead of calling it fixed.\n" + await self._pull_line(job)
+                    + "Compare the job with its goal. If work remains, carry on with the same job. If it is complete, tell the "
                     "owner: " + _BRIEF)
         elif gate.status == "none":
-            text = head + "this repository runs no CI on it. If the job is complete, tell the owner: " + _BRIEF
+            text = head + "this repository runs no CI on it. " + (await self._pull_line(job)).replace("\n", " ") + "If the job is complete, tell the owner: " + _BRIEF
         elif gate.status == "failed":
             failed = detail.get("failed") or []
             streak = 0
@@ -960,6 +1025,24 @@ class CodingJobs:
         await self._watch_ci(job)
         return self.view(job, mine=mine)
 
+    async def pull(self, job):
+        """The job's pull request as GitHub has it now, or {} when there is none or it cannot be read."""
+        if not job.pr_number:
+            return {}
+        try:
+            found, _ = await self.github.api.get(f"/repos/{job.repository}/pulls/{job.pr_number}", job.repository)
+        except GitHubAccessError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    async def still_open(self, job):
+        """Refuse more work on a finished pull request: a commit pushed there would reach nobody."""
+        pull = await self.pull(job)
+        if pull.get("merged") or pull.get("state") == "closed":
+            raise CoordinationError("pull_request_finished", f"{job.pr_url} is already "
+                                    f"{'merged' if pull.get('merged') else 'closed without a merge'}. Open a new job with action start "
+                                    f"from the current {job.default_branch}; unpublished work in this folder is kept.", 409)
+
     async def _pull_request(self, job):
         api, owner = self.github.api, job.repository.split("/")[0]
         found, _ = await api.get(f"/repos/{job.repository}/pulls", job.repository,
@@ -994,10 +1077,15 @@ class CodingJobs:
                 CodingGate.kind == "review", CodingGate.reported.is_(False)))).scalars())
             watching = list((await db.execute(select(CodingGate.id).where(
                 CodingGate.kind == "ci", CodingGate.reported.is_(False)))).scalars())
+            commands = list((await db.execute(select(CodingGate.id).where(
+                CodingGate.kind == "command", CodingGate.reported.is_(False)))).scalars())
         if self.docker_present():
             await self.remove_cells("forge-cell-desk-")  # hands-on commands the old process left behind
         for gate_id in watching:
             self._follow(gate_id)
+        for gate_id in commands:
+            if gate_id not in self._driving:
+                self._launch(gate_id, None, self.bench.report_command(gate_id))
         office_tasks = {r.task_id for r in rounds}
         for row in rounds:
             if row.task_id in self._driving:
@@ -1075,7 +1163,7 @@ class CodingJobs:
             staging = folder.with_name(folder.name + ".next")
             for leftover in (staging, staging.with_name(staging.name + ".complete")):
                 if leftover.is_dir():
-                    await asyncio.to_thread(shutil.rmtree, leftover)
+                    await asyncio.to_thread(discard, leftover)
                 elif leftover.exists():
                     leftover.unlink()
             if restore or line:
@@ -1095,6 +1183,37 @@ class CodingJobs:
             row.notes = notes
         if restore:  # it is in the folder again; a later version must not be confused with this one
             await mirrors.run(job.repository, ["update-ref", "-d", f"refs/optimus/parked/{job.id}"])
+
+    async def true_git(self, job, folder):
+        """Make the folder's own git agree with what repo_work diff compares: HEAD is the job's published line.
+
+        Commands in the folder can do anything to its .git, so it is rebuilt whenever it no longer stands there.
+        A wrong history is worse than none: when it cannot be built, the old one is removed.
+        """
+        line, git = job.head_commit or job.base_commit, folder / ".git"
+        if not line or await asyncio.to_thread(points_at, git, line):
+            return
+        staging, retired = folder.with_name(folder.name + ".git-next"), folder.with_name(folder.name + ".git-old")
+        for leftover in (staging, retired):
+            if leftover.is_dir():
+                await asyncio.to_thread(discard, leftover)
+        try:
+            async with self.github.mirrors.lock(job.repository):
+                await self.github.mirrors.history(job.repository, line, staging / ".git",
+                                                  exclude=[*sorted(d + "/" for d in _EXCLUDED_DIRS - {".git"}), ".env", ".env.*",
+                                                           "!.env.example"])
+        except GitHubAccessError:
+            log.warning("office_git_failed", extra={"job_id": job.id}, exc_info=True)
+        if git.is_symlink() or git.is_file():
+            git.unlink()
+        elif git.is_dir():
+            git.rename(retired)
+            await asyncio.to_thread(discard, retired)
+        if points_at(staging / ".git", line):
+            (staging / ".git").rename(git)
+            await asyncio.to_thread(hand_to_cell, git)
+        if staging.is_dir():
+            await asyncio.to_thread(discard, staging)
 
     async def _parked(self, job, line):
         """This job's own unpublished work, kept when the folder went to another job, if it still fits its line."""
@@ -1146,11 +1265,13 @@ class CodingJobs:
     @staticmethod
     def _instructions(repository, commit, default, goal, mine):
         where = (f"Repository {repository} is empty: build the project from scratch in this folder." if not commit else
-                 f"Repository {repository}, commit {commit} (the tip of {default}), is in this folder without git history.")
+                 f"Repository {repository}, commit {commit} (the tip of {default}), is in this folder with its recent git history.")
         return (f"{where}\nGoal: {goal}\n"
-                "The folder keeps no history of its own. Before you change anything, record a local baseline so you can read your "
-                "own diff later: `git init -q` if there is no .git, `echo .forge/ >> .git/info/exclude` (a runtime folder that is not yours; leave .gitignore alone), then `git add -A && git commit -qm baseline --allow-empty`. "
-                "That history is only yours; the backend never uses it.\n"
+                + ("`git status` and `git diff` show your change against that commit. Do not commit or switch branches: the "
+                   "backend takes the files, not your git, and resets it. Leave .gitignore alone for .forge/, a runtime folder "
+                   "that is not yours.\n" if commit else
+                   "Before you change anything run `git init -q` and `echo .forge/ >> .git/info/exclude` (a runtime folder that is not "
+                   "yours), so you can read your own diff. That git is only yours; the backend never uses it.\n") +
                 "Read the root AGENTS.md and any closer AGENTS.md first when they exist. You have internet access for "
                 "package installs and documentation when the office allows it; never put secrets in files. "
                 "Install dependencies, make the change, run the relevant checks, and report what you changed, what you "

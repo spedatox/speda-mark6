@@ -339,8 +339,9 @@ class CodingJobSkill(Skill):
         "repository of your own and starts the app there. 'by' says who does the work: 'self' for a small job, where you "
         "edit, run and commit with repo_work in this turn, or 'autobot' for bigger work, which an Autobot does in the "
         'background for up to two hours while you steer it with legion_control; its report comes back to this chat. '
-        "'continue' gives more work on the same job, branch and pull request, or takes the folder back into your own hands "
-        "(by self). An Autobot never publishes: you check its diff and commit it with repo_work. 'review' asks a separate "
+        "'continue' gives more work on the same change, branch and pull request, or takes the folder back into your own hands "
+        "(by self). A different problem always gets its own 'start', even on the same repository. "
+        "An Autobot never publishes: you check its diff and commit it with repo_work. 'review' asks a separate "
         "worker for a second opinion on the unpublished change. 'status' reports jobs, second opinions and CI; 'office' lists "
         "your desks; 'note' keeps a desk's summary and how to set it up and check it. "
         'Do not use it for read-only questions (repo_read, gh_read) or the live server (Orion). '
@@ -358,6 +359,7 @@ class CodingJobSkill(Skill):
         'acceptance': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 500}, 'minItems': 1, 'maxItems': 20,
                        'description': 'Checks that prove it works, for example the exact test or build command that must pass.'},
         'job_id': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
+        'same_change': {'type': 'boolean', 'description': 'continue: true when the new work belongs in the pull request this job already published.'},
         'summary': {'type': 'string', 'maxLength': 600, 'description': 'note: what the project is, in a sentence or two.'},
         'notes': {'type': 'object', 'additionalProperties': {'type': 'string', 'maxLength': 1500},
                   'description': 'note: named notes such as stack, setup, check, next; an empty value removes one.'},
@@ -400,7 +402,8 @@ class CodingJobSkill(Skill):
             elif action == 'new':
                 result = await jobs.create(context, args['name'], args.get('description', ''), args['goal'], args['acceptance'], by=args['by'])
             else:
-                result = await jobs.proceed(context, args['job_id'], args.get('goal', ''), args.get('acceptance') or [], by=args['by'])
+                result = await jobs.proceed(context, args['job_id'], args.get('goal', ''), args.get('acceptance') or [], by=args['by'],
+                                            same_change=args.get('same_change', False))
             return json.dumps({'status': 'ok', **result}, ensure_ascii=False)
         except CoordinationError as exc:
             return json.dumps({'status': 'error', 'code': exc.code, 'detail': str(getattr(exc, 'detail', None) or exc)})

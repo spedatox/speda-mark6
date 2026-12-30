@@ -14,15 +14,18 @@ class RepoWorkSkill(Skill):
     description = (
         "Your own hands in a coding job's folder: 'read' a file or folder, 'edit' an exact piece of a file, 'write' a whole "
         "file, 'run' a shell command, 'diff' everything that is not published yet, and 'commit' it. "
+        "A build or test suite that may take minutes runs with background true: it gets up to an hour, its result comes to this "
+        "chat by itself, 'output' shows it so far and 'stop' ends it. "
         'Use it to do small jobs yourself (open one with coding_job start, by self) and to check and finish what an Autobot '
         'left. Commands run in a fresh container on the folder, as an ordinary user with internet and no credentials: files, '
         'virtualenvs and node_modules stay, background processes and system packages do not, so start and test a server in one '
-        'command. Search with rg and run the project\'s own tests, type checks and builds there; git history is in repo_read. '
+        'command. Search with rg and run the project\'s own tests, type checks and builds there. git status and git diff there compare '
+        'with the job\'s last published commit; local commits, branches and resets of its history do not last. '
         "'commit' records the change with your message and pushes it: to the job's branch and its pull request on the owner's "
-        'repositories, to the default branch on your own. It refuses a version whose diff you have not been shown. '
+        'repositories, to the default branch on your own. It refuses a version whose diff you have not been shown, and one that undoes work the job already published unless undo_published is true. '
         'It never force-pushes. It does not reach the live server (Orion does) or folders an Autobot is working in.')
     input_schema = {'type': 'object', 'properties': {
-        'action': {'type': 'string', 'enum': ['read', 'edit', 'write', 'run', 'diff', 'commit']},
+        'action': {'type': 'string', 'enum': ['read', 'edit', 'write', 'run', 'output', 'stop', 'diff', 'commit']},
         'job_id': {'type': 'string', 'pattern': '^[a-f0-9]{32}$'},
         'path': {'type': 'string', 'maxLength': 500, 'description': 'read, edit, write: relative to the repository folder; empty reads the top folder.'},
         'offset': {'type': 'integer', 'minimum': 1, 'description': 'read: first line.'},
@@ -32,11 +35,13 @@ class RepoWorkSkill(Skill):
         'replace_all': {'type': 'boolean', 'description': 'edit: replace every occurrence.'},
         'content': {'type': 'string', 'maxLength': 400000, 'description': 'write: the whole file.'},
         'command': {'type': 'string', 'minLength': 1, 'maxLength': 16000, 'description': 'run: a POSIX shell command.'},
-        'timeout': {'type': 'integer', 'minimum': 1, 'maximum': 600, 'description': 'run: seconds, 120 when omitted.'},
+        'timeout': {'type': 'integer', 'minimum': 1, 'maximum': 7200, 'description': 'run: seconds. Omitted: 120, or the full limit in the background. At most 600 unless in the background.'},
+        'background': {'type': 'boolean', 'description': 'run: true for a long build or test suite; the turn does not wait for it.'},
         'paths': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 500}, 'maxItems': 50,
                   'description': 'diff: only these files or folders. Omitted, a large diff continues with what you have not seen.'},
         'message': {'type': 'string', 'minLength': 8, 'maxLength': 8000,
                     'description': 'commit: a short subject line, a blank line, then what changed and why.'},
+        'undo_published': {'type': 'boolean', 'description': 'commit: true only when undoing work this job already published is the point.'},
     }, 'required': ['action', 'job_id'], 'additionalProperties': False}
 
     def available(self, context):
@@ -68,12 +73,18 @@ class RepoWorkSkill(Skill):
                 result = await bench.edit(context, job, args['path'], args['old_text'], args['new_text'], args.get('replace_all', False))
             elif action == 'write':
                 result = await bench.write(context, job, args['path'], args['content'])
+            elif action == 'run' and args.get('background'):
+                result = await bench.start_command(context, job, args['command'], args.get('timeout'))
+            elif action == 'output':
+                result = await bench.output(context, job)
+            elif action == 'stop':
+                result = await bench.stop(context, job)
             elif action == 'run':
                 result = await bench.run(context, job, args['command'], args.get('timeout', 120))
             elif action == 'diff':
                 result = await bench.diff(context, job, args.get('paths') or ())
             else:
-                result = await bench.commit(context, job, args['message'])
+                result = await bench.commit(context, job, args['message'], args.get('undo_published', False))
             return json.dumps({'status': 'ok', **result}, ensure_ascii=False)
         except (CoordinationError, GitHubAccessError) as exc:
             return json.dumps({'status': 'error', 'code': exc.code, 'detail': str(getattr(exc, 'detail', None) or exc)}, ensure_ascii=False)

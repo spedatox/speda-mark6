@@ -59,6 +59,7 @@ class OperationWaits:
             produced_files=context.extra.get('produced_files', []), display_tools=context.extra.get('display_tools', []),
             partial_text=context.extra.get('operation_partial_text', ''), model=context.model,
             material_findings=context.extra.get('material_findings', []),
+            hands_on_steps=context.extra.get('hands_on_steps'),
             policy=context.effective_policy.receipt() if context.effective_policy else None,
             persona=context.persona_snapshot, authority_revision=None)
         async with write_session(self.sessions) as db:
@@ -326,6 +327,8 @@ class OperationWaits:
                 tool_order=list(saved.get('tool_order', ())), produced_files=saved['produced_files'],
                 display_tools=saved['display_tools'], operation_partial_text=saved['partial_text'],
                 material_findings=saved.get('material_findings', []))
+            if saved.get('hands_on_steps'):  # a coding turn keeps its step allowance across a wait
+                context.extra['hands_on_steps'] = saved['hands_on_steps']
             if self.c.orchestrator._registry.list_tools(context) != saved['schemas']:
                 raise ProviderError('resume_schema_changed', 'Tool authority or schemas changed; continuation is held')
             boundary.status = 'running'

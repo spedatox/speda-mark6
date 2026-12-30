@@ -385,6 +385,35 @@ class RepoMirrors:
         staging.rename(target)
         target.with_name(target.name + '.complete').touch()
 
+    async def history(self, repository, commit, git_dir, *, exclude=(), depth=50):
+        """Build a `.git` at `git_dir` whose HEAD and index are `commit`, with its recent history.
+
+        `git_dir` is a new path the caller owns: git only runs there, never in a folder a worker controlled.
+        """
+        git_dir = Path(git_dir)
+        git_dir.parent.mkdir(parents=True, exist_ok=True)
+
+        async def git(*args, **options):
+            code, out, err = await self.run(repository, ['--git-dir', str(git_dir), *args], timeout=300, **options)
+            if code != 0:
+                raise GitHubAccessError('git', 'Could not prepare the folder\'s history: ' + err.strip()[-300:])
+            return out
+
+        await git('init', '--quiet')
+        for key, value in (('core.bare', 'false'), ('core.autocrlf', 'false')):
+            await git('config', key, value)
+        await git('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', f'--depth={depth}',
+                  self.path(repository).resolve().as_uri(), commit)
+        await git('update-ref', '--no-deref', 'HEAD', commit)
+        await git('read-tree', commit)
+        # Links and submodules are left out of an exported folder; they are not deletions.
+        absent = [p for p, (mode, _) in (await self.entries(repository, commit)).items() if mode in ('120000', '160000')]
+        if absent:
+            await git('--work-tree', str(git_dir.parent), 'update-index', '--skip-worktree', '-z', '--stdin',
+                      cwd=str(git_dir.parent), input=b''.join(p.encode('utf-8', 'surrogateescape') + b'\0' for p in absent))
+        (git_dir / 'info').mkdir(exist_ok=True)
+        (git_dir / 'info' / 'exclude').write_text(''.join(f'{p}\n' for p in exclude), encoding='utf-8')
+
     async def commit_folder(self, repository, parent, folder, *, message, name, email, include, anchor):
         """Commit `folder` on top of `parent` without running git inside it.
 

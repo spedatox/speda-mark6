@@ -170,6 +170,7 @@ class Settings(BaseSettings):
     optimus_office_cell_pids: int = Field(default=1024, ge=128, le=32768, description='Process limit of an office worker Cell; parallel builds and browsers start hundreds.')
     optimus_hands_minutes: int = Field(default=60, ge=5, le=360, description='How long a chat turn may continue after each of Optimus\'s own hands-on coding steps; ordinary turns keep the normal limit.')
     optimus_hands_steps: int = Field(default=150, ge=30, le=500, description='Tool steps a turn may take once Optimus works hands-on in a repository folder.')
+    optimus_background_minutes: int = Field(default=60, ge=1, le=120, description='Longest background command Optimus may run in a repository folder.')
     optimus_review_minutes: int = Field(default=20, ge=2, le=120, description='Wall-clock limit of one second opinion.')
     optimus_ci_watch_enabled: bool = Field(default=True, description='After publishing, wait for CI on that commit and give Optimus the result, with the failing logs.')
     optimus_ci_watch_minutes: int = Field(default=90, ge=5, le=720, description='How long to wait for CI on one commit before telling Optimus it is still unfinished.')
