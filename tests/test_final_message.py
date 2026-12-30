@@ -82,3 +82,31 @@ async def test_a_push_carries_the_answer_and_the_chat_keeps_the_notes(memory):
     async with memory.sessions() as db:
         saved = (await db.scalars(select(Message).where(Message.role == 'assistant'))).all()[-1]
     assert saved.content[0]['text'] == 'Let me check first.Homework is due tomorrow.'
+
+
+async def test_a_reply_that_continues_its_own_chat_is_saved_once(memory, monkeypatch):
+    from app.models.coordination import Room, RoomEvent
+    from app.services import open_loops
+    bits = await setup(memory, [])
+    bits.coordinator.open_loops = open_loops.OpenLoops(memory.sessions, bits.client)
+    here, other = [await bits.coordinator.create(1, CreateRoom(lead='speda')) for _ in range(2)]
+    async with memory.sessions() as db:
+        home, away = [(await db.get(Room, room['id'])).session_id for room in (here, other)]
+    monkeypatch.setattr(open_loops, 'thread_candidates', lambda context: [
+        {'session_id': sid, 'about': 'CI', 'agent': 'speda'} for sid in (home, away)])
+
+    async def saved(thread, key):
+        bits.client.script = [reply(f'[[thread:{thread}]] {key} is green.')]
+        run = await bits.coordinator.start(1, here['id'], RoomInput(input_id=key, message='report'),
+                                           origin='n8n', trigger_payload={'job': 'x'})
+        await bits.coordinator.live[run['run_id']]
+        async with memory.sessions() as db:
+            rows = [m.session_id for m in await db.scalars(select(Message).where(Message.role == 'assistant'))
+                    if m.content[0]['text'] == f'{key} is green.']
+            events = [e.room_id for e in await db.scalars(select(RoomEvent).where(RoomEvent.kind == 'message'))
+                      if e.payload['text'] == f'{key} is green.']
+        return rows, events
+    assert await saved(home, 'first') == ([home], [here['id']])
+    rows, events = await saved(away, 'second')  # another conversation still gets its copy
+    assert sorted(rows) == sorted([home, away]) and sorted(events) == sorted([here['id'], other['id']])
+    await bits.coordinator.shutdown()

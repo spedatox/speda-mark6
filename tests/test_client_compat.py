@@ -539,6 +539,12 @@ async def test_client_attachments_native_images_and_evidence_separation(memory):
     content = bits.client.calls[0]['messages'][0]['content']
     assert any(b['type'] == 'image' for b in content)
     assert 'Quoted claim' in json.dumps(content)
+    # The live stream names what was shared but never echoes the contents back to the sender.
+    lines = [line async for line in adapter.stream(1, result['request_id'], structured=True)]
+    sent = [json.loads(line[6:]) for line in lines if line.startswith('data: ') and '"user_message"' in line]
+    assert len(sent) == 1 and not any('base64' in line or 'Quoted claim' in line for line in lines)
+    shared = json.dumps(sent[0])
+    assert 'source.txt' in shared and 'sha256' in shared
     messages = await adapter.messages(1, result['session_id'])
     assert messages[0]['content'] == 'Read these sources'
     assert messages[0]['images'][0].startswith('data:image/png;base64,')

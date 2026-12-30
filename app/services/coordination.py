@@ -1193,12 +1193,14 @@ class Coordinator:
                 # Alive delivery: a notice that continues a conversation is also posted there.
                 if getattr(self, "open_loops", None):
                     revision = context.persona_snapshot["revision"]
-                    if thread:
+                    if thread == room.session_id:
+                        pass  # it continues the chat it is already in, where the reply itself is saved below
+                    elif thread:
                         await self.open_loops.post_into_session(self, db, run.user_id, thread, answer,
                                                                 step.agent_id, step.id, revision)
                     elif trigger.get("inbox") is True and is_attention_watch(trigger):
                         await self.open_loops.post_into_loops(self, db, run.user_id, trigger, answer,
-                                                              step.agent_id, step.id, revision)
+                                                              step.agent_id, step.id, revision, home=room.session_id)
             current.result, current.status = text, "succeeded"
             if not text and step.operation_id == "owner" and is_attention_watch(trigger):
                 await self.persist_memory(db, context)

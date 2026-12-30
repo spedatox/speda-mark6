@@ -297,8 +297,10 @@ class OpenLoops:
                                 "profile_revision": revision, "origin": origin})
         return room.id
 
-    async def post_into_loops(self, coordinator, db, owner, trigger, text, agent_id, step_id, revision):
-        """Post an inbox notice into the conversation(s) where its open loop was discussed."""
+    async def post_into_loops(self, coordinator, db, owner, trigger, text, agent_id, step_id, revision,
+                              home=None):
+        """Post an inbox notice into the conversation(s) where its open loop was discussed.
+        `home` is the chat the run itself replies in; it needs no second copy."""
         sessions = []
         for m in (trigger.get("event_data") or {}).get("messages", []):
             loop = m.get("open_loop") if isinstance(m, dict) else None
@@ -308,7 +310,7 @@ class OpenLoops:
             if type(hint) is int and hint not in sessions:
                 sessions.append(hint)
         posted = []
-        for session_id in sessions[:2]:
+        for session_id in [s for s in sessions if s != home][:2]:
             room_id = await self.post_into_session(coordinator, db, owner, session_id, text, agent_id, step_id,
                                                    revision, origin="inbox")
             if room_id:

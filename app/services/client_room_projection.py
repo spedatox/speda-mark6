@@ -6,9 +6,15 @@ Private consultations are deliberately excluded from the public transcript.
 
 
 def event_view(event):
+    payload = event.payload
+    if payload.get("attachments"):
+        # The sender already has its photos and documents. Echoing their contents made one stream line
+        # of many megabytes, which a phone refuses; the stored event keeps them for the model.
+        payload = {**payload, "attachments": [{k: v for k, v in item.items() if k not in {"image", "text"}}
+                                              for item in payload["attachments"]]}
     return {"schema_version": 1, "room_id": event.room_id, "sequence": event.sequence,
         "run_id": event.run_id, "step_id": event.step_id, "speaker": event.speaker,
-        "kind": event.kind, "payload": event.payload,
+        "kind": event.kind, "payload": payload,
         "created_at": event.created_at.isoformat() + "Z"}
 
 
