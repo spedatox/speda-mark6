@@ -44,6 +44,13 @@ def evidence_scope(row, sources):
             "interval_conflict": conflict}
 
 
+def record_scope(row, sources, *, retired):
+    result = evidence_scope(row, sources)
+    if retired:
+        result.update(historical=True, eligible_for_context=False, superseded_evidence=True)
+    return result
+
+
 def projection_source_allowed(row, source):
     # A successfully parsed legacy state is a governed typed record. Its raw
     # markdown was excluded precisely to prevent a second, competing state view.
@@ -71,12 +78,9 @@ class Catalogue:
             return {'source_id': row.id, 'content_hash': row.content_hash}
 
     async def scope(self, db, user_id, row, sources):
-        result = evidence_scope(row, sources)
         retired = await db.scalar(select(IaconSourceRetirement.source_id).where(
             IaconSourceRetirement.user_id == user_id, IaconSourceRetirement.source_id.in_(sources)).limit(1))
-        if retired is not None:
-            result.update(historical=True, eligible_for_context=False, superseded_evidence=True)
-        return result
+        return record_scope(row, sources, retired=retired is not None)
 
     async def apply(self, user_id, command: Command, *, actor="owner", db=None):
         if db is None:

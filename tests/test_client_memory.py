@@ -4,7 +4,7 @@ from httpx import AsyncClient, ASGITransport
 from sqlalchemy import select, func
 from app.config import settings
 from app.main import create_app
-from app.models.iacon import IaconRecord, IaconRevision, IaconFollowup
+from app.models.iacon import IaconRecord, IaconRevision, IaconFollowup, IaconSourceRetirement
 from app.models.memory_serving import MemoryChange
 from app.profiles.registry import ProfileRegistry
 from app.schemas.iacon import Command
@@ -169,3 +169,45 @@ async def test_corrected_import_does_not_leak_obsolete_prepared_text(memory):
     old = await runtime.lookup(memory.context("OBSOLETE_OFFICE"), "OBSOLETE_OFFICE", source_ids=[original.id])
     assert "OBSOLETE_OFFICE" in packet_json(old)
     assert "historical; not evidence of current status" in packet_json(old)
+
+
+async def test_listing_matches_single_views_without_per_record_queries(memory):
+    from sqlalchemy import event
+    catalogue = Catalogue(memory.store)
+    editor = ClientMemory(catalogue)
+
+    async def add(n):
+        await editor.commit(1, f"/memories/life/{n}.md", f"Note {n}", None)
+
+    async def listing():
+        statements = []
+        def count(conn, cursor, statement, *_):
+            statements.append(statement)
+        async with memory.sessions() as db:
+            engine = db.get_bind()
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            return await editor.files(1), len(statements)
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+
+    for n in range(3):
+        await add(n)
+    _, few = await listing()
+    for n in range(3, 15):
+        await add(n)
+    # One record with withdrawn evidence and one with retired evidence.
+    async with memory.sessions() as db, db.begin():
+        rows = (await db.execute(select(IaconRecord).order_by(IaconRecord.id))).scalars().all()
+        withdrawn, superseded = rows[0], rows[1]
+        (await db.get(MemoryChange, withdrawn.evidence[0]["source_id"])).revoked = True
+        db.add(IaconSourceRetirement(user_id=1, source_id=superseded.evidence[0]["source_id"],
+                                     record_id=superseded.id, version=1))
+    files, many = await listing()
+    assert len(files) == 15 and many == few
+    async with memory.sessions() as db:
+        for view in files:
+            assert view == await editor._view(db, 1, await db.get(IaconRecord, view["record_id"]))
+    by_id = {f["record_id"]: f for f in files}
+    assert not by_id[withdrawn.id]["editable"] and not by_id[superseded.id]["editable"]
+    assert by_id[superseded.id]["evidence_scope"]["superseded_evidence"]

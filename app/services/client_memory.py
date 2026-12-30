@@ -4,11 +4,11 @@ from pathlib import PurePosixPath
 from uuid import uuid4
 from sqlalchemy import select
 from app.models.client_memory import ClientMemoryPath
-from app.models.iacon import IaconRecord, IaconRevision, IaconLink
+from app.models.iacon import IaconRecord, IaconRevision, IaconLink, IaconSourceRetirement
 from app.models.memory_serving import MemoryChange
 from app.schemas.iacon import Command
 from app.services.coordination_budget import CoordinationError, insert_for
-from app.services.iacon_catalogue import Conflict, evidence_scope
+from app.services.iacon_catalogue import Conflict, evidence_scope, record_scope
 from app.services.memory_store import capture_source
 
 
@@ -55,12 +55,16 @@ class ClientMemory:
     async def _view(self, db, owner, record, binding=None):
         binding = binding or await self._bind(db, owner, record)
         sources = await self._sources(db, owner, record)
-        scope = await self.catalogue.scope(db, owner, record, sources)
+        return self._present(record, binding.path, sources,
+                             await self.catalogue.scope(db, owner, record, sources))
+
+    @staticmethod
+    def _present(record, path, sources, scope):
         active = len(sources) == len({e["source_id"] for e in record.evidence})
         # Imported state/ledger projections remain visible, never another state writer.
         editable = active and scope["eligible_for_context"] and not any(
             s.provenance.get("historical", False) for s in sources.values())
-        return {"path": binding.path, "content": content(record),
+        return {"path": path, "content": content(record),
                 "display_title": None if record.title.startswith("/memories/") else record.title,
                 "updated_at": record.updated_at.isoformat(), "editable": editable,
                 "record_id": record.id, "kind": record.kind, "version": record.version,
@@ -72,11 +76,29 @@ class ClientMemory:
                 IaconRecord.status == "accepted").order_by(IaconRecord.id).limit(10001))).scalars().all()
             if len(records) > 10000:
                 raise CoordinationError("editor_limit", "Use the paginated Iacon catalogue for this collection", 413)
+            records = [r for r in records if not (
+                r.kind == "document" and any(p.startswith(".") for p in r.title.split("/")))]
+            # Load the whole listing's paths and evidence in a few queries. Per-record
+            # queries held the event loop for over a minute on a full catalogue.
+            paths = dict((await db.execute(select(ClientMemoryPath.record_id, ClientMemoryPath.path)
+                .where(ClientMemoryPath.user_id == owner))).tuples().all())
+            ids = sorted({e["source_id"] for r in records for e in r.evidence})
+            sources, retired = {}, set()
+            for start in range(0, len(ids), 5000):
+                chunk = ids[start:start + 5000]
+                sources.update({s.id: s for s in await db.execute(select(MemoryChange.id,
+                    MemoryChange.provenance, MemoryChange.source_role).where(
+                    MemoryChange.user_id == owner, MemoryChange.id.in_(chunk),
+                    MemoryChange.revoked.is_(False)))})
+                retired.update(await db.scalars(select(IaconSourceRetirement.source_id).where(
+                    IaconSourceRetirement.user_id == owner, IaconSourceRetirement.source_id.in_(chunk))))
             result = []
             for record in records:
-                if record.kind == "document" and any(p.startswith(".") for p in record.title.split("/")):
-                    continue
-                result.append(await self._view(db, owner, record))
+                path = paths.get(record.id) or (await self._bind(db, owner, record)).path
+                own = {e["source_id"]: sources[e["source_id"]] for e in record.evidence
+                       if e["source_id"] in sources}
+                result.append(self._present(record, path, own,
+                    record_scope(record, own, retired=not retired.isdisjoint(own))))
             return sorted(result, key=lambda r: r["path"])
 
     async def _resolve(self, db, owner, path):
