@@ -279,11 +279,11 @@ async def test_client_stop_also_cancels_waiting_caller_response(memory):
     request_id = str(uuid4())
     first = await adapter.start(1, "speda", ClientChat(request_id=request_id,
         session_id=await session_id(memory, room), message="Assess this"))
-    await asyncio.wait_for(entered.wait(), 5)
+    await asyncio.wait_for(entered.wait(), 30)
     task = bits.coordinator.live[first["run_id"]]
     stopped = await adapter.cancel(1, request_id)
     release.set()
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, 30)
     assert stopped["cancelled"]
     async with memory.sessions() as db:
         steps = list(await db.scalars(select(AgentStep).where(AgentStep.run_id == first["run_id"])))

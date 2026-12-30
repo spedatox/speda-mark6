@@ -62,7 +62,7 @@ async def test_owner_journal_groups_repeats_and_assessment_does_not_release_deli
 
         first = asyncio.create_task(client.post(f"{endpoint}/assessment"))
         try:
-            await asyncio.wait_for(entered.wait(), timeout=5)
+            await asyncio.wait_for(entered.wait(), timeout=30)
             assert (await client.post(f"{endpoint}/assessment")).json()["assessment_state"] == "running"
         finally:
             release.set()

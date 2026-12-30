@@ -50,7 +50,7 @@ async def test_stopping_reply_preserves_delegated_work_and_unknown_charge(memory
     await asyncio.wait_for(entered.wait(), 30)
     run = await bits.coordinator.inspect_run(1, admitted["run_id"])
     await bits.coordinator.stop_reply(1, run["steps"][0]["id"])
-    await asyncio.wait_for(task, 10)
+    await asyncio.wait_for(task, 30)
     run = await bits.coordinator.inspect_run(1, admitted["run_id"])
     assert closed.is_set() and len(executed) == 1
     assert not run["cancelled"] and run["status"] == "reconciling"

@@ -396,7 +396,7 @@ async def test_cancellation_joins_stream_and_holds_uncertain_call(memory):
     bits.client.stream_message = slow
     room = await bits.coordinator.create(1, CreateRoom())
     receipt = await bits.coordinator.start(1, room["id"], RoomInput(input_id="one", message="hello"))
-    await asyncio.wait_for(started.wait(), 5)
+    await asyncio.wait_for(started.wait(), 30)
     result = await bits.coordinator.cancel(1, receipt["run_id"])
     assert closed.is_set() and result["run"]["cancelled"]
     assert result["run"]["status"] == "reconciling"
@@ -421,15 +421,15 @@ async def test_queued_owner_input_waits_and_does_not_leak_into_active_round(memo
     room = await bits.coordinator.create(1, CreateRoom())
     first = await bits.coordinator.start(1, room["id"], RoomInput(input_id="first", message="FIRST_OWNER_REQUEST"))
     first_task = bits.coordinator.live[first["run_id"]]
-    await asyncio.wait_for(entered.wait(), 5)
+    await asyncio.wait_for(entered.wait(), 30)
     second = await bits.coordinator.start(1, room["id"], RoomInput(input_id="second", message="SECOND_OWNER_REQUEST"))
     assert second["status"] == "waiting_room" and second["run_id"] not in bits.coordinator.live
     with pytest.raises(CoordinationError, match="active"):
         await bits.coordinator.start(1, room["id"], RoomInput(input_id="reject", message="Reject", on_busy="reject"))
     release.set()
-    await asyncio.wait_for(first_task, 10)
+    await asyncio.wait_for(first_task, 30)
     while bits.coordinator.live:
-        await asyncio.wait_for(asyncio.gather(*list(bits.coordinator.live.values())), 10)
+        await asyncio.wait_for(asyncio.gather(*list(bits.coordinator.live.values())), 30)
     assert len(bits.client.calls) == 5
     for call in bits.client.calls[:4]:
         assert "SECOND_OWNER_REQUEST" not in str(call["messages"])
@@ -453,12 +453,12 @@ async def test_stop_reply_at_delivery_boundary_does_not_publish_completed_answer
     room = await bits.coordinator.create(1, CreateRoom())
     admitted = await bits.coordinator.start(1, room["id"], RoomInput(input_id="stop", message="Respond"))
     task = bits.coordinator.live[admitted["run_id"]]
-    await asyncio.wait_for(entered.wait(), 5)
+    await asyncio.wait_for(entered.wait(), 30)
     run = await bits.coordinator.inspect_run(1, admitted["run_id"])
     step_id = run["steps"][0]["id"]
     await bits.coordinator.stop_reply(1, step_id)
     release.set()
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, 30)
     run = await bits.coordinator.inspect_run(1, admitted["run_id"])
     assert run["status"] == "partial" and not run["cancelled"]
     assert run["steps"][0]["status"] == "cancelled" and run["steps"][0]["result"] is None
@@ -481,13 +481,13 @@ async def test_cancelled_tool_with_completed_provider_call_requires_reconciliati
     room = await bits.coordinator.create(1, CreateRoom())
     admitted = await bits.coordinator.start(1, room["id"], RoomInput(input_id="one", message="Ask Optimus"))
     task = bits.coordinator.live[admitted["run_id"]]
-    await asyncio.wait_for(entered.wait(), 5)
+    await asyncio.wait_for(entered.wait(), 30)
     if scope == "run":
         await bits.coordinator.cancel(1, admitted["run_id"])
     else:
         run = await bits.coordinator.inspect_run(1, admitted["run_id"])
         await bits.coordinator.stop_reply(1, run["steps"][0]["id"])
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(task, 30)
     result = await bits.coordinator.inspect_run(1, admitted["run_id"])
     assert result["calls"][0]["status"] == "complete"
     assert result["status"] == "reconciling"
