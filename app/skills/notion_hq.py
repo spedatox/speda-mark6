@@ -5,6 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from app.services.notion_hq import DATABASES, NotionHQError, normalize_code
+from app.services.room_attachments import Attachments
 from app.skills.base import Skill
 
 # Notion is an app-scoped credential connected by the owner (see NotionMCPClient.allowed_users).
@@ -26,13 +27,41 @@ CREATE_DEFAULTS = {"left_for_you": {"Status": "Unread"}, "open_loops": {"Status"
                    "inbox": {"Status": "Unsorted"}, "lectures": {"State": "Cleaned"},
                    "observations": {"Status": "Active"}}
 
+# Notion-flavored Markdown v2 and the visuals note_visuals draws. The full guide rides on hq_create only.
+_SYNTAX = (
+    "Notion Markdown; blank line between blocks, no indentation inside tags, every tag closed. Colours: gray, brown, "
+    "orange, yellow, green, blue, purple, pink, red, each also as blue_bg.\n"
+    "Text: <span color=\"red\">word</span>, <b>, inline math $x^2$; amounts without dollar signs. "
+    "<table-of-contents color=\"gray\" />. Block equations between lines holding only $$.\n"
+    "<callout icon=\"💡\" color=\"yellow_bg\">\nText\n</callout>\n"
+    "<toggle heading=\"h3\">\nTitle\n\nHidden content of any kind\n</toggle> (heading is optional)\n"
+    "<tabs>\n<tab icon=\"📉\">\nTab title\n\nContent\n</tab>\n</tabs>\n"
+    "<columns>\n<column>\nContent\n</column>\n<column>\nContent\n</column>\n</columns>\n"
+    "<table fit-page-width=\"true\" header-row=\"true\">\n<tr color=\"gray_bg\">\n<td>Account</td>\n<td>Debit</td>\n</tr>\n"
+    "<tr>\n<td>Cash</td>\n<td color=\"blue_bg\">500</td>\n</tr>\n</table>\n"
+    "Diagrams: ```mermaid fences (graph TD, sequenceDiagram, timeline, mindmap), node labels in quotes.\n"
+    "Charts: a ```chart fence holding JSON is drawn and placed right there, also inside toggles, tabs and columns: "
+    '{"type":"line|bar|stacked|flow","title":"...","caption":"the takeaway","y_label":"optional","x":["2025","2026"],'
+    '"series":[{"name":"Interest","values":[1200,900]}],"reference":{"label":"Face value","value":1000}}. '
+    "Up to 4 series; flow is one series of money in (+) and out (-).\n"
+    "Interactive tools: an ```explore fence holding JSON becomes sliders with live results and a graph: "
+    '{"title":"...","caption":"what to try","inputs":[{"id":"rate","label":"Market rate","unit":"%","min":1,"max":15,'
+    '"step":0.5,"value":8}],"outputs":[{"id":"pv","label":"Present value","formula":"1000/(1+rate/100)**5"}],'
+    '"plot":{"input":"rate","output":"pv"}}. Formulas use input ids and earlier output ids, + - * / **, '
+    "min, max, abs, sqrt, log, exp, round, and 'a if x > y else b'.\n"
+    "Never write other HTML, scripts or image links of your own."
+)
+_SYNTAX_SHORT = "Same Notion Markdown, ```chart and ```explore blocks as the body field of hq_create. "
+
 _FIELD_SCHEMA = {
     "title": {"type": "string", "maxLength": 300, "description": "Row title. Lectures: 'Week 5 — Depreciation methods'."},
     "course_code": {"type": "string", "maxLength": 16, "description": "Course code as in the timetable, e.g. MIS243. Links the row to that course."},
     "date": {"type": "string", "description": "ISO date (YYYY-MM-DD). Lecture date, journal date, or when an observation was last confirmed."},
     "due": {"type": "string", "description": "ISO date the item is due (Left For You, Open Loops)."},
     "summary": {"type": "string", "maxLength": 400, "description": "One line describing the content, scannable without opening the page."},
-    "body": {"type": "string", "maxLength": 100000, "description": "Page content in Markdown: the notes, study note, journal entry or pack itself. Written in English."},
+    "body": {"type": "string", "maxLength": 100000, "description": "Page content: the notes, study note, journal entry or pack itself. In English, or in Turkish when the owner asked for Turkish. " + _SYNTAX},
+    "attachments": {"type": "array", "items": {"type": "string", "pattern": r"^(?:[a-f0-9]{32}|project:[1-9][0-9]{0,9})$"},
+                    "maxItems": 5, "description": "Materials: ids of documents the owner shared in this conversation (as read_chat_attachment takes them) to store on the row as files. Files already on the row stay."},
     "kind": {"type": "string", "description": "Materials: Compiled Notes, Cheat Sheet, Study Notes, Practice Test, Past Exam, Slides, Reading, Syllabus, Link. Left For You: Study Note, Revision Pack, Quiz, Heads-up. Journal: Session, Job, Decision, Maintenance."},
     "state": {"type": "string", "enum": ["Raw", "Cleaned", "Studied"], "description": "Lectures only."},
     "status": {"type": "string", "description": "Left For You: Unread, Read, Done. Open Loops: Open, Done, Dropped. Inbox: Unsorted, Filed. Observations: Active, Resolved. Courses: Active, Upcoming, Archived. Terms: Current, Upcoming, Past."},
@@ -98,6 +127,8 @@ class _HQSkill(Skill):
         mapping = {**FIELDS, "date": date_prop, "term_id": "Term", "instructor_ids": "Instructor",
                    "course_code": "Course"}
         values, refused = {}, []
+        if args.get("attachments") and "Files" not in schema:
+            refused.append("attachments")
         for argument, prop in mapping.items():
             if argument not in args:
                 continue
@@ -118,17 +149,34 @@ class _HQSkill(Skill):
                 values["Date"] = datetime.now(ZoneInfo(context.timezone or "UTC")).date().isoformat()
         return values, refused
 
+    async def attach(self, args, context, page=None):
+        """Upload shared documents and return the full Files list, keeping what the row already holds."""
+        current = ((page or {}).get("properties", {}).get("Files") or {}).get("files") or []
+        names, new = {item.get("name") for item in current}, []
+        if not (getattr(context, "coordination", None) and getattr(context, "room_id", None)):
+            raise NotionHQError("attachment_unavailable", "No shared documents are available in this turn.")
+        for attachment_id in args["attachments"]:
+            source = await Attachments(context.coordination).shared_original(context, attachment_id)
+            if source is None:
+                raise NotionHQError("attachment_unavailable", f"Document {attachment_id} was not shared in this conversation.")
+            name, mime, data = source
+            if name not in names:
+                names.add(name)
+                new.append(await self.hq.upload(name, mime, data))
+        return [*current, *new]
+
 
 class HQOverviewSkill(_HQSkill):
     name = "hq_overview"
     read_only = True
     description = (
-        "Open Ultron HQ in Notion and return its current state in one call: the filing protocol, the current term, "
+        "Open Ultron HQ in Notion and return its current state in one call: the filing protocol, the study note playbook, the current term, "
         "this term's courses (code, name, instructors, page IDs), unread Left For You items, open loops, active "
         "observations, unsorted inbox items and the most recent lectures. Use it at the start of any academic work in Notion — studying, note-taking, preparing "
         "a pack, or when the owner asks what is in the workspace — so you know the page IDs before reading or writing. "
         "Do not use it to read note contents (use hq_read) or to search a whole database (use hq_list); grades, "
-        "attendance and dates are not here. Returns JSON with filing_protocol, term, courses, left_for_you, "
+        "attendance and dates are not here. Returns JSON with filing_protocol, study_note_playbook (the owner-approved standard every "
+        "Study Note must follow), upkeep (overdue items to close or re-date, and active courses that have no study note), term, courses, left_for_you, "
         "open_loops, observations, inbox and recent_lectures, each row carrying its page id, title, summary and key properties."
     )
     input_schema = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -136,15 +184,18 @@ class HQOverviewSkill(_HQSkill):
     async def run(self, args, context):
         await self.hq.map()
         newest = [{"property": "Date", "direction": "descending"}]
-        term, courses, instructors, unread, loops, inbox, lectures, observations = await asyncio.gather(
+        soonest = [{"property": "Due", "direction": "ascending"}]
+        term, courses, instructors, unread, loops, inbox, lectures, observations, notes, playbook = await asyncio.gather(
             self.hq.query("terms", [{"property": "Status", "select": {"equals": "Current"}}], limit=2),
             self.hq.query("courses", [{"property": "Status", "select": {"equals": "Active"}}], limit=40),
             self.hq.query("instructors", limit=100),
-            self.hq.query("left_for_you", [{"property": "Status", "select": {"equals": "Unread"}}], limit=15),
-            self.hq.query("open_loops", [{"property": "Status", "select": {"equals": "Open"}}], limit=15),
+            self.hq.query("left_for_you", [{"property": "Status", "select": {"equals": "Unread"}}], sorts=soonest, limit=50),
+            self.hq.query("open_loops", [{"property": "Status", "select": {"equals": "Open"}}], sorts=soonest, limit=50),
             self.hq.query("inbox", [{"property": "Status", "select": {"equals": "Unsorted"}}], limit=15),
             self.hq.query("lectures", sorts=newest, limit=8),
-            self.hq.query("observations", [{"property": "Status", "select": {"equals": "Active"}}], limit=30))
+            self.hq.query("observations", [{"property": "Status", "select": {"equals": "Active"}}], limit=30),
+            self.hq.query("left_for_you", [{"property": "Kind", "select": {"equals": "Study Note"}}], limit=100),
+            self.hq.playbook())
         names = {item["id"]: item["title"] for item in instructors[0]}
         active = []
         for course in courses[0]:
@@ -153,7 +204,18 @@ class HQOverviewSkill(_HQSkill):
                            "instructors": [names.get(i, i) for i in props.get("Instructor", [])],
                            "summary": props.get("Summary"), "lectures": len(props.get("Lectures", [])),
                            "materials": len(props.get("Materials", []))})
-        return _result(status="ok", filing_protocol=self.hq.protocol, term=_brief(term[0]), courses=sorted(active, key=lambda c: c["code"] or ""),
+        today = datetime.now(ZoneInfo(context.timezone or "UTC")).date().isoformat()
+
+        def overdue(rows):
+            return [{"id": r["id"], "title": r["title"], "due": r["properties"]["Due"]}
+                    for r in rows if (r["properties"].get("Due") or today) < today]
+
+        noted = {course for note in notes[0] for course in note["properties"].get("Course", [])}
+        upkeep = {"overdue_left_for_you": overdue(unread[0]), "overdue_open_loops": overdue(loops[0]),
+                  "active_courses_without_a_study_note": [c["code"] or c["name"] for c in active if c["id"] not in noted]}
+        return _result(status="ok", upkeep=upkeep, filing_protocol=self.hq.protocol,
+                       study_note_playbook=playbook or "Unavailable right now; tell the owner before writing a study note.",
+                       term=_brief(term[0]), courses=sorted(active, key=lambda c: c["code"] or ""),
                        left_for_you=_brief(unread[0]), open_loops=_brief(loops[0]), inbox=_brief(inbox[0]),
                        recent_lectures=_brief(lectures[0]), observations=_brief(observations[0]))
 
@@ -254,7 +316,7 @@ class HQCreateSkill(_HQSkill):
         "(lectures), a material (materials), a study note, revision pack or quiz for the owner (left_for_you), or an "
         "entry in your own office (journal, observations, open_loops, inbox); also courses, instructors and terms "
         "when a new term begins. Use it whenever you take notes, leave the owner something to study, or record your "
-        "own work; always give a one-line summary and write in English. Do not use it to change an existing row "
+        "own work; always give a one-line summary, and write in English unless the owner asked for Turkish. Do not use it to change an existing row "
         "(use hq_update), and check hq_list first so you do not create a duplicate lecture. Returns JSON with the "
         "new page id and URL, or status exists with the existing lecture's id."
     )
@@ -277,8 +339,11 @@ class HQCreateSkill(_HQSkill):
             if existing:
                 return _result(status="exists", page=existing[0],
                                hint="Add to it with hq_update (body_mode append) instead of creating another.")
-        created, _ = await self.hq.create(key, values, args.get("body", ""))
-        return _result(status="created", database=key, page=created)
+        self.hq.check_body(args.get("body", ""))
+        if args.get("attachments"):
+            values["Files"] = await self.attach(args, context)
+        created, _, warnings = await self.hq.create(key, values, args.get("body", ""))
+        return _result(status="created", database=key, page=created, **({"warnings": warnings} if warnings else {}))
 
 
 class HQUpdateSkill(_HQSkill):
@@ -296,7 +361,7 @@ class HQUpdateSkill(_HQSkill):
         "properties": {
             "page_id": {"type": "string", "maxLength": 64},
             **{k: v for k, v in _FIELD_SCHEMA.items() if k != "body"},
-            "body": {"type": "string", "maxLength": 100000, "description": "Markdown to write into the page."},
+            "body": {"type": "string", "maxLength": 100000, "description": "Content to write into the page. " + _SYNTAX_SHORT},
             "body_mode": {"type": "string", "enum": ["append", "replace"],
                           "description": "append (default) adds below the existing content; replace rewrites it."},
         },
@@ -312,10 +377,14 @@ class HQUpdateSkill(_HQSkill):
         values, refused = await self.values(key, args, context, creating=False)
         if refused:
             return _result(status="invalid_arguments", reason=f"{key} has no field for: {', '.join(refused)}.")
+        body, warnings = args.get("body", ""), []
+        self.hq.check_body(body)
+        if args.get("attachments"):
+            values["Files"] = await self.attach(args, context, page)
         updated, _ = await self.hq.update(args["page_id"], key, values)
-        if args.get("body", "").strip():
-            await self.hq.write_body(args["page_id"], args["body"], args.get("body_mode", "append"))
-        return _result(status="updated", database=key, page=updated)
+        if body.strip():
+            warnings = await self.hq.write_body(args["page_id"], body, args.get("body_mode", "append"))
+        return _result(status="updated", database=key, page=updated, **({"warnings": warnings} if warnings else {}))
 
 
 class HQFileSkill(_HQSkill):

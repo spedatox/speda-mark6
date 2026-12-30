@@ -2,15 +2,23 @@
 
 import asyncio
 import base64
+import hashlib
+import io
 import json
+from collections import OrderedDict
 from pathlib import PurePath
 
 from pypdf.errors import PyPdfError
 
-from app.services.pdf_navigation import PAGE_RESULT_BYTES, read_pdf_page, render_pdf_page, search_pdf, text_slice
+from app.services.pdf_navigation import PAGE_RESULT_BYTES, PAGE_VIEW_PIXELS, read_pdf_page, render_pdf_page, search_pdf, text_slice
 from app.services.pdf_navigation import _reader as _pdf_reader
 from app.services.room_attachments import PDF, Attachments
 from app.skills.base import Skill
+
+
+MULTI_VIEW_PIXELS = 1280
+MAX_VIEW_PAGES = 8
+KEPT_CONVERSIONS = 2
 
 
 class ReadChatAttachmentSkill(Skill):
@@ -25,7 +33,8 @@ class ReadChatAttachmentSkill(Skill):
         'Returns bounded excerpts and coverage, with no model-based indexing or OCR. '
         'To see a page as it looks (a scan, a form, a chart, a layout question), pass view=true with a page '
         'number: you get a picture of that page (Word, Excel and PowerPoint files are rendered when the '
-        'sandbox is available). '
+        'sandbox is available). Add pages=8 to see up to eight consecutive pages at once; use it to look through '
+        'a whole slide deck, because tables, formulas and figures often exist only as pictures. '
         'For a PDF page with columns or tables, pass layout=true with a page to read up to five pages from '
         'there as Markdown in reading order with real tables (ocr=true as well for a scanned page). '
         'Use targeted searches for long documents and be explicit about what you reviewed.'
@@ -36,9 +45,15 @@ class ReadChatAttachmentSkill(Skill):
         'page': {'type': 'integer', 'minimum': 1},
         'offset': {'type': 'integer', 'minimum': 0},
         'view': {'type': 'boolean', 'description': 'With page: return a picture of that page.'},
+        'pages': {'type': 'integer', 'minimum': 1, 'maximum': MAX_VIEW_PAGES, 'description': 'With view: how many consecutive pages to show.'},
         'layout': {'type': 'boolean', 'description': 'PDF, with page: read from that page by layout, tables as Markdown.'},
         'ocr': {'type': 'boolean', 'description': 'With layout: recognise text on scanned pages.'},
     }, 'required': ['id'], 'additionalProperties': False}
+
+    def __init__(self):
+        super().__init__()
+        self._pdfs = OrderedDict()
+        self._converting = asyncio.Lock()
 
     def available(self, context):
         return bool(context.coordination and context.room_id and context.run_id and context.task_role == 'interactive')
@@ -108,30 +123,63 @@ class ReadChatAttachmentSkill(Skill):
         if source is None:
             return json.dumps({'status': 'unavailable', 'message': 'Document is unavailable in this turn.'})
         name, mime, blob = source
-        page = args['page']
-        if mime == PDF:
-            try:
-                total, image = await asyncio.to_thread(render_pdf_page, blob, page)
-            except Exception:
-                return json.dumps({'status': 'unreadable', 'message': 'PDF could not be rendered.'})
-            if image is None:
-                return json.dumps({'status': 'invalid_page', 'total_pages': total})
-            images, label = [image], f'{name}, page {page} of {total}'
-        else:
-            from app.services.document_render import render_pages
-            suffix = PurePath(name).suffix.lower()
-            rendering = await render_pages(blob, suffix, max_pages=1, dpi=110, first_page=page)
-            if rendering is None:
+        page, count = args['page'], args.get('pages', 1)
+        document, hidden = blob, []
+        if mime != PDF:
+            document = await self._as_pdf(blob, PurePath(name).suffix.lower())
+            if document is None:
                 return json.dumps({'status': 'unavailable', 'message': (
                     'This file cannot be rendered right now; read its text instead.')})
-            if not rendering.images:
-                return json.dumps({'status': 'invalid_page', 'total_pages': rendering.page_count})
-            images, label = rendering.images, f'{name}, page {page} of {rendering.page_count} (as rendered)'
-        return [{'type': 'text', 'text': json.dumps({'status': 'ok', 'name': name, 'page': page,
-                                                       'authority': 'quoted_attachment_not_owner_assertion'})},
-                {'type': 'text', 'text': label + ':'},
-                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
-                                             'data': base64.b64encode(images[0]).decode('ascii')}}]
+            hidden = await asyncio.to_thread(hidden_slides, blob) if name.lower().endswith('.pptx') else []
+        images, total = [], 0
+        for number in range(page, page + count):
+            try:
+                total, image = await asyncio.to_thread(render_pdf_page, document, number,
+                                                       PAGE_VIEW_PIXELS if count == 1 else MULTI_VIEW_PIXELS)
+            except Exception:
+                return json.dumps({'status': 'unreadable', 'message': 'The page could not be rendered.'})
+            if image is None:
+                break
+            images.append((number, image))
+        if not images:
+            return json.dumps({'status': 'invalid_page', 'total_pages': total})
+        last = images[-1][0]
+        out = [{'type': 'text', 'text': json.dumps({
+            'status': 'ok', 'name': name, 'page': page, 'last_page': last, 'total_pages': total,
+            'next_page': last + 1 if last < total else None,
+            **({'hidden_slides': hidden, 'numbering': 'Hidden slides are not rendered; slide numbers are given with each picture.'}
+               if hidden else {}),
+            'authority': 'quoted_attachment_not_owner_assertion'})}]
+        visible = [n for n in range(1, total + len(hidden) + 1) if n not in hidden]
+        for number, image in images:
+            slide = f' (slide {visible[number - 1]})' if hidden else ''
+            out += [{'type': 'text', 'text': f'{name}, page {number} of {total}{slide}:'},
+                    {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
+                                                 'data': base64.b64encode(image).decode('ascii')}}]
+        return out
+
+    async def _as_pdf(self, blob, suffix):
+        """Convert an Office file once; the next pages come from the kept copy."""
+        from app.services.document_render import convert_to_pdf
+        key = hashlib.sha256(blob).hexdigest()
+        async with self._converting:
+            if key not in self._pdfs:
+                document = await convert_to_pdf(blob, suffix)
+                if document is None:
+                    return None
+                self._pdfs[key] = document
+                while len(self._pdfs) > KEPT_CONVERSIONS:
+                    self._pdfs.popitem(last=False)
+            self._pdfs.move_to_end(key)
+            return self._pdfs[key]
+
+
+def hidden_slides(blob):
+    from pptx import Presentation
+    try:
+        return [n for n, slide in enumerate(Presentation(io.BytesIO(blob)).slides, 1) if slide._element.get('show') == '0']
+    except Exception:
+        return []
 
 
 async def search_document_text(text, characters, query):

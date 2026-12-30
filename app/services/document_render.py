@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 RENDER_TIMEOUT = 110
 MAX_PAGE_BYTES = 2 * 1024 * 1024
+MAX_PDF_BYTES = 60 * 1024 * 1024
 _SUFFIXES = {".docx", ".xlsx", ".pptx", ".odt", ".doc", ".pdf"}
 
 
@@ -58,7 +59,7 @@ def _command(name: str, max_pages: int, dpi: int, job: str, first_page: int = 1)
 
 
 async def sandbox_job(files: dict[str, bytes], command: str, *, timeout: int, collect=None,
-                      job: str | None = None, output_bytes: int = 200_000):
+                      job: str | None = None, output_bytes: int = 200_000, fetch_bytes: int = MAX_PAGE_BYTES):
     """Run one command over uploaded files in a fresh sandbox folder, then delete it.
 
     ``collect(stdout)`` names files the command wrote that should be fetched back.
@@ -83,7 +84,7 @@ async def sandbox_job(files: dict[str, bytes], command: str, *, timeout: int, co
         fetched: dict[str, bytes] = {}
         for path in (collect(str(result.get("stdout", ""))) if collect and result.get("exit_code") == 0 else []):
             status, data = await request_bytes("GET", f"{base}/file", params={"path": f"{folder}/{path}"},
-                                               maximum=MAX_PAGE_BYTES, timeout=30)
+                                               maximum=fetch_bytes, timeout=60)
             if status < 300 and data:
                 fetched[path] = data
         return result, fetched
@@ -120,3 +121,14 @@ async def render_pages(blob: bytes, suffix: str, *, max_pages: int = 6, dpi: int
         return None
     return Rendering(page_count=int(lines[0]), images=[fetched[p] for p in pages(result["stdout"]) if p in fetched],
                      first_page=first_page)
+
+
+async def convert_to_pdf(blob: bytes, suffix: str) -> bytes | None:
+    """The whole document as one PDF, so its pages can be shown without converting it again."""
+    if suffix not in _SUFFIXES - {".pdf"}:
+        return None
+    job = uuid.uuid4().hex
+    done = await sandbox_job({f"document{suffix}": blob}, _command(f"document{suffix}", 0, 80, job),
+                             timeout=RENDER_TIMEOUT, collect=lambda stdout: ["document.pdf"], job=job,
+                             fetch_bytes=MAX_PDF_BYTES)
+    return done[1].get("document.pdf") if done else None

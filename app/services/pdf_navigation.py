@@ -61,8 +61,8 @@ def preview_pdf(blob):
 PAGE_VIEW_PIXELS = 1600
 
 
-def render_pdf_page(blob, page):
-    """One page as a JPEG, rendered locally; its longer side at most PAGE_VIEW_PIXELS."""
+def render_pdf_page(blob, page, pixels=PAGE_VIEW_PIXELS):
+    """One page as a JPEG, rendered locally; its longer side at most ``pixels``."""
     import pypdfium2
     document = pypdfium2.PdfDocument(blob)
     try:
@@ -71,7 +71,7 @@ def render_pdf_page(blob, page):
             return total, None
         sheet = document[page - 1]
         width, height = sheet.get_size()
-        scale = min(2.0, PAGE_VIEW_PIXELS / max(width, height, 1))
+        scale = min(2.0, pixels / max(width, height, 1))
         image = sheet.render(scale=scale).to_pil().convert('RGB')
         out = io.BytesIO()
         image.save(out, format='JPEG', quality=80)

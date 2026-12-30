@@ -12,16 +12,29 @@ import time
 
 import httpx
 
+from app.services.note_visuals import VisualError, extract
+
 logger = logging.getLogger(__name__)
 
 API = "https://api.notion.com/v1"
 # Page-markdown endpoints require 2026-03-11 or later; data source endpoints accept it too.
+# 2026-12-01 is held back on purpose: it returns only titles from queries without filter_properties.
 VERSION = "2026-03-11"
+# This version still defaults to the deprecated v1 syntax, so every markdown request names v2.
+MARKDOWN = {"markdown_version": "v2"}
 MAP_TTL = 600
 PROTOCOL_HEADING = "Filing protocol"
+PLAYBOOK_TITLE = "Study Note Playbook"
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # Notion's single-request upload limit
 DATABASES = ("terms", "courses", "instructors", "lectures", "materials", "left_for_you",
              "journal", "observations", "open_loops", "inbox")
 _JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
+_PAGE_LINK = re.compile(r"https?://[^\s\"')>]*?([0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12})(?=[?#\"')>\s]|$)")
+# Notion serves its own files through signed links; written back into a page, they die within the hour.
+_SIGNED_LINK = re.compile(r"https?://[^\s\"')>]*[?&]X-Amz-Signature=[^\s\"')>]*", re.I)
+KEPT_FILE = "notion-file:kept-on-page"
+# Blocks that cannot hold a visual, or are pages of their own.
+_CLOSED_BLOCKS = {"table", "child_page", "child_database", "synced_block", "transcription", "meeting_notes"}
 
 
 class NotionHQError(Exception):
@@ -97,6 +110,8 @@ def payload(schema, values):
             out[name] = {"relation": [{"id": item} for item in items]}
         elif kind in ("url", "email", "checkbox"):
             out[name] = {kind: value}
+        elif kind == "files":
+            out[name] = {"files": value}
         else:
             unknown.append(name)
     return out, unknown
@@ -112,21 +127,38 @@ class NotionHQ:
         self._map = None
         self._map_at = 0.0
         self.protocol = ""
+        self.playbook_id = None
+        self._playbook = ""
+        self._playbook_at = 0.0
+        self._upload_limit = None
         self._schemas = {}
         self._lock = asyncio.Lock()
 
-    async def _request(self, method, path, body=None, params=None):
+    async def _request(self, method, path, body=None, params=None, files=None):
         token = await self.token_provider.get()
         if not token:
             raise NotionHQError("not_connected", "Notion is not connected; the owner must connect it in Settings.")
         headers = {"Authorization": f"Bearer {token}", "Notion-Version": VERSION}
-        async with httpx.AsyncClient(timeout=30, trust_env=False, transport=self.transport) as client:
+        writes = method in ("PATCH", "DELETE") or path == "/pages"
+        unknown = NotionHQError("unknown_outcome", "Notion did not confirm this write, so it may already be there. "
+                                "Check with hq_list or hq_read before trying again; do not repeat it blindly.")
+        async with httpx.AsyncClient(timeout=90 if writes or files else 30, trust_env=False,
+                                     transport=self.transport) as client:
             for attempt in range(3):
-                response = await client.request(method, f"{API}{path}", json=body, params=params, headers=headers)
+                try:
+                    response = await client.request(method, f"{API}{path}", json=body, params=params, files=files,
+                                                    headers=headers)
+                except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+                    raise NotionHQError("unreachable", "Notion could not be reached; nothing was sent.") from error
+                except httpx.HTTPError as error:
+                    raise (unknown if writes else NotionHQError(
+                        "unreachable", "Notion did not answer; try again later.")) from error
                 if response.status_code == 429 and attempt < 2:
                     await asyncio.sleep(min(float(response.headers.get("Retry-After", 1)), 5))
                     continue
                 break
+        if writes and response.status_code in (500, 502, 504):
+            raise unknown
         if response.status_code >= 400:
             try:
                 error = response.json()
@@ -150,7 +182,26 @@ class NotionHQ:
             self.index_page_id = page_id
             self._map, self._map_at = parsed, time.monotonic()
             self.protocol = self._section(text, PROTOCOL_HEADING)
+            self.playbook_id = self._linked_page(text, PLAYBOOK_TITLE)
             return parsed
+
+    async def playbook(self):
+        """The owner-approved study note standard, or "" when it cannot be read right now."""
+        await self.map()
+        if self.playbook_id and not (self._playbook and time.monotonic() - self._playbook_at < MAP_TTL):
+            try:
+                self._playbook, self._playbook_at = (await self.markdown(self.playbook_id))[0], time.monotonic()
+            except NotionHQError as error:
+                logger.warning("hq_playbook_unavailable", extra={"code": error.code})
+        return self._playbook
+
+    @staticmethod
+    def _linked_page(text, title):
+        """ID of the page the Index links on the line that names it."""
+        for line in (text or "").splitlines():
+            if title.lower() in line.lower() and (found := _PAGE_LINK.search(line)):
+                return found.group(1)
+        return None
 
     @staticmethod
     def _section(text, heading):
@@ -236,34 +287,100 @@ class NotionHQ:
         return await self._request("GET", f"/pages/{page_id}")
 
     async def markdown(self, page_id):
-        """Page content as Markdown, plus whether Notion left blocks out."""
-        data = await self._request("GET", f"/pages/{page_id}/markdown")
-        return data.get("markdown", ""), bool(data.get("truncated") or data.get("unknown_block_ids"))
+        """Page content as Markdown without its expiring file links, plus whether Notion left blocks out."""
+        data = await self._request("GET", f"/pages/{page_id}/markdown", params=MARKDOWN)
+        return _SIGNED_LINK.sub(KEPT_FILE, data.get("markdown", "")), bool(data.get("truncated") or data.get("unknown_block_ids"))
 
     # --- writes ----------------------------------------------------------
 
     async def create(self, key, values, body=""):
         properties, unknown = payload(await self.schema(key), values)
-        page = await self._request("POST", "/pages", {
-            "parent": {"type": "data_source_id", "data_source_id": await self.data_source(key)},
-            "properties": properties})
+        request = {"parent": {"type": "data_source_id", "data_source_id": await self.data_source(key)},
+                   "properties": properties}
+        body, visuals = await self.prepare(body)
         if body.strip():
-            await self.write_body(page["id"], body, "replace")
-        return row(page), unknown
+            # One request, so content Notion rejects leaves no empty row behind.
+            request.update(markdown=body.strip(), **MARKDOWN)
+        page = await self._request("POST", "/pages", request)
+        return row(page), unknown, await self.place(page["id"], visuals)
 
     async def update(self, page_id, key, values):
         properties, unknown = payload(await self.schema(key), values)
         page = await self._request("PATCH", f"/pages/{page_id}", {"properties": properties}) if properties else await self.page(page_id)
         return row(page), unknown
 
+    @staticmethod
+    def check_body(body):
+        if _SIGNED_LINK.search(body) or KEPT_FILE in body:
+            raise NotionHQError("expiring_link", "This text copies an image or file that Notion keeps on the page; "
+                                "writing it back would break it. Append only the new text instead of rewriting the page.")
+        try:
+            return extract(body)
+        except VisualError as error:
+            raise NotionHQError("invalid_visual", f"{error}. Nothing was written; fix it and send the call again.") from None
+
+    async def prepare(self, body):
+        """Validate a body and upload its charts and tools before anything is written."""
+        body, visuals = self.check_body(body)
+        return body, [(v, await self.upload(v.name, v.mime, v.data)) for v in visuals]
+
+    async def place(self, page_id, visuals):
+        """Swap each marker paragraph for its uploaded visual. The text is already filed, so report, never raise."""
+        if not visuals:
+            return []
+        waiting, problems = {v.token: (v, file) for v, file in visuals}, []
+        try:
+            containers = [page_id]
+            while containers and waiting:
+                parent, cursor, inner = containers.pop(), None, []
+                while waiting:
+                    params = {"page_size": 100, **({"start_cursor": cursor} if cursor else {})}
+                    data = await self._request("GET", f"/blocks/{parent}/children", params=params)
+                    for block in data.get("results", []):
+                        text = "".join(p.get("plain_text", "") for p in
+                                       (block.get(block["type"]) or {}).get("rich_text") or []).strip()
+                        if block["type"] == "paragraph" and text in waiting:
+                            await self._swap(parent, block["id"], *waiting.pop(text))
+                        elif block.get("has_children") and block["type"] not in _CLOSED_BLOCKS:
+                            inner.append(block["id"])
+                    cursor = data.get("next_cursor")
+                    if not cursor:
+                        break
+                containers += inner  # the newest container is searched first
+        except NotionHQError as error:
+            problems.append(f"Placing visuals stopped: {error.message}")
+        if waiting or problems:
+            problems.append("Read the page with hq_read: paragraphs starting with VISUAL- mark visuals that are missing.")
+        return problems
+
+    async def _swap(self, parent, marker, visual, file):
+        block = {"type": visual.kind, visual.kind: {
+            "type": "file_upload", "file_upload": file["file_upload"],
+            "caption": [{"type": "text", "text": {"content": visual.caption}}]}}
+        await self._request("PATCH", f"/blocks/{parent}/children", {
+            "children": [block], "position": {"type": "after_block", "after_block": {"id": marker}}})
+        await self._request("DELETE", f"/blocks/{marker}")
+
     async def write_body(self, page_id, body, mode):
+        """Add to the end of a page or replace it. Returns syntax warnings and visuals left unplaced."""
+        body, visuals = await self.prepare(body)
         if mode == "append":
-            existing, partial = await self.markdown(page_id)
-            if partial:
-                raise NotionHQError("page_too_large", "Notion returned this page partially; appending would rewrite it "
-                                    "from an incomplete copy. Create a new row instead.")
-            existing = existing.rstrip()
-            body = f"{existing}\n\n{body.strip()}" if existing else body.strip()
-        # Never delete child pages or databases: Notion refuses an edit that would.
-        await self._request("PATCH", f"/pages/{page_id}/markdown", {
-            "type": "replace_content", "replace_content": {"new_str": body, "allow_deleting_content": False}})
+            edit = {"type": "insert_content", "insert_content": {"content": body.strip(), "position": {"type": "end"}}}
+        else:
+            # Never delete child pages or databases: Notion refuses an edit that would.
+            edit = {"type": "replace_content", "replace_content": {"new_str": body, "allow_deleting_content": False}}
+        done = await self._request("PATCH", f"/pages/{page_id}/markdown", {**edit, **MARKDOWN})
+        warnings = [warning.get("message") or warning.get("code") for warning in done.get("warnings") or []]
+        return warnings + await self.place(page_id, visuals)
+
+    async def upload(self, name, mime, data):
+        """Send one file to Notion; returns the value that attaches it to a files property."""
+        if self._upload_limit is None:
+            limits = ((await self._request("GET", "/users/me")).get("bot") or {}).get("workspace_limits") or {}
+            self._upload_limit = min(limits.get("max_file_upload_size_in_bytes") or MAX_UPLOAD_BYTES, MAX_UPLOAD_BYTES)
+        if len(data) > self._upload_limit:
+            raise NotionHQError("file_too_large", f"{name} is {len(data) / 1048576:.1f} MB; this Notion workspace "
+                                f"accepts up to {self._upload_limit / 1048576:.0f} MB per file.")
+        created = await self._request("POST", "/file_uploads", {})
+        await self._request("POST", f"/file_uploads/{created['id']}/send", files={"file": (name, data, mime)})
+        return {"type": "file_upload", "file_upload": {"id": created["id"]}, "name": name}

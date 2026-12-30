@@ -16,7 +16,7 @@ SCHEMAS = {
     "lectures": {"Title": "title", "Course": "relation", "Date": "date", "Week": "number", "Topics": "multi_select",
                  "State": "select", "Author": "select", "Summary": "rich_text"},
     "materials": {"Title": "title", "Course": "relation", "Kind": "select", "Link": "url", "Author": "select",
-                  "Summary": "rich_text"},
+                  "Summary": "rich_text", "Files": "files"},
     "journal": {"Title": "title", "Date": "date", "Kind": "select", "Course": "relation", "Summary": "rich_text"},
     "instructors": {"Name": "title", "Teaching Style": "rich_text", "Exam Style": "rich_text"},
     "terms": {"Name": "title", "Status": "select", "Start": "date"},
@@ -29,7 +29,10 @@ SCHEMAS = {
 }
 INDEX_MD = "The map.\n## Map\n```json\n" + json.dumps({"version": 1, "databases": {
     key: {"database_id": f"db-{key}", "data_source_id": source} for key, source in DS.items()}}) + "\n```\n" + (
-    "## Filing protocol\n\nFile every turn unasked.\n\n1. **Courses**: rewrite the summary.\n\n## New term\n\n1. Add it.\n")
+    "## Filing protocol\n\nFile every turn unasked.\n\n1. **Courses**: rewrite the summary.\n\n## New term\n\n1. Add it.\n") + (
+    '\n- <b>Study Note Playbook</b>: read it: <mention url="https://app.notion.com/p/22222222222222222222222222222222">'
+    "Study Note Playbook</mention>\n")
+PLAYBOOK = "2" * 32
 
 
 def text(value):
@@ -52,7 +55,10 @@ class FakeNotion:
     """Just enough of the Notion REST API for HQ: pages, markdown, data source query."""
 
     def __init__(self):
-        self.pages, self.markdown, self.calls = {}, {INDEX: (INDEX_MD, False)}, []
+        self.pages, self.markdown, self.calls = {}, {
+            INDEX: (INDEX_MD, False), PLAYBOOK: ("Teach visually.", False)}, []
+        self.deleted = []
+        self.uploads, self.upload_limit, self.fail = {}, 5 * 1024 * 1024, None
         self.add("courses", "course-243", Name="General Accounting", Code="MIS243", Status="Active",
                  Instructor=["inst-1"], Lectures=[], Materials=[])
         self.add("instructors", "inst-1", Name="Dr. Bozkurt")
@@ -65,6 +71,36 @@ class FakeNotion:
                                "parent": {"type": "data_source_id", "data_source_id": DS[key]},
                                "properties": {k: notion_value(schema[k], v) for k, v in values.items()}}
         self.markdown.setdefault(page_id, ("", False))
+
+    def block_call(self, method, block, body):
+        """Paragraphs of a page as blocks; a <toggle> holds the paragraphs up to its closing tag."""
+        page = block.removeprefix("toggle:").split("~")[0]
+        text, _ = self.markdown[page]
+        if method == "DELETE":
+            lines = text.split("\n\n")
+            self.deleted.append(lines.pop(int(block.split("~")[1])))
+            self.markdown[page] = ("\n\n".join(lines), False)
+            return httpx.Response(200, json={})
+        if method == "PATCH":
+            marker = int(body["position"]["after_block"]["id"].split("~")[1])
+            lines = text.split("\n\n")
+            child = body["children"][0]
+            kind = child["type"]
+            lines.insert(marker + 1, f"[{kind} {child[kind]['file_upload']['id']}: {child[kind]['caption'][0]['text']['content']}]")
+            self.markdown[page] = ("\n\n".join(lines), False)
+            return httpx.Response(200, json={})
+        top, nested, inside = [], [], False
+        for index, line in enumerate(text.split("\n\n")):
+            clean = line.removesuffix("\n</toggle>")
+            item = {"id": f"{page}~{index}", "type": "paragraph", "has_children": False,
+                    "paragraph": {"rich_text": [{"plain_text": clean}]}}
+            if line.startswith("<toggle>"):
+                inside = True
+                top.append({"id": f"toggle:{page}", "type": "toggle", "has_children": True, "toggle": {"rich_text": []}})
+            else:
+                (nested if inside else top).append(item)
+            inside = inside and not line.endswith("</toggle>")
+        return httpx.Response(200, json={"results": nested if block.startswith("toggle:") else top, "next_cursor": None})
 
     def key_of(self, source):
         return next(k for k, v in DS.items() if v == source)
@@ -85,8 +121,25 @@ class FakeNotion:
         return True
 
     def handler(self, request):
-        body = json.loads(request.content) if request.content else None
         path = request.url.path.removeprefix("/v1")
+        if path.endswith("/send"):
+            self.calls.append((request.method, path, None))
+            self.uploads[path.split("/")[2]] = request.content
+            return httpx.Response(200, json={"status": "uploaded"})
+        body = json.loads(request.content) if request.content else None
+        if path.startswith("/blocks/"):
+            self.calls.append((request.method, path, body))
+            return self.block_call(request.method, path.split("/")[2], body)
+        if self.fail and (failure := self.fail(request.method, path, body)):
+            self.calls.append((request.method, path, body))
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        if path == "/users/me":
+            return httpx.Response(200, json={"bot": {"workspace_limits": {
+                "max_file_upload_size_in_bytes": self.upload_limit}}})
+        if path == "/file_uploads":
+            return httpx.Response(200, json={"id": f"up-{len(self.uploads)}"})
         self.calls.append((request.method, path, body))
         assert request.headers["Notion-Version"] >= "2026-03-11"
         parts = path.strip("/").split("/")
@@ -108,14 +161,23 @@ class FakeNotion:
                 if value["type"] in ("title", "rich_text"):
                     for part in value[value["type"]]:
                         part["plain_text"] = part["text"]["content"]
-            self.markdown[page_id] = ("", False)
+            assert ("markdown" in body) == ("markdown_version" in body)
+            assert body.get("markdown_version", "v2") == "v2"
+            self.markdown[page_id] = (body.get("markdown", ""), False)
             return httpx.Response(200, json=self.pages[page_id])
         if parts[0] == "pages" and len(parts) == 3:
             if parts[1] not in self.markdown:
                 return httpx.Response(404, json={"code": "object_not_found", "message": "Not shared."})
+            assert (body or request.url.params)["markdown_version"] == "v2"
             if request.method == "GET":
                 md, truncated = self.markdown[parts[1]]
                 return httpx.Response(200, json={"markdown": md, "truncated": truncated})
+            if body["type"] == "insert_content":
+                assert body["insert_content"]["position"] == {"type": "end"}
+                before, truncated = self.markdown[parts[1]]
+                self.markdown[parts[1]] = (f"{before}\n\n{body['insert_content']['content']}".strip(), truncated)
+                return httpx.Response(200, json={"warnings": [{"code": "unsupported_tag", "message": "Unknown tag foo."}]
+                                                 if "<foo>" in body["insert_content"]["content"] else []})
             self.markdown[parts[1]] = (body["replace_content"]["new_str"], False)
             assert body["replace_content"]["allow_deleting_content"] is False
             return httpx.Response(200, json={})
@@ -234,12 +296,105 @@ async def test_update_appends_and_refuses_pages_outside_hq(notion, tools):
     assert (await call(tools, "hq_update", {"page_id": "outside", "summary": "x"}))["status"] == "refused"
 
 
-async def test_append_refuses_to_rewrite_a_partially_returned_page(notion, tools):
-    notion.add("lectures", "big", Title="Huge")
-    notion.markdown["big"] = ("Partial", True)
-    result = await call(tools, "hq_update", {"page_id": "big", "body": "More."})
-    assert result["code"] == "page_too_large"
-    assert notion.markdown["big"] == ("Partial", True)
+async def test_append_never_reads_or_replaces_the_page(notion, tools):
+    rich = '<tabs>\n<tab>\nBonds\n</tab>\n</tabs>\n\n![Chart](https://s3.example/c.svg?X-Amz-Signature=abc)'
+    notion.add("lectures", "rich", Title="Rich")
+    notion.markdown["rich"] = (rich, True)
+    result = await call(tools, "hq_update", {"page_id": "rich", "body": "More."})
+    assert result["status"] == "updated" and "warnings" not in result
+    assert notion.markdown["rich"][0] == rich + "\n\nMore."
+    edits = [(method, body["type"]) for method, path, body in notion.calls if path == "/pages/rich/markdown"]
+    assert edits == [("PATCH", "insert_content")]
+
+
+async def test_syntax_warnings_reach_the_agent(notion, tools):
+    notion.add("lectures", "lec-1", Title="Week 1")
+    result = await call(tools, "hq_update", {"page_id": "lec-1", "body": "<foo>x</foo>"})
+    assert result["warnings"] == ["Unknown tag foo."]
+
+
+async def test_expiring_file_links_are_never_written_back(notion, tools):
+    notion.add("lectures", "lec-1", Title="Week 1", State="Raw")
+    notion.markdown["lec-1"] = ("Original", False)
+    body = "![Chart](https://prod-files-secure.s3.amazonaws.com/c.png?X-Amz-Date=1&X-Amz-Signature=abc)"
+    result = await call(tools, "hq_update", {"page_id": "lec-1", "state": "Studied", "body": body, "body_mode": "replace"})
+    assert result["code"] == "expiring_link"
+    assert notion.markdown["lec-1"][0] == "Original"
+    assert notion.pages["lec-1"]["properties"]["State"]["select"] == {"name": "Raw"}
+
+
+async def test_a_rejected_body_leaves_no_row(notion, tools):
+    before = set(notion.pages)
+    notion.fail = lambda method, path, body: httpx.Response(400, json={
+        "code": "validation_error", "message": "Markdown errors blocked parsing"}) if path == "/pages" else None
+    result = await call(tools, "hq_create", {"database": "materials", "title": "x", "body": "text ![a](b) text"})
+    assert result["code"] == "validation_error" and "blocked parsing" in result["message"]
+    assert set(notion.pages) == before
+    assert [path for method, path, _ in notion.calls if method == "PATCH"] == []
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout("slow"), httpx.Response(504, json={})])
+async def test_an_unconfirmed_write_is_reported_and_not_repeated(notion, tools, failure):
+    notion.add("lectures", "lec-1", Title="Week 1")
+    notion.fail = lambda method, path, body: failure if method == "PATCH" and path.endswith("/markdown") else None
+    result = await call(tools, "hq_update", {"page_id": "lec-1", "body": "Once."})
+    assert result["code"] == "unknown_outcome"
+    assert sum(path == "/pages/lec-1/markdown" for _, path, _ in notion.calls) == 1
+
+
+async def test_overview_lists_what_needs_upkeep(notion, tools):
+    notion.add("courses", "course-411", Name="Supply Chain", Code="MAR411", Status="Active")
+    notion.add("left_for_you", "n1", Title="Ch 4", Kind="Study Note", Status="Unread", Due="2020-01-01", Course=["course-243"])
+    notion.add("left_for_you", "n2", Title="Later", Kind="Quiz", Status="Unread", Due="2999-01-01")
+    notion.add("open_loops", "l1", Title="No date", Status="Open")
+    assert (await call(tools, "hq_overview", {}))["upkeep"] == {
+        "overdue_left_for_you": [{"id": "n1", "title": "Ch 4", "due": "2020-01-01"}], "overdue_open_loops": [],
+        "active_courses_without_a_study_note": ["MAR411"]}
+
+
+async def test_overview_carries_the_playbook_and_survives_without_it(notion, tools):
+    assert (await call(tools, "hq_overview", {}))["study_note_playbook"] == "Teach visually."
+    await call(tools, "hq_overview", {})
+    assert sum(path == f"/pages/{PLAYBOOK}/markdown" for _, path, _ in notion.calls) == 1
+
+    del notion.markdown[PLAYBOOK]
+    fresh = {s.name: s for s in hq_skills(NotionHQ(Token(), INDEX, transport=httpx.MockTransport(notion.handler)))}
+    result = await call(fresh, "hq_overview", {})
+    assert result["status"] == "ok" and result["study_note_playbook"].startswith("Unavailable")
+
+
+def sharing(monkeypatch, **documents):
+    async def shared_original(self, context, attachment_id):
+        return documents.get(attachment_id)
+
+    monkeypatch.setattr("app.skills.notion_hq.Attachments.__init__", lambda self, coordination: None)
+    monkeypatch.setattr("app.skills.notion_hq.Attachments.shared_original", shared_original)
+    return SimpleNamespace(**vars(owner()), coordination=object(), room_id="room")
+
+
+async def test_a_shared_deck_is_stored_and_existing_files_stay(notion, tools, monkeypatch):
+    deck, notes = "a" * 32, "b" * 32
+    context = sharing(monkeypatch, **{deck: ("Ch 14.pptx", "application/pptx", b"deck-bytes"),
+                                      notes: ("notes.pdf", "application/pdf", b"pdf-bytes")})
+    created = await call(tools, "hq_create", {"database": "materials", "title": "Ch 14", "attachments": [deck]}, context)
+    page_id = created["page"]["id"]
+    assert b"deck-bytes" in notion.uploads["up-0"] and created["page"]["properties"]["Files"] == ["Ch 14.pptx"]
+
+    updated = await call(tools, "hq_update", {"page_id": page_id, "attachments": [deck, notes]}, context)
+    assert updated["page"]["properties"]["Files"] == ["Ch 14.pptx", "notes.pdf"]
+    assert len(notion.uploads) == 2
+
+
+async def test_attachments_are_refused_when_too_large_unshared_or_misplaced(notion, tools, monkeypatch):
+    deck = "a" * 32
+    context, before = sharing(monkeypatch, **{deck: ("big.pptx", "application/pptx", b"x" * 100)}), set(notion.pages)
+    notion.upload_limit = 50
+    args = {"database": "materials", "title": "Big", "attachments": [deck]}
+    assert (await call(tools, "hq_create", args, context))["code"] == "file_too_large"
+    assert (await call(tools, "hq_create", {**args, "attachments": ["c" * 32]}, context))["code"] == "attachment_unavailable"
+    assert (await call(tools, "hq_create", args))["code"] == "attachment_unavailable"
+    assert "attachments" in (await call(tools, "hq_create", {**args, "database": "journal"}, context))["reason"]
+    assert set(notion.pages) == before and not notion.uploads
 
 
 async def test_read_pages_long_content(notion, tools):
@@ -331,3 +486,46 @@ async def test_file_reports_each_entry_on_its_own(notion, tools):
     statuses = [r["status"] for r in result["results"]]
     assert statuses == ["invalid_arguments", "invalid_arguments", "invalid_arguments", "refused", "error", "created"]
     assert "date" in result["results"][0]["reason"]
+
+
+CHART = "```chart\n" + json.dumps({"type": "line", "title": "Balance", "caption": "It falls", "x": ["2025", "2026"],
+                                  "series": [{"name": "Loan", "values": [20000, 15000]}]}) + "\n```"
+EXPLORE = "```explore\n" + json.dumps({
+    "title": "PV", "caption": "Drag it", "inputs": [{"id": "rate", "label": "Rate", "min": 1, "max": 9, "step": 1, "value": 5}],
+    "outputs": [{"id": "pv", "label": "Present value", "formula": "1000/(1+rate/100)**5"}],
+    "plot": {"input": "rate", "output": "pv"}}) + "\n```"
+
+
+async def test_visuals_are_drawn_and_placed_where_they_were_written(notion, tools):
+    body = f"Intro\n\n{CHART}\n\n<toggle>\nTry\n\n{EXPLORE}\n\nEnd\n</toggle>"
+    created = await call(tools, "hq_create", {"database": "materials", "title": "Visual", "body": body})
+    assert created["status"] == "created" and "warnings" not in created
+    text = notion.markdown[created["page"]["id"]][0]
+    assert text.split("\n\n") == ["Intro", "[image up-0: It falls]", "<toggle>\nTry", "[embed up-1: Drag it]", "End\n</toggle>"]
+    assert all(marker.startswith("VISUAL-") for marker in notion.deleted) and len(notion.deleted) == 2
+    assert b"<svg" in notion.uploads["up-0"] and b"Math.pow" in notion.uploads["up-1"]
+
+
+async def test_a_bad_visual_stops_the_whole_write(notion, tools):
+    before = set(notion.pages)
+    broken = CHART.replace("[20000, 15000]", "[20000]")
+    result = await call(tools, "hq_create", {"database": "materials", "title": "x", "body": f"{EXPLORE}\n\n{broken}"})
+    assert result["code"] == "invalid_visual" and "Visual 2 (chart)" in result["message"]
+    assert set(notion.pages) == before and not notion.uploads
+
+
+async def test_a_visual_that_cannot_be_placed_is_reported_not_raised(notion, tools, monkeypatch):
+    async def swap(self, *_):
+        raise NotionHQError("unknown_outcome", "Not confirmed.")
+    monkeypatch.setattr(NotionHQ, "_swap", swap)
+    result = await call(tools, "hq_create", {"database": "materials", "title": "x", "body": CHART})
+    assert result["status"] == "created" and "Not confirmed." in result["warnings"][0]
+
+
+async def test_kept_images_read_short_and_cannot_be_written_back(notion, tools):
+    notion.add("lectures", "pic", Title="Pic")
+    notion.markdown["pic"] = ('<image source="https://s3.example/a.png?X-Amz-Date=1&X-Amz-Signature=abc&x=1">\nA\n</image>', False)
+    text = (await call(tools, "hq_read", {"page_id": "pic"}))["text"]
+    assert text == '<image source="notion-file:kept-on-page">\nA\n</image>'
+    result = await call(tools, "hq_update", {"page_id": "pic", "body": text, "body_mode": "replace"})
+    assert result["code"] == "expiring_link"
