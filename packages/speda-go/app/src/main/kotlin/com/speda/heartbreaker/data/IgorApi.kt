@@ -235,8 +235,13 @@ class IgorApi(
                 val source = response.body?.source() ?: return@use
                 val decoder = SseDecoder()
                 while (isActive && !source.exhausted()) {
-                    val line = try { source.readUtf8LineStrict(256_000) } catch (error: java.io.EOFException) {
-                        if (source.buffer.size > 256_000) throw ApiFailure("Stream line exceeds the recovery limit", false)
+                    // A turn that carries an image streams the base64 payload in
+                    // one data line — megabytes, far past the old 256 KB cap, so
+                    // image uploads died with "Stream line exceeds the recovery
+                    // limit". The cap is only a runaway-stream guard now.
+                    val lineLimit = 16_000_000
+                    val line = try { source.readUtf8LineStrict(lineLimit) } catch (error: java.io.EOFException) {
+                        if (source.buffer.size > lineLimit) throw ApiFailure("Stream line exceeds the recovery limit", false)
                         throw error
                     }
                     decoder.line(line)?.let { send(it) }

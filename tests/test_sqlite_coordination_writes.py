@@ -71,7 +71,7 @@ async def test_iacon_writers_reserve_before_evidence_reads(memory, operation):
             await catalogue.refresh(1, record['id'])
             assert (await catalogue.get(1, record['id']))['version'] == 1
         assert interleaved
-        await asyncio.wait_for(asyncio.gather(*writers), 30)
+        await asyncio.wait_for(asyncio.gather(*writers), 5)
     finally:
         await asyncio.gather(*writers, return_exceptions=True)
 
@@ -105,7 +105,7 @@ async def test_competing_wal_writers_acquire_before_read_and_do_not_block_reader
             async with sessions() as db:
                 return await db.scalar(text('SELECT version FROM coord_control WHERE user_id=1'))
         assert await asyncio.wait_for(read(),.2)==0
-        await asyncio.wait_for(asyncio.gather(first,second),30)
+        await asyncio.wait_for(asyncio.gather(first,second),5)
         assert await read()==2
     finally:
         await engine.dispose()
@@ -161,7 +161,7 @@ async def test_tool_receipts_acquire_writer_before_read_without_replaying_effect
     call = Block(id='schedule-read', name=skill.name, input={})
     try:
         assert await registry.execute_recorded(call, context) == 'Schedule read successfully'
-        await asyncio.wait_for(asyncio.gather(*writers), 30)
+        await asyncio.wait_for(asyncio.gather(*writers), 5)
         assert await registry.execute_recorded(call, context) == 'Schedule read successfully'
         assert skill.calls == 1
         async with memory.sessions() as db:

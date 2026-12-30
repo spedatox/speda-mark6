@@ -39,7 +39,7 @@ async def test_forge_runs_before_reply_finishes_and_later_chat_steers_same_worke
     @asynccontextmanager
     async def stream(**args):
         if len(bits.client.calls) == 1:
-            await asyncio.wait_for(started.wait(), 30)
+            await asyncio.wait_for(started.wait(), 5)
         async with original(**args) as result:
             yield result
     bits.client.stream_message = stream
@@ -47,7 +47,7 @@ async def test_forge_runs_before_reply_finishes_and_later_chat_steers_same_worke
     first = await bits.coordinator.start(1, room['id'], RoomInput(input_id='build', message='Build the project'))
     first_job = bits.coordinator.live[first['run_id']]
     try:
-        await asyncio.wait_for(started.wait(), 30)
+        await asyncio.wait_for(started.wait(), 5)
         # Wait only for the public round to release the conversation, not the worker.
         for _ in range(100):
             if (await bits.coordinator.inspect_run(1, first['run_id']))['status'] == 'waiting_tasks':
@@ -66,7 +66,7 @@ async def test_forge_runs_before_reply_finishes_and_later_chat_steers_same_worke
         assert live['stored_status'] == 'running' and live['messages'][0]['status'] == 'queued'
         assert 'Supervisor agent optimus' in live['messages'][0]['text']
         release.set()
-        await asyncio.wait_for(first_job, 30)
+        await asyncio.wait_for(first_job, 5)
         assert (await bits.coordinator.workers.inspect(1, task_id))['stored_status'] == 'succeeded'
     finally:
         release.set()
@@ -91,7 +91,7 @@ async def test_owner_can_steer_active_igor_reply_without_losing_context(memory, 
     admitted = await bits.coordinator.start(1, room['id'], RoomInput(input_id='threat-model', message='Explain the trust boundary'))
     job = bits.coordinator.live[admitted['run_id']]
     try:
-        await asyncio.wait_for(entered.wait(), 30)
+        await asyncio.wait_for(entered.wait(), 5)
         control = MissionControl(bits.coordinator)
         body = Steering(input_id='correction', message='Focus on offline threat modeling')
         accepted = await control.steer(1, admitted['run_id'], body)
@@ -101,7 +101,7 @@ async def test_owner_can_steer_active_igor_reply_without_losing_context(memory, 
         with pytest.raises(CoordinationError, match='another instruction'):
             await control.steer(1, admitted['run_id'], body.model_copy(update={'message': 'Different'}))
         finish.set()
-        await asyncio.wait_for(job, 30)
+        await asyncio.wait_for(job, 5)
         assert len(bits.client.calls) == 2
         assert 'Focus on offline threat modeling' in str(bits.client.calls[1]['messages'])
         async with memory.sessions() as db:
@@ -519,12 +519,12 @@ async def test_new_assignment_is_not_lost_while_dispatcher_is_finishing(memory, 
     try:
         first = await bits.projects.delegate(context, Delegate(role='autobot', task='First inspection', acceptance=['Inspect only']))
         bits.projects.kick(context.run_id)
-        await asyncio.wait_for(drained.wait(), 30)
+        await asyncio.wait_for(drained.wait(), 5)
         context.tool_call_id = 'additional-assignment'
         second = await bits.projects.delegate(context, Delegate(role='autobot', task='Additional inspection', acceptance=['Inspect only']))
         bits.projects.kick(context.run_id)
         release.set()
-        await asyncio.wait_for(bits.projects.dispatchers[context.run_id], 30)
+        await asyncio.wait_for(bits.projects.dispatchers[context.run_id], 5)
         assert executed == [first['task_id'], second['task_id']]
     finally:
         release.set()

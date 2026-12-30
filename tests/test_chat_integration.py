@@ -72,7 +72,7 @@ async def test_memory_supplied_in_first_request_and_stream_precedes_completion(m
     bits.client.final_allowed = asyncio.Event()
     generator = bits.orchestrator.run(memory.context("Ilayda and Erdem"))
     assert (await anext(generator)).type == SSEEventType.START
-    chunk = await asyncio.wait_for(anext(generator), 30)
+    chunk = await asyncio.wait_for(anext(generator), 1)
     assert chunk.type == SSEEventType.CHUNK
     assert not bits.client.final_allowed.is_set()
     assert "owner's sister" in model_input(bits.client.calls[0])

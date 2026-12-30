@@ -113,7 +113,7 @@ async def test_cancelled_effect_retains_unknown_receipt_and_never_replays(memory
         context.extra['loaded_tools'] = {name}
         call = Block(id='one-effect', name=name, input={})
         task = asyncio.create_task(registry.execute_recorded(call, context))
-        await asyncio.wait_for(started.wait(), 30)
+        await asyncio.wait_for(started.wait(), 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -189,7 +189,7 @@ async def test_real_streamable_http_negotiates_current_protocol():
     host_task = asyncio.create_task(host.serve(sockets=[listener]))
     client = MCPClient('http_fixture', transport='http', url=f'http://127.0.0.1:{port}/mcp', allowed_agents={'speda'})
     try:
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(5):
             while not host.started:
                 if host_task.done():
                     await host_task
@@ -201,7 +201,7 @@ async def test_real_streamable_http_negotiates_current_protocol():
     finally:
         await client.disconnect()
         host.should_exit = True
-        await asyncio.wait_for(host_task, 30)
+        await asyncio.wait_for(host_task, 5)
         listener.close()
 
 

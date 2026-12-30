@@ -45,13 +45,13 @@ async def test_title_is_generated_after_reply_and_visible_to_clients(memory, str
             frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
             assert frames[-1]["type"] == "done"
             session_id = frames[-1]["session_id"]
-            await asyncio.wait_for(started.wait(), 30)
+            await asyncio.wait_for(started.wait(), 2)
             assert (await http.get("/sessions")).json()[0]["title"] is None
 
             response = await http.post("/chat/speda", json={"session_id": session_id, "message": "Bir örnek ver."})
             assert response.status_code == 200 and '"done"' in response.text
             finish_title.set()
-            await asyncio.wait_for(asyncio.gather(*bits.coordinator.background), 30)
+            await asyncio.wait_for(asyncio.gather(*bits.coordinator.background), 2)
 
             assert len(calls) == 1
             assert calls[0]["role"] == "background"
@@ -88,11 +88,11 @@ async def test_untitled_legacy_session_gets_fallback_and_keeps_manual_rename(mem
                        content=[{"type": "text", "text": "Compare\n renewable energy storage methods"}]))
     try:
         await adapter.start(1, "speda", ClientChat(session_id=session.id, message="Continue"))
-        await asyncio.wait_for(started.wait(), 30)
+        await asyncio.wait_for(started.wait(), 2)
         if rename:
             await adapter.edit_session(1, session.id, title="My energy notes")
         finish_title.set()
-        await asyncio.wait_for(asyncio.gather(*bits.coordinator.background), 30)
+        await asyncio.wait_for(asyncio.gather(*bits.coordinator.background), 2)
         expected = "My energy notes" if rename else "Compare renewable energy storage methods"
         assert (await adapter.list_sessions(1, "speda", 10))[0]["title"] == expected
         assert (await adapter.room_for_session(1, session.id))["title"] == expected

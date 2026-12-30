@@ -549,7 +549,7 @@ async def test_chat_2360_parallel_research_subagents_preload_browse_and_wind_dow
                 saw_parallel = True
                 both_started.set()
             try:
-                await asyncio.wait_for(both_started.wait(), timeout=30)
+                await asyncio.wait_for(both_started.wait(), timeout=2.0)
             except TimeoutError:
                 pass
             finally:

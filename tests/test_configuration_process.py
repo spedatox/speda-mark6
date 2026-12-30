@@ -58,7 +58,7 @@ def test_managed_child_restart_persists_settings_and_changes_instance(tmp_path):
                 response = streams.enter_context(client.stream('GET', path))
                 assert response.status_code == 200
             assert client.post('/config/restart',json=restart).status_code==202
-            assert child.wait(timeout=30)==75
+            assert child.wait(timeout=8)==75
         child=launch(); second=ready()
         assert first!=second
         fresh=client.get('/config').json()
