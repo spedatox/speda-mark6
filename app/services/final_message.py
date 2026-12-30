@@ -20,12 +20,12 @@ def take_thread(text, tools, allowed):
     return (offered[-1] if offered else None), _TAG.sub("", text), moved
 
 
-def final_answer(text, tools, accept=bool):
+def final_answer(text, tools):
     """The text after the last tool call, or the nearest earlier passage when the turn ended on a tool.
-    `accept` says which passage counts; the whole text is returned when none does."""
+    `tools` must carry positions within this same `text`."""
     cuts = sorted({0, len(text), *(min(t["afterChars"], len(text)) for t in tools)})
     for start, end in reversed(list(zip(cuts, cuts[1:]))):
         passage = text[start:end].strip()
-        if passage and accept(passage):
+        if passage:
             return passage
     return text.strip()

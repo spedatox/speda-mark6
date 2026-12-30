@@ -1159,9 +1159,9 @@ class Coordinator:
             tools, judged = context.extra.get("display_tools", []), False
             if step.operation_id == "owner" and context.triggered_by == "n8n" and is_attention_watch(trigger):
                 raw_proposal = text
-                text, decision = await disposition(db, active, final_answer(text, tools, final_object),
-                                                   agent=step.agent_id)
-                # The verdict's message replaces the turn's text, so the old positions no longer apply.
+                # A watch's text is already its last message alone (see _speak). The tool positions count
+                # from the start of the whole turn, so cutting by them would lose the start of the notice.
+                text, decision = await disposition(db, active, text, agent=step.agent_id)
                 tools, judged = [{**tool, "afterChars": 0} for tool in tools], True
                 await self.event(db, room, "attention_disposition", "system",
                                  {"disposition": decision}, run_id, step.id)
