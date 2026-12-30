@@ -80,6 +80,11 @@ class ChatViewModel(
     private val _viewScope = MutableStateFlow(0L)
     val viewScope = _viewScope.asStateFlow()
     private var sessionLoadJob: Job? = null
+    private var liveListJob: Job? = null
+    /** The open chat and the activity its transcript was last checked against. */
+    private var seenActivity: Pair<Int, String>? = null
+    /** Bubbles deleted from this view; a reload must not bring them back. */
+    private val dropped = mutableSetOf<String>()
     private var roomJob: Job? = null
     private var workerFeedJob: Job? = null
     private var feedSession: Int? = null
@@ -329,12 +334,21 @@ class ChatViewModel(
     fun onAppBackground() {
         appForeground = false
         backgroundEpoch++
+        liveListJob?.cancel()
     }
 
     /** The owner is back: deliver whatever happened to a parked turn while away. */
     fun onAppForeground() {
         appForeground = true
         resumeParked()
+        // Chats move on the desktop too: keep the list current while the app is on screen.
+        liveListJob?.cancel()
+        liveListJob = viewModelScope.launch {
+            while (isActive) {
+                syncSessions()
+                delay(SESSION_REFRESH_MS)
+            }
+        }
     }
 
     private fun rememberPending(turn: PendingTurn?, agentId: String) {
@@ -501,19 +515,51 @@ class ChatViewModel(
      * reads "// NO SESSIONS" with no network and the transcripts already on disk
      * become unreachable.
      */
-    private fun refreshSessions() {
+    fun refreshSessions() {
+        viewModelScope.launch { syncSessions() }
+    }
+
+    private suspend fun syncSessions() {
         val cfg = state.value.config ?: return
-        viewModelScope.launch {
+        if (state.value.sessions.isEmpty()) {
             val cached = cache.loadSessions(cfg.agentId)
-            if (cached.isNotEmpty() && state.value.sessions.isEmpty()) {
-                dispatch(ChatAction.SetSessions(cached))
-            }
-            val server = api.fetchSessions(cfg)
-            if (server.isNotEmpty()) {
-                dispatch(ChatAction.SetSessions(server))
-                cache.saveSessions(cfg.agentId, server)
-            }
+            if (state.value.config != cfg) return
+            if (cached.isNotEmpty() && state.value.sessions.isEmpty()) dispatch(ChatAction.SetSessions(cached))
         }
+        val server = api.fetchSessions(cfg)
+        // The owner may have switched agents while we asked.
+        if (server.isEmpty() || state.value.config != cfg) return
+        if (server != state.value.sessions.toList()) {
+            dispatch(ChatAction.SetSessions(server))
+            cache.saveSessions(cfg.agentId, server)
+        }
+        syncOpenChat(cfg)
+    }
+
+    /**
+     * Reload the open chat when it changed on another device. The active-run
+     * watcher only sees a turn while it runs; one that began and ended between
+     * two checks, or an edit made on the desktop, shows up here as new activity.
+     */
+    private suspend fun syncOpenChat(cfg: AppConfig) {
+        val sid = state.value.activeSessionId ?: return
+        val activity = state.value.sessions.firstOrNull { it.id == sid }?.lastActivityAt ?: return
+        if (seenActivity == sid to activity) return
+        val epoch = viewEpoch
+        fun idle() = viewEpoch == epoch && state.value.config == cfg && state.value.activeSessionId == sid &&
+            !state.value.isStreaming && !turnInFlight && parked == null && sessionLoadJob?.isActive != true
+        if (!idle()) return
+        val rows = try { api.fetchMessages(cfg, sid) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { return }   // offline: the next refresh tries again
+        // Asked after the rows: a turn still running belongs to the watcher.
+        val runs = api.fetchActiveRunsOrNull(cfg) ?: return
+        if (rows.isEmpty() || runs.any { it.sessionId == sid } || !idle()) return
+        seenActivity = sid to activity
+        val saved = rows.filter { it.id !in dropped }
+        if (!transcriptChanged(state.value.messages, saved)) return
+        dispatch(ChatAction.SelectSession(sid, saved, state.value.activeProjectId))
+        cache.save(cfg.agentId, sid, saved)
     }
 
     fun selectSession(sessionId: Int, projectId: Int? = null) {
@@ -522,6 +568,7 @@ class ChatViewModel(
         stopSpeaking()
         leaveView()
         val epoch = viewEpoch
+        seenActivity = state.value.sessions.firstOrNull { it.id == sessionId }?.lastActivityAt?.let { sessionId to it }
         dispatch(ChatAction.SelectSession(sessionId, emptyList(), projectId))
         activeRunsWatcherJob?.cancel()
         reattachJob?.cancel()
@@ -790,7 +837,10 @@ class ChatViewModel(
     // ── Message actions (delete / regenerate / edit-and-resend) ─────────────────
 
     /** Drop a single message from the transcript (DELETE_MESSAGE). */
-    fun deleteMessage(id: String) = dispatch(ChatAction.DeleteMessage(id))
+    fun deleteMessage(id: String) {
+        dropped.add(state.value.messages.firstOrNull { it.id == id }?.serverMessageId?.toString() ?: id)
+        dispatch(ChatAction.DeleteMessage(id))
+    }
 
     /**
      * Regenerate: keep everything up to and including the user turn, drop the old
@@ -1376,7 +1426,8 @@ class ChatViewModel(
         return p.content // chunk/error/tool_result fields are strings
     }
 
-    private fun makeId(): String = UUID.randomUUID().toString().replace("-", "").take(8)
+    /** The letter keeps an all-digit id from being read as a server message id. */
+    private fun makeId(): String = "m" + UUID.randomUUID().toString().replace("-", "").take(8)
 
     /** The live config, or null — [collectStream] needs it to ask the backend
      *  whether a turn is still running before it calls the backend unreachable. */
@@ -1385,6 +1436,8 @@ class ChatViewModel(
     private companion object {
         /** How often a parked turn asks again while the backend is unreachable. */
         const val RESUME_RETRY_MS = 3_000L
+        /** How often the chat list is refreshed on screen — the desktop's pace. */
+        const val SESSION_REFRESH_MS = 10_000L
         val NET_ERROR = Regex(
             "failed to fetch|networkerror|load failed|err_connection|unable to resolve|connection refused|timeout|timed out|connection abort|software caused|socketexception|econnreset|broken pipe",
             RegexOption.IGNORE_CASE,

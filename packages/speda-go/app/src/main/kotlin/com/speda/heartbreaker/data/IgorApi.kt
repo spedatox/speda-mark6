@@ -439,7 +439,7 @@ class IgorApi(
         runCatching {
             getString(config, "/sessions?agent_id=${config.agentId}&limit=$limit")?.let { body ->
                 json.decodeFromString<List<SessionDto>>(body).map {
-                    Session(it.id, it.title, it.startedAt, it.projectId, it.projectName)
+                    Session(it.id, it.title, it.startedAt, it.projectId, it.projectName, it.lastActivityAt)
                 }
             }
         }.getOrNull() ?: emptyList()
@@ -583,7 +583,7 @@ class IgorApi(
                     "/projects/$projectId/sessions?agent_id=${config.agentId}",
                 )?.let { body ->
                     json.decodeFromString<List<SessionDto>>(body).map {
-                        Session(it.id, it.title, it.startedAt, it.projectId, it.projectName)
+                        Session(it.id, it.title, it.startedAt, it.projectId, it.projectName, it.lastActivityAt)
                     }
                 }
             }.getOrNull() ?: emptyList()
@@ -1947,6 +1947,7 @@ class IgorApi(
         val id: Int,
         val title: String? = null,
         @SerialName("started_at") val startedAt: String = "",
+        @SerialName("last_activity_at") val lastActivityAt: String? = null,
         // Absent on a backend older than projects — defaulted, never required.
         @SerialName("project_id") val projectId: Int? = null,
         @SerialName("project_name") val projectName: String? = null,

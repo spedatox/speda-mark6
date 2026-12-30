@@ -10,7 +10,7 @@ import java.time.format.DateTimeParseException
 /**
  * Time-grouped session list — literal port of groupSessions in Sidebar.tsx.
  * Buckets: Today / Yesterday / This week / This month / Older, empty groups
- * dropped, order preserved.
+ * dropped, order preserved. A chat is placed by its last message, as on desktop.
  */
 data class SessionGroup(val label: String, val items: List<Session>)
 
@@ -24,7 +24,7 @@ fun groupSessions(sessions: List<Session>, zone: ZoneId = ZoneId.systemDefault()
 
     val buckets = LABELS.associateWith { mutableListOf<Session>() }
     for (s in sessions) {
-        val started = parseStartedAt(s.startedAt, zone)
+        val started = parseStartedAt(s.lastActivityAt ?: s.startedAt, zone)
         val label = when {
             started == null -> "Older"
             !started.isBefore(today) -> "Today"

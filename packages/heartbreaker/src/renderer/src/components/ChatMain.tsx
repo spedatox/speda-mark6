@@ -7,7 +7,8 @@ import { useWorkerStreams } from '../lib/useWorkerStreams'
 import { useLiveSteering } from '../lib/useLiveSteering'
 import { useSettings } from '../store/settings'
 import type { SSEEvent } from '../lib/types'
-import { streamChat, fetchSessions, attachStream, fetchActiveRuns, cancelRun, fetchWelcome, answerAsk, newRequestId, AttachGone, type ActiveRun } from '../lib/api'
+import { transcriptChanged } from '../lib/transcriptSync'
+import { streamChat, fetchSessions, fetchMessages, attachStream, fetchActiveRuns, cancelRun, fetchWelcome, answerAsk, newRequestId, AttachGone, type ActiveRun } from '../lib/api'
 import { useProfile } from './Sidebar'
 import { TurnError } from './TurnError'
 import MessageList from './MessageList'
@@ -1297,7 +1298,41 @@ export default function ChatMain({ config, voiceOpen, onCloseVoice, partyEngaged
     }
   }, [state.activeSessionId, config, dispatch, t])
 
+  // ── Changes made on another device ────────────────────────────────────────
+  // The watcher above only sees a turn while it runs. One that began and ended
+  // between two checks, or an edit made on the phone, shows up as new activity
+  // in the live session list; reload the open chat then, if it really differs.
+  const seenActivityRef = useRef<{ sid: number | null; at?: string }>({ sid: null })
+  const droppedRef = useRef(new Set<string>())   // bubbles deleted from this view stay deleted
+  useEffect(() => {
+    const sid = state.activeSessionId
+    const at = state.sessions.find(s => s.id === sid)?.last_activity_at
+    if (seenActivityRef.current.sid !== sid) { seenActivityRef.current = { sid, at }; return }
+    if (sid == null || !at || at === seenActivityRef.current.at || state.isStreaming) return
+    let cancelled = false
+    const epoch = state.viewEpoch
+    // Our own turn moves the activity too; wait for the list refresh that follows it.
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await fetchMessages(config, sid)
+        // Asked after the rows: a turn still running belongs to the watcher.
+        const runs = await fetchActiveRuns(config, sid)
+        const now = stateRef.current
+        if (cancelled || !rows.length || runs.length || abortRef.current || now.isStreaming ||
+          now.viewEpoch !== epoch || now.activeSessionId !== sid) return
+        seenActivityRef.current = { sid, at }
+        const saved = rows.filter(m => !droppedRef.current.has(m.id))
+        const shown = now.messages
+        if (transcriptChanged(shown, saved)) dispatch({ type: 'SELECT_SESSION', payload: {
+          sessionId: sid, messages: saved, projectId: now.activeProjectId, expectedViewEpoch: epoch } })
+      } catch { /* offline: the next list refresh tries again */ }
+    }, 1500)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [state.sessions, state.activeSessionId, state.isStreaming, state.viewEpoch, config, dispatch])
+
   const handleDelete = useCallback((id: string) => {
+    const saved = stateRef.current.messages.find(m => m.id === id)?.serverMessageId
+    droppedRef.current.add(saved != null ? String(saved) : id)
     dispatch({ type: 'DELETE_MESSAGE', payload: { id } })
   }, [dispatch])
 

@@ -157,6 +157,8 @@ data class Session(
      *  these rows rather than hiding them. */
     val projectId: Int? = null,
     val projectName: String? = null,
+    /** When the chat last had a message. Null from a backend older than the field. */
+    val lastActivityAt: String? = null,
 )
 
 /**

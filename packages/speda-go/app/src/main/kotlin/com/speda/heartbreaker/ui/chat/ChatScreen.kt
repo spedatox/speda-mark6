@@ -291,6 +291,7 @@ fun ChatScreen(
     }
 
     var drawerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(drawerOpen) { if (drawerOpen) vm.refreshSessions() }
     var settingsOpen by remember { mutableStateOf(false) }
     // The Skyfall countdown, from EITHER route: Speda arming it over chat lands
     // on the view model's channel below, and the Protocols pane hands one up
