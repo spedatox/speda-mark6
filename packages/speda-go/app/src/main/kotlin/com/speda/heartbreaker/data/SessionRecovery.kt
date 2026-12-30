@@ -20,10 +20,10 @@ class SseDecoder {
         if (line.isEmpty()) return finish()
         if (!line.startsWith("data:")) return null
         bytes += line.substring(5).toByteArray(Charsets.UTF_8).size + 1
-        if (bytes > 256_000) throw ApiFailure("Stream frame exceeds the recovery limit", false)
+        if (bytes > 16_000_000) throw ApiFailure("Stream frame exceeds the recovery limit", false)
         if (data.isNotEmpty()) data.append('\n')
         data.append(line.substring(5).removePrefix(" "))
-        if (data.length > 256_000) throw ApiFailure("Stream frame exceeds the recovery limit", false)
+        if (data.length > 16_000_000) throw ApiFailure("Stream frame exceeds the recovery limit", false)
         return null
     }
     fun finish(): SseEvent? {
