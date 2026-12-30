@@ -3,7 +3,6 @@ from app.models.message import Message
 from app.schemas.coordination import CreateRoom, RoomInput
 from app.schemas.llm import Block
 from app.services.final_message import final_answer, take_thread
-from app.services.watch_attention import final_object
 from tests.test_coordination import reply, setup, tool
 
 
@@ -30,11 +29,39 @@ def test_a_turn_that_ends_on_a_tool_still_sends_its_message():
     assert final_answer('', after(0)) == ''
 
 
-def test_a_mail_verdict_is_read_without_the_notes_before_it():
-    verdict = 'Your exam is on Monday.\n{"disposition":"notify","notice":"Exam Monday"}'
-    text = 'Let me file this first.' + verdict
-    assert final_answer(text, after(23), final_object) == verdict
-    assert final_answer(text + 'Filed.', after(23, len(text)), final_object) == verdict
+async def test_a_mail_notice_keeps_its_beginning_after_working_notes(memory):
+    from app.schemas.trigger import TriggerRequest
+    from tests.test_open_loops import gmail_message, inbox_watcher
+    bits, _, service, loops, row, body = await inbox_watcher(memory)
+
+    async def get(provider, path, token, **kwargs):
+        if path == '/messages':
+            return {'messages': [] if 'in:sent' in kwargs['params']['q'] else [{'id': 'm1'}]}
+        return gmail_message('m1', 'thread-a', 'BT <bt@uni.example>', 'New password', 'Log in once')
+
+    async def ask(*args, **kwargs):
+        return {'decisions': [{'id': 'm1', 'relevant': True, 'loop_id': None, 'reason': 'Account access'}]}
+
+    service.get, loops._ask = get, ask
+    observed = await service.scan(1, 'google', body)
+    notice = 'BT answered: there is a temporary password for the club account.\n\nLog in once and set your own.'
+    step = tool({'action': 'list'})
+    step.content.insert(0, Block(type='text', text='Let me check what is still open first.'))
+    bits.client.script = [step, reply(notice + '\n{"disposition":"notify","notice":"New password","source_ids":["m1"]}')]
+    sent = []
+
+    class Outbox:
+        async def enqueue_run(self, db, run, room, step, text): sent.append(text)
+        async def drain(self, owner): pass
+    bits.coordinator.deliveries = Outbox()
+    run = await bits.coordinator.automations.admissions.start(1, 'sentinel', TriggerRequest(payload={
+        'automation_key': row.public_key, 'automation_revision': 1, 'data': {'fingerprint': observed['fingerprint']}},
+        output_mode='push', idempotency_key='notes-then-notice'))
+    await bits.coordinator.live[run['run_id']]
+    async with memory.sessions() as db:
+        saved = (await db.scalars(select(Message).where(Message.role == 'assistant'))).all()[-1]
+    assert sent == [notice] and saved.content[0]['text'] == notice
+    await bits.coordinator.shutdown()
 
 
 async def test_a_push_carries_the_answer_and_the_chat_keeps_the_notes(memory):
