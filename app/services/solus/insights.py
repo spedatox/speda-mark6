@@ -44,7 +44,7 @@ async def habits(db, user_id, book_id, period, *, months=6, today=None):
     show = lambda value: money(value, scale)
     if not rows:
         return {"period": period, "currency": book.currency, "compared_months": [], "months": [], "categories": [],
-            "repeated": [], "note": "Nothing recorded up to this month."}
+            "received_items": [], "repeated": [], "note": "Nothing recorded up to this month."}
     began = rows[0].occurred_on.strftime("%Y-%m")
     earlier = [shift_month(first, -n, 1).strftime("%Y-%m") for n in range(months, 0, -1)]
     # The month the record begins in is partial, so it is no baseline.
@@ -52,13 +52,15 @@ async def habits(db, user_id, book_id, period, *, months=6, today=None):
     window = {*earlier, period}
     spent, same_days = defaultdict(lambda: defaultdict(int)), defaultdict(lambda: defaultdict(int))
     counts, received = defaultdict(lambda: defaultdict(int)), defaultdict(lambda: defaultdict(int))
-    repeated = defaultdict(list)
+    repeated, arrived = defaultdict(list), []
     for row in rows:
         month = row.occurred_on.strftime("%Y-%m")
         if month not in window:
             continue
         if row.account_type == "income":
             received[month][row.name] -= row.amount_minor
+            if month == period:
+                arrived.append((-row.amount_minor, row))
             continue
         spent[row.name][month] += row.amount_minor
         if row.amount_minor > 0:
@@ -89,9 +91,12 @@ async def habits(db, user_id, book_id, period, *, months=6, today=None):
     often.sort(key=lambda item: -sum(amount for _, amount, _ in item[1]))
     return {"period": period, "through": min(last, today).isoformat(), "currency": book.currency,
         "compared_months": earlier, "months": history, "categories": categories,
+        # The owner notes the real source of a transfer in its description.
+        "received_items": [{"date": row.occurred_on.isoformat(), "description": row.description, "amount": show(value),
+            "category": row.name} for value, row in sorted(arrived, key=lambda item: -abs(item[0]))[:25]],
         "repeated": [{"printed_as": text, "category": seen[-1][2], "purchases": len(seen),
             "months": len({m for m, *_ in seen}), "total": show(sum(a for _, a, _ in seen)),
             "typical": show(median_high([a for _, a, _ in seen]))} for text, seen in often[:15]],
         "note": "Usual means the median of the compared months. Card purchases count in full when made, so installments "
             "do not repeat. Received includes money the owner moved in from their own other accounts; received_from shows it "
-            "separately, and it is not earnings. Repeated groups identical printed names only."}
+            "separately, and it is not earnings unless its description in received_items names the real source. Repeated groups identical printed names only."}

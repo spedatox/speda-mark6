@@ -565,6 +565,9 @@ async def test_habits_compare_a_running_month_with_the_same_days_before(ledger):
         assert (clothing["spent"], clothing["usual_month"], clothing["usual_by_this_day"], clothing["difference"]) == ("250.00", "500.00", "100.00", "150.00")
         assert [(m["left"], m.get("running")) for m in seen["months"]] == [("500.00", None)] * 3 + [("-250.00", True)]
         assert seen["months"][0]["received_from"] == {"Earnings": "1000.00"}
+        assert seen["received_items"] == []
+        july = await habits(db, 1, book, "2026-07", today=date(2026, 8, 10))
+        assert july["received_items"] == [{"date": "2026-07-01", "description": "Salary", "amount": "1000.00", "category": "Earnings"}]
         assert seen["repeated"][0]["purchases"] == 7 and seen["repeated"][0]["months"] == 4
         with pytest.raises(ValueError, match="not started"):
             await habits(db, 1, book, "2026-09", today=date(2026, 8, 10))
