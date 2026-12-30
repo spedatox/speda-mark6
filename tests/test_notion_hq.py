@@ -12,7 +12,8 @@ DS = {key: f"ds-{key}" for key in ("terms", "courses", "instructors", "lectures"
                                    "journal", "observations", "open_loops", "inbox")}
 SCHEMAS = {
     "courses": {"Name": "title", "Code": "rich_text", "Status": "select", "Summary": "rich_text",
-                "Instructor": "relation", "Term": "relation", "Lectures": "relation", "Materials": "relation"},
+                "Instructor": "relation", "Term": "relation", "Lectures": "relation", "Materials": "relation",
+                "Exam Date": "date"},
     "lectures": {"Title": "title", "Course": "relation", "Date": "date", "Week": "number", "Topics": "multi_select",
                  "State": "select", "Author": "select", "Summary": "rich_text"},
     "materials": {"Title": "title", "Course": "relation", "Kind": "select", "Link": "url", "Author": "select",
@@ -343,13 +344,57 @@ async def test_an_unconfirmed_write_is_reported_and_not_repeated(notion, tools, 
 
 
 async def test_overview_lists_what_needs_upkeep(notion, tools):
-    notion.add("courses", "course-411", Name="Supply Chain", Code="MAR411", Status="Active")
+    notion.add("courses", "course-411", Name="Supply Chain", Code="MAR411", Status="Active",
+               **{"Exam Date": "2999-01-08T14:00:00+03:00"})
+    notion.add("left_for_you", "n3", Title="Ch 1", Kind="Study Note", Status="Read", Course=["course-411"])
+    notion.add("left_for_you", "n4", Title="Ch 2", Kind="Study Note", Status="Read", Due="2999-01-08", Course=["course-411"])
+    notion.add("left_for_you", "n5", Title="Ch 0", Kind="Study Note", Status="Done", Course=["course-411"])
     notion.add("left_for_you", "n1", Title="Ch 4", Kind="Study Note", Status="Unread", Due="2020-01-01", Course=["course-243"])
     notion.add("left_for_you", "n2", Title="Later", Kind="Quiz", Status="Unread", Due="2999-01-01")
     notion.add("open_loops", "l1", Title="No date", Status="Open")
     assert (await call(tools, "hq_overview", {}))["upkeep"] == {
         "overdue_left_for_you": [{"id": "n1", "title": "Ch 4", "due": "2020-01-01"}], "overdue_open_loops": [],
-        "active_courses_without_a_study_note": ["MAR411"]}
+        "active_courses_without_a_study_note": [],
+        "left_for_you_without_a_course": [{"id": "n2", "title": "Later"}],
+        "study_notes_not_due_on_exam_day": [{"id": "n3", "title": "Ch 1", "due": None}],
+        "active_courses_without_an_exam_date": ["MIS243"]}
+
+
+class Calendar:
+    """The registry as hq_overview sees it: one authorized, possibly failing, calendar tool."""
+    _mcp_original_names = {"google_calendar__calendar_list_events": "calendar_list_events"}
+
+    def __init__(self, result="- [e1] 2027-01-11T11:00:00+03:00 — MIS 243 Final", offered=True):
+        self.result, self.is_offered, self.calls = result, offered, []
+
+    def list_tools(self, context, include_deferred=False):
+        return [{"name": name} for name in self._mcp_original_names] if self.is_offered else []
+
+    async def execute(self, name, args, context):
+        self.calls.append((name, args))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+async def test_overview_carries_the_calendar_or_says_it_is_missing(notion):
+    async def overview(calendar):
+        hq = NotionHQ(Token(), INDEX, transport=httpx.MockTransport(notion.handler))
+        return await call({s.name: s for s in hq_skills(hq, calendar)}, "hq_overview", {})
+
+    calendar = Calendar()
+    assert "11:00" in (await overview(calendar))["calendar"]
+    name, args = calendar.calls[0]
+    assert name == "google_calendar__calendar_list_events" and args["time_min"] < args["time_max"]
+    for broken in (Calendar(result=RuntimeError("down")), Calendar(offered=False), None):
+        result = await overview(broken)
+        assert result["status"] == "ok" and "do not change any date" in result["calendar"]
+
+
+async def test_exam_date_is_filed_on_the_course(notion, tools):
+    when = "2027-01-11T11:00:00+03:00"
+    assert (await call(tools, "hq_update", {"page_id": "course-243", "exam_date": when}))["status"] == "updated"
+    assert (await call(tools, "hq_overview", {}))["courses"][0]["exam_date"] == when
 
 
 async def test_overview_carries_the_playbook_and_survives_without_it(notion, tools):

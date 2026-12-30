@@ -221,7 +221,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     from app.services.notion_hq import NotionHQ
     from app.skills.notion_hq import hq_skills
     app.state.notion_hq = NotionHQ(NotionToken(), settings.notion_hq_index_page)
-    for skill in hq_skills(app.state.notion_hq):
+    for skill in hq_skills(app.state.notion_hq, registry):
         await registry.register_skill(skill)
     from app.skills.search_history import SearchHistorySkill
     await registry.register_skill(SearchHistorySkill(lookup))

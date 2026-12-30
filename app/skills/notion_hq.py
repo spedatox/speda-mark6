@@ -1,15 +1,19 @@
 """Ultron's Notion headquarters, as five verbs over the HQ Index map."""
 import asyncio
 import json
-from datetime import datetime
+import logging
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.services.notion_hq import DATABASES, NotionHQError, normalize_code
 from app.services.room_attachments import Attachments
 from app.skills.base import Skill
 
+logger = logging.getLogger(__name__)
+
 # Notion is an app-scoped credential connected by the owner (see NotionMCPClient.allowed_users).
 OWNER_USERS = frozenset({1})
+CALENDAR_SECONDS = 8
 WRITABLE = ("lectures", "materials", "left_for_you", "journal", "observations", "open_loops",
             "inbox", "instructors", "courses", "terms")
 
@@ -20,7 +24,7 @@ FIELDS = {
     "week": "Week", "topics": "Topics", "area": "Area", "evidence": "Evidence", "next_step": "Next Step",
     "link": "Link", "note": "Note", "due": "Due", "code": "Code", "email": "Email", "office": "Office",
     "teaching_style": "Teaching Style", "exam_style": "Exam Style", "academic_year": "Academic Year",
-    "season": "Season", "start": "Start", "end": "End",
+    "season": "Season", "start": "Start", "end": "End", "exam_date": "Exam Date",
 }
 DATE_PROPERTIES = ("Date", "Last Confirmed")
 CREATE_DEFAULTS = {"left_for_you": {"Status": "Unread"}, "open_loops": {"Status": "Open"},
@@ -73,6 +77,7 @@ _FIELD_SCHEMA = {
     "link": {"type": "string", "maxLength": 2000, "description": "URL (Materials, Inbox)."},
     "note": {"type": "string", "maxLength": 1000, "description": "Inbox: what the item is and where it should go."},
     "code": {"type": "string", "maxLength": 16, "description": "Courses: the course code itself."},
+    "exam_date": {"type": "string", "description": "Courses: the next exam as Google Calendar has it, ISO with time and offset, e.g. 2027-01-11T11:00:00+03:00."},
     "term_id": {"type": "string", "description": "Courses: page ID of the Terms row."},
     "instructor_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Courses: page IDs of Instructors rows."},
     "email": {"type": "string", "maxLength": 200}, "office": {"type": "string", "maxLength": 200},
@@ -103,8 +108,9 @@ class _HQSkill(Skill):
     restricted_to = frozenset({"ultron"})
     requires_network = True
 
-    def __init__(self, hq):
+    def __init__(self, hq, registry=None):
         self.hq = hq
+        self.registry = registry
 
     def offered(self, context):
         return getattr(context, "user_id", None) in OWNER_USERS
@@ -174,18 +180,39 @@ class HQOverviewSkill(_HQSkill):
         "this term's courses (code, name, instructors, page IDs), unread Left For You items, open loops, active "
         "observations, unsorted inbox items and the most recent lectures. Use it at the start of any academic work in Notion — studying, note-taking, preparing "
         "a pack, or when the owner asks what is in the workspace — so you know the page IDs before reading or writing. "
-        "Do not use it to read note contents (use hq_read) or to search a whole database (use hq_list); grades, "
-        "attendance and dates are not here. Returns JSON with filing_protocol, study_note_playbook (the owner-approved standard every "
-        "Study Note must follow), upkeep (overdue items to close or re-date, and active courses that have no study note), term, courses, left_for_you, "
+        "Do not use it to read note contents (use hq_read) or to search a whole database (use hq_list); grades "
+        "and attendance are not here. Returns JSON with filing_protocol, study_note_playbook (the owner-approved standard every "
+        "Study Note must follow), calendar (the owner's Google Calendar for the next 30 days, which every date in HQ must agree with), upkeep (overdue items, items "
+        "with no course, study notes not due on their course's exam day, courses with no exam date or no study note), term, courses, left_for_you, "
         "open_loops, observations, inbox and recent_lectures, each row carrying its page id, title, summary and key properties."
     )
     input_schema = {"type": "object", "properties": {}, "additionalProperties": False}
+
+    async def calendar(self, context):
+        """The next 30 days of the primary calendar through the normal tool authorization, or why it is missing."""
+        missing = "Could not be read; do not change any date in HQ until calendar_list_events works."
+        if self.registry is None:
+            return missing
+        names = getattr(self.registry, "_mcp_original_names", {})
+        name = next((tool["name"] for tool in self.registry.list_tools(context, include_deferred=True)
+                     if names.get(tool["name"], tool["name"]) == "calendar_list_events"), None)
+        if name is None:
+            return missing
+        now = datetime.now(ZoneInfo("UTC")).replace(microsecond=0)
+        try:
+            async with asyncio.timeout(CALENDAR_SECONDS):
+                return str(await self.registry.execute(name, {
+                    "time_min": f"{now:%Y-%m-%dT%H:%M:%SZ}", "time_max": f"{now + timedelta(days=30):%Y-%m-%dT%H:%M:%SZ}",
+                    "max_results": 50}, context))
+        except Exception as error:
+            logger.warning("hq_calendar_unavailable", extra={"error_type": type(error).__name__})
+            return missing
 
     async def run(self, args, context):
         await self.hq.map()
         newest = [{"property": "Date", "direction": "descending"}]
         soonest = [{"property": "Due", "direction": "ascending"}]
-        term, courses, instructors, unread, loops, inbox, lectures, observations, notes, playbook = await asyncio.gather(
+        term, courses, instructors, unread, loops, inbox, lectures, observations, notes, playbook, calendar, course_schema = await asyncio.gather(
             self.hq.query("terms", [{"property": "Status", "select": {"equals": "Current"}}], limit=2),
             self.hq.query("courses", [{"property": "Status", "select": {"equals": "Active"}}], limit=40),
             self.hq.query("instructors", limit=100),
@@ -195,7 +222,7 @@ class HQOverviewSkill(_HQSkill):
             self.hq.query("lectures", sorts=newest, limit=8),
             self.hq.query("observations", [{"property": "Status", "select": {"equals": "Active"}}], limit=30),
             self.hq.query("left_for_you", [{"property": "Kind", "select": {"equals": "Study Note"}}], limit=100),
-            self.hq.playbook())
+            self.hq.playbook(), self.calendar(context), self.hq.schema("courses"))
         names = {item["id"]: item["title"] for item in instructors[0]}
         active = []
         for course in courses[0]:
@@ -203,17 +230,31 @@ class HQOverviewSkill(_HQSkill):
             active.append({"id": course["id"], "code": props.get("Code"), "name": course["title"],
                            "instructors": [names.get(i, i) for i in props.get("Instructor", [])],
                            "summary": props.get("Summary"), "lectures": len(props.get("Lectures", [])),
-                           "materials": len(props.get("Materials", []))})
+                           "materials": len(props.get("Materials", [])),
+                           **({"exam_date": props["Exam Date"]} if props.get("Exam Date") else {})})
         today = datetime.now(ZoneInfo(context.timezone or "UTC")).date().isoformat()
 
         def overdue(rows):
             return [{"id": r["id"], "title": r["title"], "due": r["properties"]["Due"]}
                     for r in rows if (r["properties"].get("Due") or today) < today]
 
+        exam_day = {c["id"]: c["exam_date"][:10] for c in active if c.get("exam_date")}
+
+        def off_exam_day(note):
+            days = {exam_day[c] for c in note["properties"].get("Course", []) if c in exam_day}
+            return days and (note["properties"].get("Due") or "")[:10] not in days
+
         noted = {course for note in notes[0] for course in note["properties"].get("Course", [])}
         upkeep = {"overdue_left_for_you": overdue(unread[0]), "overdue_open_loops": overdue(loops[0]),
                   "active_courses_without_a_study_note": [c["code"] or c["name"] for c in active if c["id"] not in noted]}
-        return _result(status="ok", upkeep=upkeep, filing_protocol=self.hq.protocol,
+        upkeep["left_for_you_without_a_course"] = [
+            {"id": r["id"], "title": r["title"]} for r in unread[0] if not r["properties"].get("Course")]
+        upkeep["study_notes_not_due_on_exam_day"] = [
+            {"id": n["id"], "title": n["title"], "due": n["properties"].get("Due")}
+            for n in notes[0] if n["properties"].get("Status") != "Done" and off_exam_day(n)]
+        if "Exam Date" in course_schema:
+            upkeep["active_courses_without_an_exam_date"] = [c["code"] or c["name"] for c in active if not c.get("exam_date")]
+        return _result(status="ok", calendar=calendar, upkeep=upkeep, filing_protocol=self.hq.protocol,
                        study_note_playbook=playbook or "Unavailable right now; tell the owner before writing a study note.",
                        term=_brief(term[0]), courses=sorted(active, key=lambda c: c["code"] or ""),
                        left_for_you=_brief(unread[0]), open_loops=_brief(loops[0]), inbox=_brief(inbox[0]),
@@ -442,6 +483,6 @@ class HQFileSkill(_HQSkill):
         return _result(status="ok" if not failed else "partial", **counts, failed=failed, results=results)
 
 
-def hq_skills(hq):
-    return [HQOverviewSkill(hq), HQListSkill(hq), HQReadSkill(hq), HQCreateSkill(hq), HQUpdateSkill(hq),
+def hq_skills(hq, registry=None):
+    return [HQOverviewSkill(hq, registry), HQListSkill(hq), HQReadSkill(hq), HQCreateSkill(hq), HQUpdateSkill(hq),
             HQFileSkill(hq)]

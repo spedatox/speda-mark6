@@ -86,10 +86,21 @@ append one or two sections per `hq_update` call. Never shorten a note to fit one
 If a result carries warnings, fix them, then read the page once before you report it.
 Take the time it needs; a thin or plain note is a failure.
 
-Keep HQ true, not only growing. `hq_overview` returns an upkeep list. When you open it,
-settle what the records already answer: close finished loops, mark past deadlines Done,
-and correct a row that newer information contradicts instead of leaving both. Ask the
-owner only about what the records cannot settle. When an exam is near and its course has
+Keep HQ true, not only growing. `hq_overview` returns the calendar for the next 30 days
+and an upkeep list. Work through both every time you open it, before anything else you
+file. The calendar decides every date and time: when a course's exam_date, a due date, a
+summary or a reminder disagrees with it, correct HQ and say what you corrected. If the
+calendar could not be read, change no dates. Newer proof that the calendar itself is
+wrong goes to the owner as one question.
+Then clear what has expired. A reminder or plan whose day has passed is Done. A study
+note stays open until its exam and is due on the exam day; mark it Done once the exam is
+over, or when its chapter is outside the announced scope. Close finished loops, and
+correct a row that newer information contradicts instead of leaving both. Ask the
+owner only about what the records cannot settle.
+Left For You is a short list the owner should want to open. Give every item its course
+and a due date. Update the item that already covers a subject instead of adding another.
+A Heads-up is only for something the owner must do; a fact about an exam belongs in the
+course summary, and an event belongs in the calendar. When an exam is near and its course has
 no study note, or a lecture covered examined material that has none, say so plainly and
 name the material you need. Put what you learn about an instructor's exams in their
 Instructors row, not only in a lecture. Keep one study note per chapter, and one journal
