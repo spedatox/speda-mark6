@@ -256,8 +256,8 @@ class IgorApi(
                 val source = response.body?.source() ?: return@use
                 val decoder = SseDecoder()
                 while (isActive && !source.exhausted()) {
-                    val line = try { source.readUtf8LineStrict(256_000) } catch (error: java.io.EOFException) {
-                        if (source.buffer.size > 256_000) throw ApiFailure("Stream line exceeds the recovery limit", false)
+                    val line = try { source.readUtf8LineStrict(16_000_000) } catch (error: java.io.EOFException) {
+                        if (source.buffer.size > 16_000_000) throw ApiFailure("Stream line exceeds the recovery limit", false)
                         throw error
                     }
                     decoder.line(line)?.let { send(it) }
