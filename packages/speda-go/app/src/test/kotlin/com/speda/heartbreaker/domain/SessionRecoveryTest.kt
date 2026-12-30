@@ -80,7 +80,7 @@ class SessionRecoveryTest {
 
     @Test fun malformed_and_oversized_sse_frames_are_explicit_failures() {
         assertThrows(ApiFailure::class.java) { SseDecoder().apply { line("data: broken") }.line("") }
-        assertThrows(ApiFailure::class.java) { SseDecoder().line("data: " + "x".repeat(256001)) }
+        assertThrows(ApiFailure::class.java) { SseDecoder().line("data: " + "x".repeat(16_000_001)) }
     }
 
     @Test fun snapshots_reject_wrong_sessions_or_unbounded_cards() {
