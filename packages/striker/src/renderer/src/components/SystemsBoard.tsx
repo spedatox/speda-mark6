@@ -9,6 +9,8 @@ import { useIsMobile } from '../lib/useIsMobile'
 import { fetchModels, getConnections, getBudgetMode, setConnection, fetchMemoryFiles } from '../lib/api'
 import type { ConnectionInfo, MemoryFileInfo } from '../lib/api'
 import type { AppConfig, ModelInfo } from '../lib/types'
+import TokenLedger from './TokenLedger'
+import { useT } from '../lib/i18n'
 import MemoryExplorerModal from './MemoryExplorerModal'
 import MemoryEditorModal from './MemoryEditorModal'
 import GlassFolderIcon from './GlassFolderIcon'
@@ -343,6 +345,8 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
   const [rtt, setRtt] = useState<number[]>([])
   const [memFiles, setMemFiles] = useState<MemoryFileInfo[]>([])
   const [banksWide, setBanksWide] = useState(false)
+  const usageText = useT().usage
+  const [showUsage, setShowUsage] = useState(false)
   const [showExplorer, setShowExplorer] = useState(false)
   const [explorerInitialPath, setExplorerInitialPath] = useState<string | null>(null)
   const [editorFile, setEditorFile] = useState<MemoryFileInfo | null>(null)
@@ -370,12 +374,13 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
     // Esc retracts the extended knowledge bank first; a second Esc closes the board.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      if (showUsage) return
       if (banksWide) setBanksWide(false)
       else onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, banksWide])
+  }, [onClose, banksWide, showUsage])
 
   const applyFresh = (f: MemoryFileInfo) => {
     setMemFiles(prev => prev.map(x => (x.path === f.path ? { ...x, ...f } : x)))
@@ -422,6 +427,10 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
           MODE / 3Dx. 78A
         </span>
         <span style={{ flex: 1 }} />
+        <button onClick={() => setShowUsage(true)} style={{
+          border: '1px solid currentColor', background: 'transparent', cursor: 'pointer',
+          color: 'var(--hb-icon)', font: 'inherit', fontSize: '0.7rem', padding: '2px 10px',
+        }}>{usageText.open}</button>
         <span className="hb-hide-sm" style={{ fontFamily: MONO, fontSize: '0.56rem', color: 'var(--hb-icon)', textTransform: 'none' }}>
           ver 17 · MK VI
         </span>
@@ -809,6 +818,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
           }}
         />
       )}
+      {showUsage && <TokenLedger config={config} onClose={() => setShowUsage(false)} />}
     </div>
   )
 }

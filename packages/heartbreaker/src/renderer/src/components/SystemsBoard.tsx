@@ -14,6 +14,7 @@ import AgentModelPicker from './AgentModelPicker'
 import GlassSelect from './GlassSelect'
 import { Skeleton, SkeletonList } from './Skeleton'
 import Iacon from './Iacon'
+import TokenLedger from './TokenLedger'
 import { iaconApi } from '../lib/iacon'
 import type { BankId, IaconBoard } from '../lib/iacon'
 import { useT } from '../lib/i18n'
@@ -277,6 +278,8 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
   const [budgetMode, setBudgetMode] = useState(true)
   const [rtt, setRtt] = useState<number[]>([])
   const t = useT().iacon
+  const usageText = useT().usage
+  const [showUsage, setShowUsage] = useState(false)
   const [memory, setMemory] = useState<IaconBoard | null>(null)
   const [showIacon, setShowIacon] = useState<{ bank: BankId | null } | null>(null)
   const [agentInfos, setAgentInfos] = useState<AgentModelInfo[]>([])
@@ -313,11 +316,11 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (!showIacon) onClose()
+      if (!showIacon && !showUsage) onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, showIacon])
+  }, [onClose, showIacon, showUsage])
 
   const toggleServer = async (c: ConnectionInfo) => {
     setServers(ss => ss.map(s => s.server === c.server ? { ...s, active: !c.active } : s))
@@ -400,6 +403,8 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
           Model routing · toolsets · bandwidth
         </span>
         <span style={{ flex: 1 }} />
+        <button className="hb-btn hb-btn-tint" onClick={() => setShowUsage(true)}
+          style={{ height: 30, padding: '0 14px', flexShrink: 0, fontSize: '0.8125rem', cursor: 'pointer' }}>{usageText.open}</button>
         {health.tools != null && (
           <span className="glass-round" style={{
             display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
@@ -761,6 +766,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
       </Panel>
 
       {showIacon && <Iacon config={config} start={showIacon.bank} onClose={() => setShowIacon(null)} onChanged={setMemory} />}
+      {showUsage && <TokenLedger config={config} onClose={() => setShowUsage(false)} />}
     </div>
   )
 }

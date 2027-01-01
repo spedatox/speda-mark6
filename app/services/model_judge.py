@@ -35,10 +35,11 @@ async def ask_json(client, *, system: str, payload, user_id: int, agent_id: str 
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     try:
         async with asyncio.timeout(timeout):
+            labels = {"purpose": purpose, "request_id": request_id}
             response = await client.create_message(
                 model=model, system=system, messages=[{"role": "user", "content": content}],
                 role=role, tools=[], max_tokens=max_tokens,
-                user_id=user_id, agent_id=agent_id, **({"policy": policy} if policy is not None else {}))
+                user_id=user_id, agent_id=agent_id, usage=labels, **({"policy": policy} if policy is not None else {}))
     except Exception as exc:  # noqa: BLE001 — callers choose how to treat "no answer"
         logger.info("model_judge_unavailable", extra={"request_id": request_id, "purpose": purpose,
                                                       "error_type": type(exc).__name__,

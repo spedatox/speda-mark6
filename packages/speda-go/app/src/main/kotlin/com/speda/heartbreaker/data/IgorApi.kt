@@ -1284,6 +1284,30 @@ class IgorApi(
             }.getOrNull() ?: emptyList()
         }
 
+    // ── Token ledger (GET /usage) ────────────────────────────────────────────────
+
+    private fun usageQuery(days: Int, filters: Map<String, String>): String =
+        (mapOf("days" to days.toString()) + filters).entries.joinToString("&") { (key, value) ->
+            "$key=${java.net.URLEncoder.encode(value, "UTF-8")}"
+        }
+
+    /** Totals and breakdowns; null when Igor cannot be reached. */
+    suspend fun usageSummary(config: AppConfig, days: Int, filters: Map<String, String>): UsageSummary? = withContext(Dispatchers.IO) {
+        runCatching {
+            getString(config, "/usage/summary?${usageQuery(days, filters)}")?.let { json.decodeFromString<UsageSummary>(it) }
+        }.getOrNull()
+    }
+
+    /** Single model calls, newest first; null when Igor cannot be reached. */
+    suspend fun usageCalls(
+        config: AppConfig, days: Int, filters: Map<String, String>, missed: Boolean, offset: Int, limit: Int,
+    ): List<UsageCall>? = withContext(Dispatchers.IO) {
+        runCatching {
+            getString(config, "/usage/calls?${usageQuery(days, filters)}&missed=$missed&offset=$offset&limit=$limit")
+                ?.let { json.decodeFromString<List<UsageCall>>(it) }
+        }.getOrNull()
+    }
+
     // ── Legion worker model routing (GET/POST /agents/legion-models) ─────────────
 
     suspend fun fetchLegionModels(config: AppConfig): List<LegionModelInfo> = withContext(Dispatchers.IO) {

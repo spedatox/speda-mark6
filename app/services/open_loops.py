@@ -108,12 +108,13 @@ class OpenLoops:
         self.sessions, self.client, self.memory_runtime = sessions, client, memory_runtime
         self.pending: set[int] = set()
 
-    async def _ask(self, owner, agent, system, content, *, seconds, max_tokens):
+    async def _ask(self, owner, agent, system, content, *, seconds, max_tokens, purpose, session_id=None):
         async with asyncio.timeout(seconds):
             policy = await self.client.policy.resolve(user_id=owner, agent_id=agent, role="background",
                                                       deadline=monotonic() + seconds)
             result = await self.client.create_message(model=policy.spec.ref, user_id=owner, agent_id=agent,
                 role="background", policy=replace(policy, fallbacks=()), max_tokens=max_tokens,
+                usage={"purpose": purpose, "session_id": session_id},
                 system=system, messages=[{"role": "user", "content": content}])
         return parse_json("\n".join(b.text for b in result.content if b.type == "text" and b.text))
 
@@ -158,7 +159,7 @@ class OpenLoops:
             existing = json.dumps([loop_view(l) for l in loops], ensure_ascii=False)
             result = await self._ask(owner, agent_id, EXTRACT_SYSTEM,
                 f"Today: {datetime.utcnow().date().isoformat()}\nExisting open loops: {existing}\n\n"
-                f"<exchange>\n{exchange}\n</exchange>", seconds=20, max_tokens=800)
+                f"<exchange>\n{exchange}\n</exchange>", seconds=20, max_tokens=800, purpose="open_items", session_id=session_id)
             await self.apply(owner, session_id, agent_id, result, {l.id for l in loops})
         except Exception as exc:
             logger.info("open_loop_observe_skipped", extra={"session_id": session_id,
@@ -252,7 +253,7 @@ class OpenLoops:
             try: results = await self._ask_each(owner, agent_id, TRIAGE_SYSTEM + (ROUTE_SYSTEM if agents else ""),
                 lambda part: f"<owner_memory>\n{context}\n</owner_memory>\n" + roster +
                 f"<open_loops>\n{json.dumps([loop_view(l) for l in loops], ensure_ascii=False)}\n</open_loops>\n"
-                f"<mail>\n{json.dumps(part, ensure_ascii=False)}\n</mail>", mail, seconds=30, max_tokens=1500)
+                f"<mail>\n{json.dumps(part, ensure_ascii=False)}\n</mail>", mail, seconds=30, max_tokens=1500, purpose="mail_triage")
             except Exception:
                 # Mail already known to matter arrives even when nobody could say whose it is.
                 if ask: raise
@@ -392,7 +393,7 @@ class OpenLoops:
             results = await self._ask_each(owner, agent_id, BACKFILL_SYSTEM,
                 lambda part: f"Today: {datetime.utcnow().date().isoformat()}\n"
                 f"<open_loops>\n{json.dumps([loop_view(l) for l in loops], ensure_ascii=False)}\n</open_loops>\n"
-                f"<past_mail>\n{json.dumps(part, ensure_ascii=False)}\n</past_mail>", mail, seconds=60, max_tokens=2500)
+                f"<past_mail>\n{json.dumps(part, ensure_ascii=False)}\n</past_mail>", mail, seconds=60, max_tokens=2500, purpose="mail_backfill")
             result = {key: [item for r in results for item in r.get(key, [])] for key in ("loops", "follow_ups")}
             now = datetime.utcnow()
             async with self.sessions() as db, db.begin():

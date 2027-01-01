@@ -73,7 +73,7 @@ From the repo root, the same commands are exposed workspace-scoped: `npm run hea
 | Roster & coordination | `RoomConversation` (confirmed membership and on-demand Summon), `MessageList` (public speaker transcript), `AgentSwitcherOverlay`, `CommsTray`, `HousePartyModal`, `HousePartyWarning`, `PartyActivation`, `PartyRosterStrip` |
 | Safety protocols | `LockdownModal`, `LockdownActivation`, `SkyfallCountdown`, `SkyfallProjects` |
 | Screen lock | `LockScreen`, `LockScreensaver`, `ScreenLockSettings` (Interface tab), `lib/useScreenLock`, `lib/lock` |
-| Status & telemetry | `HudFrame`, `SystemsBoard`, `TelemetryColumn` |
+| Status & telemetry | `HudFrame`, `SystemsBoard`, `TokenLedger`, `TelemetryColumn` |
 | Settings | `SettingsModal` (tabbed shell), `AutomationBuilder`, `McpServersPanel`, `PortalsPanel`, `PendingAsksTray`, `RosterModelWindow` |
 | Projects | `ProjectsView` — the workspace grid and one project's detail pane |
 | Delegation | `SubagentPanel`, `SubagentDetailView` |

@@ -3,6 +3,7 @@ import asyncio
 import copy
 from dataclasses import asdict
 from sqlalchemy import select
+from app.services.usage_ledger import turn_usage
 from app.database import write_session
 from app.models.model_policy import ToolExecutionReceipt
 from app.models.coordination import CellReceipt
@@ -70,7 +71,8 @@ class ForgeModel:
             ctx = self.context
             async with ctx.budget_handle.stream(ctx, model=ctx.model, policy=ctx.effective_policy,
                     system=system, messages=history, tools=tools, max_tokens=ctx.output_token_cap,
-                    user_id=ctx.user_id, agent_id=ctx.agent_id, role="worker") as stream:
+                    user_id=ctx.user_id, agent_id=ctx.agent_id, role="worker",
+                    usage={**turn_usage(ctx, ctx.model_call_index), "purpose": "worker", "detail": "forge"}) as stream:
                 async for kind, text in stream.event_stream():
                     if kind == "text":
                         yield TextDelta(text)

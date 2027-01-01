@@ -129,6 +129,11 @@ fun SystemsBoardScreen(
     BackHandler(onBack = onClose)
 
     val scroll = rememberScrollState()
+    var usageOpen by remember { mutableStateOf(false) }
+    if (usageOpen) {
+        TokenLedgerScreen(config, api, onClose = { usageOpen = false })
+        return
+    }
     var memory by remember(config) { mutableStateOf<IaconBoard?>(null) }
     var iacon by remember { mutableStateOf<IaconView?>(null) }
     iacon?.let { start ->
@@ -156,6 +161,10 @@ fun SystemsBoardScreen(
             ) { HbGlyphs.Close(palette.iconBright, size = 13.dp) }
             HbText("SYSTEMS 56A.", style = HbType.headerBar.copy(fontSize = 13.sp), color = Tone.white, caps = true)
             Spacer(Modifier.weight(1f))
+            Box(
+                Modifier.height(30.dp).hbGlass(shape = HbGlassShape.Tile).clickable { usageOpen = true }.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { HbText(t.usage.title, style = HbType.read.copy(fontSize = 12.sp), color = palette.text, maxLines = 1) }
             HbText("MK VI", style = HbType.headerBar.copy(fontSize = 10.sp), color = palette.accentDim, caps = true)
         }
 

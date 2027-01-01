@@ -66,7 +66,9 @@ async def _read_page(client, context, model, key, image):
             async with _semaphore(), asyncio.timeout(PAGE_SECONDS):
                 response = await client.create_message(
                     model=model, system=PROMPT, messages=[{"role": "user", "content": content}], role="background",
-                    tools=[], max_tokens=4000, user_id=context.user_id, agent_id=context.agent_id)
+                    tools=[], max_tokens=4000, user_id=context.user_id, agent_id=context.agent_id,
+                    usage={"purpose": "slide_reading", "session_id": getattr(context, "session_id", None),
+                           "request_id": getattr(context, "request_id", None)})
             text = "\n".join(b.text for b in response.content if getattr(b, "type", "") == "text" and b.text).strip()
             if text and response.stop_reason == "end_turn":
                 _pages[key] = text

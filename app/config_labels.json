@@ -227,6 +227,18 @@
   "llm_turn_context_in_message": {
     "label": "Send per-turn context with the message"
   },
+  "llm_usage_tracking_enabled": {
+    "label": "Track every model call"
+  },
+  "llm_usage_prices": {
+    "label": "Model prices ($ per million)"
+  },
+  "llm_usage_cache_idle_minutes": {
+    "label": "Cache considered expired after (minutes)"
+  },
+  "llm_usage_retention_days": {
+    "label": "Keep call records for (days, 0 = always)"
+  },
   "memory_prepare_deadline_ms": {
     "label": "Automatic memory deadline (ms)"
   },

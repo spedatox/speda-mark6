@@ -88,7 +88,8 @@ async def unbacked_promises(client, context, reply: str, actions: list[dict], do
             response = await client.create_message(
                 model=None, system=SYSTEM, messages=[{"role": "user", "content": payload}],
                 role="background", tools=[], max_tokens=700,
-                user_id=context.user_id, agent_id=context.agent_id)
+                user_id=context.user_id, agent_id=context.agent_id,
+                usage={"purpose": "promise_check", "session_id": context.session_id, "request_id": context.request_id})
     except Exception as exc:  # noqa: BLE001 — never block a reply on the audit
         logger.info("promise_check_unavailable", extra={"request_id": context.request_id,
                                                         "error_type": type(exc).__name__})

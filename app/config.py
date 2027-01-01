@@ -92,6 +92,12 @@ class Settings(BaseSettings):
     llm_prompt_caching_enabled: bool = Field(default=True, description='Mark the stable instruction prefix, tools and conversation history as cacheable on providers with explicit prompt caching. Repeated turns then read that prefix from cache instead of paying for it again.')
     llm_turn_context_in_message: bool = Field(default=True, description='Send per-turn context (clock, recalled memory, local records) with the current message instead of inside the system prompt, so the instructions and earlier history stay byte-identical between turns and remain cacheable.')
 
+    # Token accounting. Names avoid the word "token": the settings screen hides such fields as secrets.
+    llm_usage_tracking_enabled: bool = Field(default=True, description='Record every model call: who made it, why, its real input, cached and output counts, cost, and why the prompt cache missed.')
+    llm_usage_prices: str = Field(default='{"zai:glm-5.4":{"input":1.4,"cached":0.26,"output":4.4},"zai:glm-5.3":{"input":1.4,"cached":0.26,"output":4.4},"zai:glm-5.3-flash":{"input":0.15,"cached":0.03,"output":0.5},"zai:glm-5.3-flashx":{"input":0.37,"cached":0.075,"output":1.25},"zai:glm-5.3-flashx-legal":{"input":0.37,"cached":0.075,"output":1.25},"zai:glm-5.2":{"input":1.4,"cached":0.26,"output":4.4},"zai:glm-4.7":{"input":0.6,"cached":0.11,"output":2.2},"zai:glm-4.6":{"input":0.6,"cached":0.11,"output":2.2},"zai:glm-4.5":{"input":0.6,"cached":0.11,"output":2.2},"zai:glm-4.5-air":{"input":0.2,"cached":0.03,"output":1.1}}', description='JSON map of model to dollars per million: input, cached, output and optional cache_write. Used for cost in the usage ledger. Models left out are counted but shown without a cost.')
+    llm_usage_cache_idle_minutes: int = Field(default=10, ge=1, le=1440, description='After this long without a matching call, a cache miss is explained as expired instead of missed by the provider.')
+    llm_usage_retention_days: int = Field(default=0, ge=0, le=3650, description='Days of model-call records to keep. 0 keeps them all.')
+
     # Iacon foreground memory
     memory_prepare_deadline_ms: int = Field(default=8000, ge=100, le=60000, description='Longest time automatic memory may take before the first answer. On expiry the turn keeps the standing context, if the standing-context fallback is enabled.')
     memory_recent_deadline_ms: int = Field(default=8000, ge=100, le=60000, description='Longest time the recent-conversation search may take before the first answer.')

@@ -22,9 +22,10 @@ logger = logging.getLogger(__name__)
 
 
 class LLMClient:
-    def __init__(self, policy, settings, *, http_client=None, spending=None):
+    def __init__(self, policy, settings, *, http_client=None, spending=None, ledger=None):
         self.policy, self.settings = policy, settings
         self.spending = spending
+        self.ledger = ledger  # records what every attempt used; see usage_ledger.py
         self.http = http_client or httpx.AsyncClient(timeout=httpx.Timeout(settings.llm_request_timeout_seconds, connect=10),
             follow_redirects=False, limits=httpx.Limits(max_connections=20, max_keepalive_connections=10))
         self._anthropic = None
@@ -96,10 +97,10 @@ class LLMClient:
 
     @asynccontextmanager
     async def stream_message(self, *, model, system, messages, tools=None, max_tokens=16384,
-                             policy=None, user_id=1, agent_id="speda", role="interactive", thinking=None, cache_key=None):
+                             policy=None, user_id=1, agent_id="speda", role="interactive", thinking=None, cache_key=None, usage=None):
         policy = policy or await self.policy.resolve(model=model, user_id=user_id, agent_id=agent_id, role=role, request=thinking)
         candidates, waits = [policy.spec.ref, *policy.fallbacks], list(BUSY_WAITS)
-        stream = None
+        stream = call = None
         # One application retry owner. No retries after opening or after tools ran.
         async with asyncio.timeout(policy.remaining()):
             for attempt, ref in enumerate(candidates, 1):
@@ -123,10 +124,16 @@ class LLMClient:
                         reservation = await self.spending.reserve(user_id, selected, body, max_tokens, f"{agent_id}:{role}")
                     except CoordinationError as exc:
                         raise ModelDispatchRejected(exc.code, str(exc), exc.status) from exc
+                call = self.ledger.begin(model=ref, user_id=user_id, agent_id=agent_id, role=role, usage=usage,
+                    system=system, messages=messages, tools=tools, attempt=attempt) if self.ledger else None
                 try:
                     await selected_stream.open()
                 except ProviderError as exc:
                     await selected_stream.close()
+                    if call:
+                        await asyncio.shield(self.ledger.finish(call,
+                            "rejected" if exc.code.startswith("http_") or exc.code == "not_configured" else "unknown",
+                            error_code=exc.code))
                     if reservation:
                         await asyncio.shield(self.spending.finish(reservation,
                             "rejected" if exc.code.startswith("http_") or exc.code in {
@@ -145,6 +152,8 @@ class LLMClient:
                     continue
                 except BaseException:
                     await selected_stream.close()
+                    if call:
+                        await asyncio.shield(self.ledger.finish(call, "unknown", error_code="interrupted"))
                     if reservation:
                         await asyncio.shield(self.spending.finish(reservation, "unknown"))
                     raise
@@ -158,6 +167,9 @@ class LLMClient:
                     try:
                         await stream.close()
                     finally:
+                        if call:
+                            await asyncio.shield(self.ledger.finish(call, "complete" if stream.final else "unknown",
+                                usage=stream.final.usage if stream.final else stream.usage))
                         if reservation:
                             await asyncio.shield(self.spending.finish(reservation, "complete" if stream.final else "unknown"))
 
@@ -194,6 +206,7 @@ class ProviderStream:
         self.owner, self.policy, self.body = owner, policy, body
         self.response = self.cm = self.sdk = None
         self.final = None
+        self.usage = {}  # last counts seen, kept when a stream dies before its end
         self.consumed = False
         self.attempts = 1
         self._events = None
@@ -352,9 +365,9 @@ class ProviderStream:
                         if "text" in part:
                             yield ("thinking" if part.get("thought") else "text"), part["text"]
                     finish = candidate.get("finishReason", finish)
-                    usage = event.get("usageMetadata", usage)
+                    usage = self.usage = event.get("usageMetadata", usage)
                 else:
-                    usage = event.get("usage", usage) or usage
+                    usage = self.usage = event.get("usage", usage) or usage
                     choices = event.get("choices", [])
                     if len(choices) > 1:
                         raise ProviderError("multiple_candidates", "Expected one model candidate")

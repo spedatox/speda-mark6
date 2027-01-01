@@ -86,7 +86,7 @@ async def test_inbox_scan_triages_whole_inbox_and_records_sent_threads(memory):
                 'm2': gmail_message('m2', 'thread-b', 'Shop <deals@shop.example>', 'Weekend sale', '50% off'),
                 'm3': gmail_message('m3', 'thread-registrar', 'Registrar <registrar@uni.example>', 'Re: Transcript request', 'Attached')}[path.rsplit('/', 1)[1]]
 
-    async def ask(owner, agent, system, content, *, seconds, max_tokens):
+    async def ask(owner, agent, system, content, *, seconds, max_tokens, purpose, session_id=None):
         asked.append(content)
         return {'decisions': [{'id': 'm1', 'relevant': True, 'loop_id': lid, 'reason': 'Updates the lid replacement'},
                               {'id': 'm2', 'relevant': False, 'loop_id': None, 'reason': 'Marketing'}]}

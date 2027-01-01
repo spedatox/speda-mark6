@@ -143,7 +143,8 @@ class MaintenanceBudget:
             async with asyncio.timeout(min(60, policy.remaining())):
                 response = await self.client.create_message(model=policy.spec.ref, policy=policy,
                     user_id=context.user_id, agent_id="orion", role="background", system=system,
-                    messages=messages, max_tokens=max_tokens)
+                    messages=messages, max_tokens=max_tokens,
+                    usage={"purpose": "memory_upkeep", "detail": work_id})
             async with self.sessions() as db, db.begin():
                 await db.execute(update(IaconCall).where(IaconCall.id == call_id).values(status="complete",
                     usage=response.usage, response={"content": [b.model_dump() for b in response.content],

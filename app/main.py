@@ -174,7 +174,9 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     budget_mode_skill.policy = model_policy
     from app.services.global_budget import GlobalBudget
     global_budget = GlobalBudget(AsyncSessionLocal)
-    client = LLMClient(model_policy, settings, spending=global_budget)
+    from app.services.usage_ledger import UsageLedger
+    app.state.usage_ledger = UsageLedger(AsyncSessionLocal, settings)
+    client = LLMClient(model_policy, settings, spending=global_budget, ledger=app.state.usage_ledger)
     orchestrator = AgentOrchestrator(registry, client, profile, memory_runtime, model_policy,
         profiles=profiles)
     protocol = app.state.damage_control
@@ -383,6 +385,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     if protocol:
         incident_task = asyncio.create_task(protocol.run(orchestrator.analyse_incident, app.state.deliveries))
         incident_tasks.append(incident_task)
+    app.state.usage_ledger.start()
     yield
 
     # ── Shutdown ───────────────────────────────────────────────────────────────
@@ -408,6 +411,7 @@ async def application_lifespan(app: FastAPI, incident_tasks):
     await telegram.close()
     await indexer.aclose()
     await client.close()
+    await app.state.usage_ledger.close()
     await registry.shutdown_adapters()
     await close_db()
     logger.info("shutdown_complete")
@@ -458,6 +462,8 @@ def create_app() -> FastAPI:
     from app.routers.config import router as configuration_router
     app.include_router(configuration_router)
     app.include_router(models.router)
+    from app.routers.usage import router as usage_router
+    app.include_router(usage_router)
     app.include_router(iacon.router)
     from app.routers.incident_journal import router as incident_journal_router
     app.include_router(incident_journal_router)

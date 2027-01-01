@@ -128,7 +128,8 @@ class MemoryPreparer:
                         if not self.client.configured(call_model):
                             raise RuntimeError("Background provider is not configured")
                         extra = {"policy": call_policy, "user_id": context.user_id,
-                                 "agent_id": context.agent_id, "role": "background"}
+                                 "agent_id": context.agent_id, "role": "background",
+                                 "usage": {"purpose": "memory_prepare", "session_id": context.session_id}}
                     response = await self.client.create_message(
                         model=call_model,
                         system=("Select useful exact owner quotes for future continuity. Include ordinary "

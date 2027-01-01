@@ -74,7 +74,8 @@ async def test_analysis_and_verified_owner_delivery(tmp_path, memory, monkeypatc
     calls = []
 
     @asynccontextmanager
-    async def stream_message(*, model, system, messages, role, tools, max_tokens):
+    async def stream_message(*, model, system, messages, role, tools, max_tokens, usage):
+        assert usage == {"purpose": "incident_report"}
         calls.append((model, role, tools, json.loads(messages[0]["content"])))
         message = LLMMessage([Block(type="text", text="Verified synthetic assessment.")], "end_turn")
         yield SimpleNamespace(get_final_message=AsyncMock(return_value=message))

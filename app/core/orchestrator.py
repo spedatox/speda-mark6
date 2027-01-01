@@ -16,6 +16,7 @@ from app.services.damage_control import exception_facts, tool_error_details, tur
 from app.services.llm_client import LLMClient
 from app.services.llm_protocol import tool_text
 from app.services.security_response import handled_first
+from app.services.usage_ledger import turn_usage
 from app.schemas.tool_outcome import CompletedToolResult, PendingOperation, StepSuspended
 from app.schemas.llm import ProviderError
 
@@ -171,7 +172,7 @@ class AgentOrchestrator:
                                                     "observed_at", "outcome")} for record in records]
         response = await self._client.create_message(
             model=None, system=system, messages=[{"role": "user", "content": json.dumps(trimmed)}],
-            role="background", tools=[], max_tokens=900, agent_id="orion")
+            role="background", tools=[], max_tokens=900, agent_id="orion", usage={"purpose": "security_digest"})
         text = "\n".join(b.text for b in response.content if b.type == "text").strip()
         if response.stop_reason != "end_turn" or not text:
             raise ProviderError("security_digest_incomplete", "The security report did not complete")
@@ -201,7 +202,7 @@ class AgentOrchestrator:
             response = await self._client.create_message(
                 model=None, system=system,
                 messages=[{"role": "user", "content": json.dumps({**facts, **({'verified_host_response':protection} if protection else {})})}],
-                role="background", tools=[], max_tokens=1600, **({"agent_id": "orion"} if security else {}))
+                role="background", tools=[], max_tokens=1600, usage={"purpose": "incident_report"}, **({"agent_id": "orion"} if security else {}))
         except Exception:
             if protection:
                 return protection
@@ -990,6 +991,7 @@ class AgentOrchestrator:
                     call_args["user_id"] = context.user_id
                     call_args["agent_id"] = context.agent_id
                     call_args["role"] = context.task_role
+                    call_args["usage"] = turn_usage(context, iterations)
                     call_args["cache_key"] = f"{context.user_id}:{context.agent_id}:{context.session_id}"
                 try:
                     call_started = monotonic()

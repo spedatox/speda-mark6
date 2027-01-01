@@ -142,6 +142,40 @@ Completed assistant messages retain that receipt with their private continuation
 envelope. `show_thinking` controls only separate `thinking` events; it never
 changes the wire effort or discards required continuation state.
 
+## Usage ledger
+
+Every provider attempt that goes through `LLMClient.stream_message` writes one
+`llm_usage` row (`app/services/usage_ledger.py`): model, agent, purpose, chat,
+turn and step, the provider's own input, cached, output and thinking counts,
+cost, duration, and how large each part of the request was. Refused and
+interrupted attempts are recorded without invented counts.
+
+`input_tokens` includes the cached part for every provider. Cost uses
+`llm_usage_prices`; a model with no price there is counted but has no cost, and
+changing a price affects only later calls.
+
+`cache_reason` says why input was charged again. The ledger compares each request
+with recent ones to the same model, in the order tools, instructions, memory,
+conversation:
+
+| Reason | Meaning |
+| --- | --- |
+| `tools_changed`, `instructions_changed`, `owner_memory_changed`, … | This part differed, so everything after it was new. `cache_changed` names the tool where there is one. |
+| `provider_miss` | The same opening was sent recently and the provider did not reuse it. |
+| `expired` | As above, but longer ago than `llm_usage_cache_idle_minutes`. |
+| `new_content` | Only the newly added end was uncached. |
+| `first_use` | Nothing to compare with, including the first call after a restart. |
+
+The split by part and `reusable_tokens` are estimates from byte sizes; providers
+report only one input total. Prompt text is never stored, only sizes and hashes
+held in memory.
+
+A new call site passes `usage={"purpose": "..."}`; a test fails if it does not.
+Read the data in Systems Board → Token ledger on every client, or through
+`GET /usage/summary`, `/usage/calls` and `/usage/calls.csv`. On first start the
+ledger imports the agent turns and memory upkeep recorded before it existed.
+Small background checks were not recorded then and cannot be recovered.
+
 ## Failure and execution behavior
 
 One deadline covers a turn's model calls, configured fallback attempts and
