@@ -15,6 +15,9 @@ fun isImageUrl(value: String): Boolean = runCatching {
     uri.scheme?.lowercase() in setOf("http", "https") && uri.host != null && uri.userInfo == null
 }.getOrDefault(false)
 
+/** The publisher as the owner would name it: `emge.com.tr`. */
+fun siteName(url: String): String? = runCatching { URI(url.trim()).host?.removePrefix("www.") }.getOrNull()
+
 private val SOURCE_LINE = Regex("^Source:\\s*(.*)$", RegexOption.IGNORE_CASE)
 
 fun parseImageFence(body: String): SourceImage {

@@ -26,7 +26,8 @@ class MCPClient:
     def __init__(self, server_name, transport="stdio", command=None, url=None, env=None,
                  headers=None, *, allowed_agents=(), read_only_tools=(), allowed_tools=None,
                  request_timeout=30, connect_timeout=15, concurrency=4, max_tools=1000,
-                 max_result_bytes=64000, target=None, auth=None):
+                 max_result_bytes=64000, target=None, auth=None,
+                 reshape_text=None):
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", server_name):
             raise ValueError("Invalid MCP server identity")
         if transport not in {"stdio", "http"}:
@@ -44,6 +45,7 @@ class MCPClient:
         self.request_timeout, self.connect_timeout = request_timeout, connect_timeout
         self.concurrency = concurrency
         self.max_tools, self.max_result_bytes, self.target = max_tools, max_result_bytes, target
+        self.reshape_text = reshape_text  # async str -> str, over each returned text block
         self._tools, self._connected, self._client, self._task = [], False, None, None
         self._ready, self._stop = asyncio.Event(), asyncio.Event()
         self._slots, self._refresh_lock = asyncio.Semaphore(concurrency), asyncio.Lock()
@@ -173,7 +175,6 @@ class MCPClient:
                 # The host must review those changes before another effect.
                 result = await self._client.session.call_tool(tool_name, args, read_timeout_seconds=self.request_timeout,
                                                        progress_callback=progress)
-                return self.encode(result)
             except asyncio.CancelledError:
                 self.failures += 1
                 raise
@@ -182,6 +183,20 @@ class MCPClient:
                 raise ProviderError("mcp_outcome_unknown", "MCP call did not return a confirmed result; do not replay automatically") from exc
             finally:
                 self.inflight -= 1
+        # The call is confirmed: presentation work runs outside its deadline and slot.
+        await self._reshape(result)
+        return self.encode(result)
+
+    async def _reshape(self, result):
+        if self.reshape_text is None or getattr(result, "is_error", False):
+            return
+        for block in getattr(result, "content", ()):
+            if getattr(block, "type", None) != "text":
+                continue
+            try:
+                block.text = await self.reshape_text(block.text)
+            except Exception as exc:  # noqa: BLE001 — the original text is still a good result
+                logger.warning("mcp_reshape_failed", extra={"server": self.server_name, "error_type": type(exc).__name__})
 
     def encode(self, result):
         value = result.model_dump(mode="json", by_alias=True, exclude_none=True)

@@ -9,6 +9,7 @@ import MentionPreview from './MentionPreview'
 const ThemePreview = lazy(() => import('./ThemePreview'))
 const IaconPreview = lazy(() => import('./IaconPreview'))
 const SidePanePreview = lazy(() => import('./SidePanePreview'))
+const ResearchImagePreview = lazy(() => import('./ResearchImagePreview'))
 
 const fence = (language: string, body: string) => `\`\`\`${language}\n${body}\n\`\`\``
 const calendar = { title: 'Your week', range: '25–31 Oct 2026', days: [
@@ -40,6 +41,7 @@ function Harness() {
   const [canvas, setCanvas] = useState(window.location.hash === '#canvas')
   if (window.location.hash === '#side-pane') return <Suspense fallback={null}><SidePanePreview /></Suspense>
   if (window.location.hash.startsWith('#iacon')) return <SettingsContext.Provider value={settings}><Suspense fallback={null}><IaconPreview /></Suspense></SettingsContext.Provider>
+  if (window.location.hash === '#images') return <SettingsContext.Provider value={settings}><Suspense fallback={null}><ResearchImagePreview /></Suspense></SettingsContext.Provider>
   if (window.location.hash.startsWith('#theme')) return <Suspense fallback={null}><ThemePreview /></Suspense>
   if (window.location.hash === '#mentions') return <SettingsContext.Provider value={settings}><MentionPreview /></SettingsContext.Provider>
   return <SettingsContext.Provider value={settings}>

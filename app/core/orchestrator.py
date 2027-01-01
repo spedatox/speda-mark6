@@ -380,6 +380,16 @@ class AgentOrchestrator:
         from app.schemas.llm import SystemPrompt
         return SystemPrompt(system), wire
 
+    @staticmethod
+    def _pictures_note(context: AgentContext, turn_messages: list) -> str:
+        """Said beside the results, where the answer is written; far above them it went unused."""
+        surface = context.extra.get('client_surface') or {}
+        if context.task_role == 'worker' or surface.get('platform') not in {'desktop', 'web', 'android'}:
+            return ''
+        from app.profiles.canvas import PICTURES_FOUND
+        from app.services.research_images import listed
+        return PICTURES_FOUND if listed(turn_messages) else ''
+
     def _file_tool_crash(self, context, tool, exc):
         """A tool that broke is a bug worth fixing. A refusal, a provider fault or a timeout is an answer."""
         if self.incidents and not isinstance(exc, (ProviderError, TimeoutError)):
@@ -964,6 +974,7 @@ class AgentOrchestrator:
                     decision = self._executive_decision(context, executive_goal, messages)
                     if decision:
                         step_prompt += '\n<executive_decision>\n' + json.dumps(decision) + '\n</executive_decision>'
+                step_prompt += self._pictures_note(context, messages[turn_start:])
                 system, wire_messages = self._cacheable_prompt(context, live_prompt, step_prompt, messages)
                 call_args = dict(
                     model=context.model,

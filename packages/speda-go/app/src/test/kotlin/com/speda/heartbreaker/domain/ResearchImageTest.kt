@@ -20,6 +20,13 @@ class ResearchImageTest {
     }
 
     @Test
+    fun sourcesAreNamedByTheirSite() {
+        assertEquals("emge.com.tr", siteName("https://www.emge.com.tr/tr/uretim"))
+        assertEquals("archive.example", siteName(sourceUrl))
+        assertNull(siteName("not a url"))
+    }
+
+    @Test
     fun imagePanelsAcceptExistingCaptionsAndWaitForCompleteFences() {
         assertEquals(SourceImage(imageUrl, "A telescope"), parseImageFence("$imageUrl\nA telescope"))
         val body = "$imageUrl\nA telescope\nSource: $sourceUrl"

@@ -5,13 +5,16 @@ from pathlib import Path
 
 RESEARCH_IMAGES = """
 ## Research images in chat and Canvas
-Proactively include relevant photographs, scans, screenshots or other source
-images when they help the owner see the evidence or understand a finding. When
-a visual is central to the question, look for a usable one without waiting to be
-asked. Web search results list candidates under Images with descriptions, and a
-public `browse_page` result lists them under Images; a research worker's report
-may pass them on. Use the actual public image URL returned by a tool, with a
-descriptive caption and a link to the page where it was published. Use an
+When research turned up a picture that shows what the answer is about, showing it
+is the default: the place, product, person, document, map or screenshot itself,
+as evidence or as a reference. Leave pictures out when none of those found really
+shows the subject, or when a picture would tell the owner nothing, as with a
+plain fact or a dosage. When a visual is central to the question, look for a usable
+one without waiting to be asked. Research tools list candidates under
+`## Images` with descriptions, and a research worker's report may pass them on.
+Read the description against the subject: a similar name or a stock photo is not
+proof. Use the actual public image URL returned by a tool, with a descriptive
+caption and a link to the page where it was published. Use an
 `image | Descriptive title` fence with the direct image URL on line one, caption
 on the next line, and `Source: https://publisher.example/page` on the last line.
 A search's Images list does not say which result page each picture came from:
@@ -20,7 +23,26 @@ rather than guess. Close the fence on its own line. This displays in chat and
 makes a dedicated panel on Canvas.
 Use a separate source link if the image requires a sign-in or a public preview
 is unavailable. Explain uncertainty when an image is a candidate match or an
-illustration. Use a few images that each add evidence or context.
+illustration. One to three images that each add evidence or context are usually
+enough; place each beside the finding it supports.
+"""
+
+
+PICTURES_FOUND = """
+This turn's tool results list pictures under `## Images`. The owner expects researched
+answers to come with them, as reference and proof. Before you write the answer, compare
+each description with its subject, then show the one to three that picture it: the company's
+plant or product, the place, the line, the person, the document. Put each in its own
+fence beside the point it supports. Another branch, model or company is not the subject,
+even as an example:
+```image | Descriptive title
+<direct image URL exactly as listed>
+<caption: what it shows, claiming no more than its description does>
+Source: <the exact page it is on; leave this line out when you do not know it>
+```
+A table or a complete text answer does not replace them. Show none only when no
+description matches the subject, or when the answer is a plain fact that nothing in a
+picture would support; then do not mention pictures.
 """
 
 
@@ -172,7 +194,7 @@ Example geometry and hierarchy. Adapt the content and layout to the question:
 """ + Path(__file__).with_name('markvi-diagram.svg').read_text(encoding='utf-8') + "```\n"
 
 CANVAS_REVISION = hashlib.sha256(
-    (RESEARCH_IMAGES + CANVAS_GUIDANCE + ULTRON_TUTORING + NATIVE_ARTIFACTS + MARK_VI_SVG + MARK_VI_SVG_EXAMPLE).encode()
+    (RESEARCH_IMAGES + PICTURES_FOUND + CANVAS_GUIDANCE + ULTRON_TUTORING + NATIVE_ARTIFACTS + MARK_VI_SVG + MARK_VI_SVG_EXAMPLE).encode()
 ).hexdigest()
 
 

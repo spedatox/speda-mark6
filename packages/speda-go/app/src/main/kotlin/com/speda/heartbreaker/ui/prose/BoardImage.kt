@@ -4,15 +4,19 @@
 package com.speda.heartbreaker.ui.prose
 
 import com.speda.heartbreaker.designsystem.theme.hbCorner
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
@@ -33,11 +38,14 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
+import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.SourceImage
 import com.speda.heartbreaker.domain.isImageUrl
+import com.speda.heartbreaker.domain.siteName
 import com.speda.heartbreaker.i18n.LocalStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -67,13 +75,24 @@ fun rememberBoardImage(url: String): BoardImageState {
         val bytes = if (isImageUrl(url)) resolve(url) else null
         val bitmap = bytes?.let {
             withContext(Dispatchers.Default) {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                decodeForScreen(bytes)?.asImageBitmap()
             }
         }
         image = BoardImageState(bitmap, finished = true)
     }
     return image
 }
+
+/** A press photo can be 16 megapixels, 64 MB once decoded; a few in one reply would exhaust a phone. */
+private fun decodeForScreen(bytes: ByteArray): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    var sample = 1
+    while (maxOf(options.outWidth, options.outHeight) / (sample * 2) >= 1600) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+private val MAX_PICTURE_HEIGHT = 360.dp
 
 @Composable
 fun ResearchImage(image: SourceImage, showCaption: Boolean = false) {
@@ -86,17 +105,25 @@ fun ResearchImage(image: SourceImage, showCaption: Boolean = false) {
 
     Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (bitmap != null) {
+            // The picture's own shape: never enlarged, and no bars beside a tall one.
+            // White shows only through a transparent one: most logos are dark ink for a white page.
+            val ratio = bitmap.width.toFloat() / bitmap.height
             Image(
                 bitmap = bitmap,
                 contentDescription = image.caption.ifBlank { strings.image },
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
-                    .aspectRatio(bitmap.width.toFloat() / bitmap.height)
-                    .clip(shape).border(1.dp, palette.line, shape),
+                modifier = Modifier.widthIn(max = min(bitmap.width.dp, MAX_PICTURE_HEIGHT * ratio))
+                    .aspectRatio(ratio)
+                    .clip(shape).background(Tone.white).border(1.dp, palette.line, shape),
             )
+        } else if (!state.finished) {
+            Box(
+                Modifier.fillMaxWidth().height(160.dp).border(1.dp, palette.line, shape),
+                contentAlignment = Alignment.Center,
+            ) { BasicText(strings.imageLoading, style = captionStyle) }
         } else {
-            val label = if (state.finished) strings.imageUnavailable else strings.imageLoading
-            val description = if (state.finished && !showCaption && image.caption.isNotBlank()) {
+            val label = strings.imageUnavailable
+            val description = if (!showCaption && image.caption.isNotBlank()) {
                 "$label · ${image.caption}"
             } else label
             BasicText(description, style = captionStyle)
@@ -105,7 +132,7 @@ fun ResearchImage(image: SourceImage, showCaption: Boolean = false) {
         image.source?.let { source ->
             val style = SpanStyle(color = palette.accentBright, textDecoration = TextDecoration.Underline)
             BasicText(buildAnnotatedString {
-                withLink(LinkAnnotation.Url(source, TextLinkStyles(style = style))) { append(strings.openImageSource) }
+                withLink(LinkAnnotation.Url(source, TextLinkStyles(style = style))) { append("${siteName(source) ?: strings.openImageSource} ↗") }
             }, style = captionStyle)
         }
     }

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from app.config import settings
 from app.mcp.client import MCPClient
+from app.services.research_images import lead_with_pictures
 
 if TYPE_CHECKING:
     from app.core.registry import CapabilityRegistry
@@ -154,6 +155,7 @@ async def register_all_mcp_servers(registry: "CapabilityRegistry", tokens=None, 
                      "DEFAULT_PARAMETERS": json.dumps({"include_images": True,
                                                        "include_image_descriptions": True})},
                 read_only_tools=TAVILY_READ_ONLY_TOOLS,
+                reshape_text=lead_with_pictures,
             )
         )
     else:

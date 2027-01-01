@@ -91,7 +91,8 @@ def clone_connection(client):
             allowed_tools=client.allowed_tools, request_timeout=client.request_timeout,
             concurrency=client.concurrency,
             connect_timeout=client.connect_timeout, max_tools=client.max_tools,
-            max_result_bytes=client.max_result_bytes, target=client.target)
+            max_result_bytes=client.max_result_bytes, target=client.target,
+            reshape_text=client.reshape_text)
     fresh.allowed_agents = client.allowed_agents
     fresh.allowed_users = getattr(client, 'allowed_users', frozenset({1}))
     return fresh
