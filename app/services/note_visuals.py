@@ -35,6 +35,34 @@ class Visual:
     caption: str
 
 
+_ANY_FENCE = re.compile(r"(^[ \t]*(`{3,})[^\n]*\n.*?^[ \t]*\2`*[ \t]*$)", re.S | re.M)
+_MERMAID_TAG = re.compile(r"^[ \t]*<mermaid>[ \t]*\n?(.*?)\n?[ \t]*</mermaid>[ \t]*$", re.S | re.M)
+_INLINE_BLOCK_EQUATION = re.compile(r"^[ \t]*\$\$[ \t]*(\S[^\n]*?)[ \t]*\$\$[ \t]*$", re.M)
+# A bracket in the middle of mindmap text starts a node shape, so the diagram does not parse.
+_MINDMAP_BRACKETS = re.compile(r"^[ \t]+[^\s\"(\[{][^\"(\[{\n]*[(\[{][^\"\n]*[)\]}][ \t]*[^\s)\]}][^\n]*$", re.M)
+_TOGGLE = re.compile(r"<toggle\b[^>]*>((?:(?!<toggle\b).)*?)</toggle>", re.S)
+
+
+def tidy(body):
+    """Write equations and diagrams the one way Notion draws them, and refuse a toggle that hides nothing."""
+    body = _MERMAID_TAG.sub(lambda m: f"```mermaid\n{m[1].strip()}\n```", body)
+    parts, at = [], 0
+    for fence in _ANY_FENCE.finditer(body):
+        broken = re.match(r"[ \t]*```mermaid\s+mindmap\b", fence[0]) and _MINDMAP_BRACKETS.search(fence[0])
+        if broken:
+            raise VisualError(f"The mindmap line '{broken[0].strip()[:60]}' has brackets inside its text, which breaks the "
+                              "whole diagram. Reword it without ( ) [ ] { }")
+        parts += [_INLINE_BLOCK_EQUATION.sub(lambda m: f"$$\n{m[1]}\n$$", body[at:fence.start()]), fence[0]]
+        at = fence.end()
+    parts.append(_INLINE_BLOCK_EQUATION.sub(lambda m: f"$$\n{m[1]}\n$$", body[at:]))
+    for toggle in _TOGGLE.finditer("".join(part for i, part in enumerate(parts) if i % 2 == 0)):
+        title, _, hidden = toggle[1].strip().partition("\n\n")
+        if not hidden.strip():
+            raise VisualError(f"The toggle '{' '.join(title.split())[:60]}' hides nothing: its first paragraph is the "
+                              "visible title. Put the title, a blank line and then the hidden text before </toggle>")
+    return "".join(parts)
+
+
 def extract(body):
     """Replace every visual block in a body with a marker paragraph; returns (body, visuals)."""
     visuals, run = [], uuid.uuid4().hex[:10]

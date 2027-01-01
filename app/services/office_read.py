@@ -383,6 +383,8 @@ def read_pptx(blob: bytes) -> str:
             elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 desc = shape._element.xpath("./p:nvPicPr/p:cNvPr/@descr")
                 lines.append(f"[picture{': ' + desc[0] if desc and desc[0] else ''}]")
+            elif shape.shape_type == MSO_SHAPE_TYPE.EMBEDDED_OLE_OBJECT:
+                lines.append("[picture: embedded object, usually an equation or a table]")
 
     for number, slide in enumerate(deck.slides, 1):
         lines: list[str] = []

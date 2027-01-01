@@ -12,7 +12,7 @@ import time
 
 import httpx
 
-from app.services.note_visuals import VisualError, extract
+from app.services.note_visuals import VisualError, extract, tidy
 from app.services.transcript import summary
 
 logger = logging.getLogger(__name__)
@@ -348,7 +348,7 @@ class NotionHQ:
             raise NotionHQError("expiring_link", "This text copies an image or file that Notion keeps on the page; "
                                 "writing it back would break it. Append only the new text instead of rewriting the page.")
         try:
-            return extract(body)
+            return extract(tidy(body))
         except VisualError as error:
             raise NotionHQError("invalid_visual", f"{error}. Nothing was written; fix it and send the call again.") from None
 

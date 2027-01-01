@@ -202,5 +202,12 @@ def read_document_text(text, characters, query, offset):
         return {'status': 'invalid_offset', 'text_characters': characters}
     excerpt = text_slice(text, 0, PAGE_RESULT_BYTES)
     end = offset + len(excerpt)
-    return {'status': 'ok', 'text': excerpt, 'offset': offset, 'text_characters': characters,
-            'next_offset': end if end < characters else None}
+    result = {'status': 'ok', 'text': excerpt, 'offset': offset, 'text_characters': characters,
+              'next_offset': end if end < characters else None}
+    pictures = sum(line.strip().startswith('[picture') for line in excerpt.splitlines())
+    if pictures:
+        result['not_in_this_text'] = (
+            f'{pictures} pictures, which often hold the formulas, worked examples and tables. This text alone is not '
+            'the whole document: look at the pages with view=true, page=1, pages=8 until next_page is null before you '
+            'teach from it, write a note from it, or say you read it.')
+    return result

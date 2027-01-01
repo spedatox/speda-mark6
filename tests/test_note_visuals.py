@@ -74,3 +74,37 @@ def test_markers_stand_alone_and_other_fences_are_untouched():
     block = "```chart\n" + json.dumps(chart()) + "\n```"
     body, visuals = extract(f"Text\n{block}\nMore\n\n```mermaid\ngraph TD\n```")
     assert body == f"Text\n\n{visuals[0].token}\n\nMore\n\n```mermaid\ngraph TD\n```"
+
+
+def test_equations_and_diagrams_are_rewritten_the_way_notion_draws_them():
+    from app.services.note_visuals import tidy
+    assert tidy("a\n\n$$z = 1$$\n\nb") == "a\n\n$$\nz = 1\n$$\n\nb"
+    assert tidy("$$\nz = 1\n$$") == "$$\nz = 1\n$$"
+    assert tidy("<mermaid>\ngraph TD\nA --> B\n</mermaid>") == "```mermaid\ngraph TD\nA --> B\n```"
+    assert tidy("```text\n$$x$$\n```") == "```text\n$$x$$\n```"
+
+
+def test_a_toggle_that_hides_nothing_is_refused():
+    from app.services.note_visuals import tidy
+    for body in ("<toggle heading=\"h3\">\nAnswer 1\n</toggle>\n\nz = 1.80", "<toggle>\nz = 1.33\n</toggle>"):
+        with pytest.raises(VisualError, match="hides nothing"):
+            tidy(body)
+    good = "<toggle>\nAnswer 1\n\nz = 1.80\n</toggle>"
+    nested = "<toggle>\nAll\n\n<toggle>\nOne\n\nx\n</toggle>\n</toggle>"
+    assert tidy(good) == good and tidy(nested) == nested
+
+
+def test_slide_text_says_what_it_leaves_out():
+    from app.skills.read_chat_attachment import read_document_text
+    text = "## Slide 1\n[picture]\nHello"
+    assert "view=true" in read_document_text(text, len(text), None, 0)["not_in_this_text"]
+    assert "not_in_this_text" not in read_document_text("Hello", 5, None, 0)
+
+
+def test_a_mindmap_that_would_not_parse_is_refused():
+    from app.services.note_visuals import tidy
+    for line in ("Dependent (paired) samples", "df = (r-1)(c-1)"):
+        with pytest.raises(VisualError, match="brackets"):
+            tidy(f"```mermaid\nmindmap\n  root((Topic))\n    {line}\n```")
+    good = '```mermaid\nmindmap\n  root((Topic))\n    Paired samples\n    a["Text (with) brackets"]\n```'
+    assert tidy(good) == good

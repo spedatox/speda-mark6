@@ -41,14 +41,14 @@ _SYNTAX = (
     "Notion Markdown; blank line between blocks, no indentation inside tags, every tag closed. Colours: gray, brown, "
     "orange, yellow, green, blue, purple, pink, red, each also as blue_bg.\n"
     "Text: <span color=\"red\">word</span>, <b>, inline math $x^2$; amounts without dollar signs. "
-    "<table-of-contents color=\"gray\" />. Block equations between lines holding only $$.\n"
+    "<table-of-contents color=\"gray\" />. Block equations: a line holding only $$, the formula, a line holding only $$.\n"
     "<callout icon=\"💡\" color=\"yellow_bg\">\nText\n</callout>\n"
-    "<toggle heading=\"h3\">\nTitle\n\nHidden content of any kind\n</toggle> (heading is optional)\n"
+    "<toggle heading=\"h3\">\nTitle\n\nHidden content of any kind, such as an answer\n</toggle> (heading is optional; text after </toggle> is not hidden)\n"
     "<tabs>\n<tab icon=\"📉\">\nTab title\n\nContent\n</tab>\n</tabs>\n"
     "<columns>\n<column>\nContent\n</column>\n<column>\nContent\n</column>\n</columns>\n"
     "<table fit-page-width=\"true\" header-row=\"true\">\n<tr color=\"gray_bg\">\n<td>Account</td>\n<td>Debit</td>\n</tr>\n"
     "<tr>\n<td>Cash</td>\n<td color=\"blue_bg\">500</td>\n</tr>\n</table>\n"
-    "Diagrams: ```mermaid fences (graph TD, sequenceDiagram, timeline, mindmap), node labels in quotes.\n"
+    "Diagrams: ```mermaid fences (graph TD, sequenceDiagram, timeline, mindmap), node labels in quotes; no brackets or parentheses in mindmap text.\n"
     "Charts: a ```chart fence holding JSON is drawn and placed right there, also inside toggles, tabs and columns: "
     '{"type":"line|bar|stacked|flow","title":"...","caption":"the takeaway","y_label":"optional","x":["2025","2026"],'
     '"series":[{"name":"Interest","values":[1200,900]}],"reference":{"label":"Face value","value":1000}}. '
