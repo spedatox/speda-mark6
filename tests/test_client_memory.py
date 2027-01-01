@@ -11,6 +11,7 @@ from app.schemas.iacon import Command
 from app.services.client_memory import ClientMemory
 from app.services.iacon_catalogue import Catalogue, Conflict
 from app.services.memory_store import capture_source
+from tests.test_iacon import command
 from scripts.import_memory_snapshot import import_documents
 from scripts.import_iacon_catalogue import import_catalogue
 
@@ -211,3 +212,47 @@ async def test_listing_matches_single_views_without_per_record_queries(memory):
     by_id = {f["record_id"]: f for f in files}
     assert not by_id[withdrawn.id]["editable"] and not by_id[superseded.id]["editable"]
     assert by_id[superseded.id]["evidence_scope"]["superseded_evidence"]
+
+
+async def test_board_shows_readable_records_with_their_connections_and_owner_edits(memory):
+    from app.models.iacon import IaconLink, IaconNarrative
+    catalogue = Catalogue(memory.store)
+    editor = ClientMemory(catalogue)
+    app = create_app()
+    app.state.client_memory = editor
+    app.state.profiles = ProfileRegistry()
+
+    async def add(key, kind, title, payload, quote):
+        return await catalogue.apply(1, await command(memory, quote, kind=kind, title=title, payload=payload))
+
+    friend = await add("mert", "entity", "Mert", {"entity_type": "person", "description": "A friend from Antalya."},
+                       "Mert is a friend from Antalya.")
+    camp = await add("camp", "episode", "Summer camp", {"occurred_on": "2026-08-01", "description": "Went with Mert."},
+                     "I went to summer camp with Mert.")
+    async with memory.sessions() as db, db.begin():
+        db.add(IaconLink(user_id=1, source_id=camp["id"], target_id=friend["id"], relation="participant"))
+        db.add(IaconNarrative(user_id=1, slug="chapter:x", title="Antalya", tier="chapter", status="accepted",
+                              summary_markdown="A summer in Antalya.", source_record_ids=[camp["id"], "gone"]))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={"X-API-Key": settings.speda_api_key}) as http:
+        board = (await http.get("/memory/board")).json()
+        records = {r["record_id"]: r for r in board["records"]}
+        assert {b["id"]: b["count"] for b in board["banks"] if b["count"]} == {"person": 1, "event": 1}
+        assert records[camp["id"]]["text"] == "Went with Mert." and records[camp["id"]]["date"] == "2026-08-01"
+        assert records[friend["id"]]["related"] == [{"record_id": camp["id"], "relation": "participant"}]
+        assert records[camp["id"]]["related"] == [{"record_id": friend["id"], "relation": "participant"}]
+        assert board["chapters"][0]["record_ids"] == [camp["id"]]
+        edit = {"expected_version": friend["version"], "title": "Mert Y.", "text": "A close friend from Antalya.",
+                "aliases": ["Mert", " Mert "]}
+        saved = await http.put(f"/memory/records/{friend['id']}", json=edit)
+        assert saved.status_code == 200, saved.text
+        assert (await http.put(f"/memory/records/{friend['id']}", json=edit)).status_code == 409
+        fresh = {r["record_id"]: r for r in (await http.get("/memory/board")).json()["records"]}[friend["id"]]
+        assert (fresh["title"], fresh["text"], fresh["aliases"]) == ("Mert Y.", "A close friend from Antalya.", ["Mert"])
+        origin = (await http.get(f"/memory/records/{friend['id']}/origin")).json()
+        assert [s["quote"] for s in origin["said"]] == ["Mert is a friend from Antalya."]
+        assert [h["text"] for h in origin["history"]] == ["A close friend from Antalya.", "A friend from Antalya."]
+        assert (await http.get("/memory/records/nope/origin")).status_code == 404
+    with pytest.raises(KeyError):
+        await editor.origin(2, friend["id"])
+    assert (await editor.board(2))["records"] == []

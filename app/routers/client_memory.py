@@ -28,6 +28,13 @@ class Restore(Strict):
     revision_id: int = Field(gt=0)
 
 
+class RecordEdit(Strict):
+    expected_version: int = Field(gt=0)
+    title: str = Field(min_length=1, max_length=256, pattern=r"\S")
+    text: str = Field(min_length=1, max_length=8000, pattern=r"\S")
+    aliases: list[str] | None = Field(default=None, max_length=32)
+
+
 async def checked(operation):
     try:
         return await operation
@@ -44,6 +51,22 @@ async def checked(operation):
 @router.get("/files")
 async def files(request: Request):
     return await checked(request.app.state.client_memory.files(1))
+
+
+@router.get("/board")
+async def board(request: Request):
+    """Every bank of Iacon with its records, their connections and the life chapters."""
+    return await checked(request.app.state.client_memory.board(1))
+
+
+@router.get("/records/{record_id}/origin")
+async def record_origin(record_id: str, request: Request):
+    return await checked(request.app.state.client_memory.origin(1, record_id))
+
+
+@router.put("/records/{record_id}")
+async def edit_record(record_id: str, body: RecordEdit, request: Request):
+    return await checked(request.app.state.client_memory.edit(1, record_id, body))
 
 
 @router.put("/files")
@@ -97,6 +120,7 @@ async def folders():
         ("entity", "People, places, organizations, projects and courses"),
         ("claim", "Evidence-backed facts with validity dates"),
         ("preference", "Owner preferences"), ("episode", "Dated events"),
+        ("pattern", "Patterns the owner repeats"),
         ("state", "Living states and their next review"),
         ("document", "Original documents and retained imports"))]
 

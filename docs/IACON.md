@@ -83,6 +83,17 @@ IDs, and checks Hisar access before returning evidence.
   notification cooldown. Telegram buttons support completion, cancellation, still
   open, snooze and mute. Free text becomes evidence for review, not automatic
   completion. Late replies cannot overwrite a newer state. Silence leaves it open.
+- **Staying tidy:** a new person, project or other entity whose name resembles an
+  existing one is judged by Orion before it is written, and joins the existing entry
+  when they are the same. Open items well past their review date are reread daily
+  against newer evidence and closed, or given a better question. A chapter is written
+  only from at least three linked, described records; chapters that no longer meet
+  that are retired on the next dreaming run.
+- **Repair:** `POST /iacon/repair/plan` reads the whole catalogue and proposes merges,
+  filled-in descriptions, retirements and closures without changing anything.
+  `POST /iacon/repair/apply` takes that plan (edited if need be) and applies it through
+  the Catalogue; an entry whose record changed since planning is skipped. Every change
+  is a revision and can be restored. Show the owner the plan before applying it.
 - **Cost:** SQLite/PostgreSQL reservations serialize shared daily call, token and
   microdollar ceilings before dispatch. Rates are conservative microdollars per
   token for the effective model, covering the most expensive input/output rate.
@@ -100,6 +111,11 @@ This renovation retains the existing single-owner API (owner ID 1).
 | `POST /iacon/sources` | Immutable explicit owner intake: `key`, `text` |
 | `GET/POST /iacon/records` | List or perform an explicit typed owner write |
 | `GET /iacon/records/{id}?history=true` | Read a record and latest 20 revisions |
+| `POST /iacon/repair/plan` | Propose a cleanup of the catalogue; changes nothing |
+| `POST /iacon/repair/apply` | Apply a reviewed plan |
+| `GET /memory/board` | Every bank with readable records, connections and chapters |
+| `GET /memory/records/{id}/origin` | What was said that a record comes from, and its versions |
+| `PUT /memory/records/{id}` | The owner's edit; needs `expected_version`, 409 if the record moved on |
 | `GET/PUT /iacon/maintenance` | Inspect work, follow-ups and reservations; versioned policy updates |
 | `POST /iacon/drain` | Bounded Orion maintenance and one eligible Telegram follow-up |
 | `POST /iacon/work/{id}/resolve` | Discard or resume saved/local work; unknown paid calls cannot redispatch |
@@ -107,6 +123,11 @@ This renovation retains the existing single-owner API (owner ID 1).
 | `POST /iacon/telegram/update` | Receive an owner/chat-bound Telegram update forwarded by n8n |
 | `POST /iacon/hall-of-records/sync` | Incremental Hisar event synchronization; `?full=true` bootstraps the catalogue |
 | `GET /iacon/hall-of-records/sources/{id}` | Live-authorized citation evidence |
+
+Memory Banks are Iacon's own screen on both clients: `Iacon.tsx` with `lib/iacon.ts` on the
+desktop, `IaconScreen.kt` with `domain/Iacon.kt` on Android. The two rule files are twins:
+search, order, dates and the map's layout must match, and `iacon.test.cjs` and
+`IaconTest.kt` check them on the same memory.
 
 Schemas are in `app/schemas/iacon.py`; FastAPI exposes them when DEBUG is enabled.
 Policy PUT requires `expected_version` and the complete policy. Spending defaults

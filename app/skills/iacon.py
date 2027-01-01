@@ -174,6 +174,8 @@ class RememberSkill(Skill):
                         "description": "Other names or spellings, for people, places and organizations."},
             "about": {"type": "array", "items": {"type": "string"},
                       "description": "record_ids of the people, places or projects this is about."},
+            "distinct": {"type": "boolean", "description": "Only after a new entity was refused as already on "
+                                                            "file and you are sure this is a different one."},
             "occurred_on": {"type": "string", "description": "For an event: the date (YYYY-MM-DD)."},
             "occurred_until": {"type": "string", "description": "For an event: the last day, if several."},
             "time_wording": {"type": "string", "description": "For an event: how he described when, if vague."},

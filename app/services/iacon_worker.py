@@ -14,6 +14,7 @@ from app.models.memory_serving import MemoryChange
 from app.schemas.iacon import Command
 from app.services.iacon_budget import BudgetDenied
 from app.services.iacon_catalogue import Conflict
+from app.services.iacon_repair import SAME_ENTITY_JUDGE, MemoryRepair, close_open_item, item_view, open_rows, past_due
 from app.services.memory_store import bump_epoch, digest, fold
 from app.services.owner_time import owner_iso
 
@@ -415,11 +416,12 @@ class Orion:
         entity = category in {"person", "organization", "place", "project", "course"}
         kind = {"event": "episode", "preference": "preference"}.get(category, "entity" if entity else "claim")
         folded = fold(title)
+        twin = await self.same_entity(user_id, category, title, text) if entity else None
         async with self.sessions() as db:
             same = [r for r in (await db.execute(select(IaconRecord).where(
                 IaconRecord.user_id == user_id, IaconRecord.status == "accepted",
                 IaconRecord.kind.in_(("entity", "claim", "preference", "episode"))).limit(5000))).scalars()
-                if fold(r.title) == folded]
+                if fold(r.title) == folded or r.id == twin]
         if any(r.kind == kind and r.kind != "entity" for r in same):
             return {"status": "already_filed", "record_id": next(r.id for r in same if r.kind == kind)}
         known = next((r for r in same if r.kind == "entity"), None)
@@ -443,7 +445,6 @@ class Orion:
 
     async def _reposition_open_item(self, user_id, row, entry, today):
         """File the item's knowledge first; close it only if it was never an open item."""
-        from app.schemas.iacon import State
         from app.services.memory_store import capture_source
         source_ids = {e["source_id"] for e in row.evidence}
         async with self.sessions() as db:
@@ -480,21 +481,8 @@ class Orion:
                    ("it was lasting knowledge, not an open item. " if entry["verdict"] == "refile" else
                     "it was the assistant's own bookkeeping, not an open item in the owner's life. ")
                    + entry["reason"])
-        async with write_session(self.sessions) as db:
-            source = await capture_source(db, user_id=user_id, source_key=f"cleanup:{row.id}:{row.version}",
-                content=account, source_role="action", provenance={"agent_id": "orion", "basis": "cleanup"})
-            source.outcome = "iacon_interpreted"
-        # Older imported states can carry fields the current contract does not; keep only its own.
-        prior = {k: v for k, v in row.payload.items() if k in State.model_fields}
-        prior.update(status="superseded", closed_on=today.isoformat(), verified_on=today.isoformat(),
-                     review_on=max(str(prior.get("review_on") or today.isoformat()), today.isoformat()),
-                     summary=(str(prior.get("summary", "")) + " | " + account)[-4000:])
-        await self.catalogue.apply(user_id, Command(
-            command_id=f"cleanup-close:{row.id}:{row.version}", record_id=row.id,
-            expected_version=row.version, kind="state", title=row.title,
-            payload=State.model_validate(prior).model_dump(mode="json"),
-            evidence=[{"source_id": source.id, "start": 0, "end": len(account), "quote": account}]),
-            actor="orion")
+        await close_open_item(self.catalogue, user_id, row, account=account, status="superseded",
+                              today=today, key="cleanup")
         return {"status": "closed", "filed": filed}
 
     async def _admit_open_item(self, context, title, summary, ends_when):
@@ -518,6 +506,78 @@ class Orion:
                              f"as category '{file_as}'.")
         raise ValueError(f"Not an open item in the owner's life: {reason} If it is a fact or a correction, "
                          "file it now with remember; if you did not understand him, ask him in your reply.")
+
+    async def same_entity(self, user_id, category, title, text, *, context=None) -> str | None:
+        """The entity already on file that this new one really is, judged by meaning.
+
+        "MIS 243", "MIS243" and "Accounting MIS 243" are one course. With no answer
+        the entity is treated as new: a duplicate can be merged, lost knowledge cannot.
+        """
+        from app.models.iacon import IaconRecord
+        from app.services.model_judge import ask_json
+        async with self.sessions() as db:
+            rows = (await db.execute(select(IaconRecord).where(
+                IaconRecord.user_id == user_id, IaconRecord.kind == "entity",
+                IaconRecord.status == "accepted").order_by(IaconRecord.updated_at.desc()).limit(600))).scalars().all()
+        if not rows:
+            return None
+        verdict = await ask_json(getattr(context, "llm", None) or getattr(self.budget, "client", None),
+            system=SAME_ENTITY_JUDGE, user_id=user_id, agent_id=getattr(context, "agent_id", None) or "orion",
+            request_id=getattr(context, "request_id", None), purpose="same_entity", max_tokens=300,
+            payload={"proposed": {"type": category, "title": title, "about": text[:600]},
+                     "on_file": [{"record_id": r.id, "type": r.payload.get("entity_type"), "title": r.title,
+                                  "aliases": r.payload.get("aliases") or [],
+                                  "about": str(r.payload.get("description") or "")[:160]} for r in rows]})
+        match = (verdict or {}).get("same_as")
+        return match if match in {r.id for r in rows} else None
+
+    def repair(self, user_id) -> MemoryRepair:
+        """The owner-run repair pass, asked through Orion's own maintenance model."""
+        from app.services.model_judge import ask_json
+
+        async def ask(system, payload, max_tokens):
+            _, maintenance = await self.budget.policy(user_id)
+            return await ask_json(getattr(self.budget, "client", None), system=system, payload=payload,
+                user_id=user_id, agent_id="orion", purpose="memory_repair", max_tokens=max_tokens,
+                timeout=240, model=maintenance.model)
+        return MemoryRepair(self.catalogue, ask)
+
+    async def _close_stale(self, context, job):
+        """Close open items whose own date is gone and that are plainly over. Doubt keeps them open."""
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo(context.timezone)).date()
+        rows = [r for r in await open_rows(self.sessions, context.user_id) if past_due(r, today)][:40]
+        if not rows:
+            return {"status": "nothing_due"}
+        _, maintenance = await self.budget.policy(context.user_id)
+        policy = await self.model_policy.resolve(model=maintenance.model, user_id=context.user_id,
+                                                 agent_id="orion", role="background")
+        payload = {"today": today.isoformat(), "items": [item_view(r) for r in rows],
+                   "all_open_items": [{"record_id": r["record_id"], "title": r["title"]}
+                                      for r in await self.open_states(context.user_id)]}
+        response = await self.budget.call(context, job.id, policy=policy, system=self.prompts("stale"),
+            messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], max_tokens=6000)
+        if response.stop_reason != "end_turn":
+            raise ValueError("Truncated response; no automatic repair loop")
+        value = _parse_json_response("\n".join(b.text for b in response.content if b.type == "text"))
+        by_id, closed = {r.id: r for r in rows}, []
+        for item in (value.get("items") or []) if isinstance(value, dict) else []:
+            # Duplicates are left to the update pass: this one only answers "is it over".
+            if not isinstance(item, dict) or item.get("verdict") != "close" or item.get("same_as"):
+                continue
+            row = by_id.pop(item.get("record_id"), None)
+            if row is None:
+                continue
+            status = item.get("status") if item.get("status") in {"completed", "cancelled"} else "superseded"
+            reason = str(item.get("reason") or "")[:500]
+            try:
+                await close_open_item(self.catalogue, context.user_id, row, status=status, today=today, key="stale",
+                    account=f"orion closed open item '{row.title}' on {today.isoformat()} because its date "
+                            f"has passed. {reason}")
+                closed.append({"id": row.id, "title": row.title, "reason": reason})
+            except (ValueError, Conflict) as exc:
+                logger.info("stale_item_not_closed", extra={"record_id": row.id, "reason": str(exc)[:200]})
+        return {"status": "reviewed", "examined": len(rows), "closed": closed}
 
     async def owner_evidence(self, context, quote: str) -> dict:
         """Bind the owner's own words from this conversation to an exact source span.
@@ -594,6 +654,8 @@ class Orion:
             if args.get("confidence") not in {"low", "medium", "high"} or not str(args.get("countermeasure") or "").strip():
                 raise ValueError("A pattern needs confidence (low, medium or high) and a countermeasure")
 
+        twin = (await self.same_entity(context.user_id, category, title, text, context=context)
+                if kind == "entity" and not record_id and not args.get("distinct") else None)
         async with self.sessions() as db:
             existing = None
             if record_id:
@@ -601,17 +663,18 @@ class Orion:
                 if (not existing or existing.user_id != context.user_id or existing.status != "accepted"
                         or existing.kind != kind):
                     raise ValueError(f"record_id is not an active {category} record; find it with memory_lookup")
-            elif kind == "entity":
+            elif kind == "entity" and not args.get("distinct"):
                 folded = fold(title)
                 for row in (await db.execute(select(IaconRecord).where(
                         IaconRecord.user_id == context.user_id, IaconRecord.kind == "entity",
                         IaconRecord.status == "accepted").limit(2000))).scalars():
-                    if fold(row.title) == folded:
-                        # Same name is not proof of same person; the agent decides.
+                    if fold(row.title) == folded or row.id == twin:
+                        # A match is not proof of the same person; the agent decides.
                         raise ValueError(json.dumps({
-                            "reason": "An entity with this name already exists. If it is the same one, "
-                                      "pass its record_id to correct it; if it is someone else, use a "
-                                      "distinguishing title.",
+                            "reason": "This looks like an entity already on file. If it is the same one, "
+                                      "pass its record_id with the full text, old and new together; if it "
+                                      "really is another one, give it a distinguishing title and pass "
+                                      "distinct=true.",
                             "record_id": row.id, "title": row.title,
                             "description": str(row.payload.get("description") or "")[:400]},
                             ensure_ascii=False))
@@ -743,6 +806,9 @@ class Orion:
                     if await self.enqueue(user_id=user_id, kind="reconcile", unique_key=str(source.id),
                             payload={"source_id": source.id, "start": 0, "end": len(chunk)}, db=db):
                         queued += 1
+        # After the day is read, items whose own date is gone are checked, once a day.
+        if any(past_due(r, today) for r in await open_rows(self.sessions, user_id)):
+            await self.enqueue(user_id=user_id, kind="stale_items", unique_key=today.isoformat(), payload={})
         return {"status": "queued", "passes": queued, "days": days}
 
     async def replay_failed(self, user_id, *, paid_per_hour=8):
@@ -983,6 +1049,8 @@ class Orion:
             applied = await self.catalogue.apply(context.user_id, command, actor="orion")
             await self._settle_observed(context.user_id, command)
             return applied
+        if job.kind == "stale_items":
+            return await self._close_stale(context, job)
         if job.kind not in {"interpret", "reconcile"}:
             raise ValueError("Unknown maintenance unit; no automatic retries")
         async with self.sessions() as db:

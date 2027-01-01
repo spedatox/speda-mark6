@@ -2,7 +2,7 @@
 import asyncio
 import hmac
 from uuid import uuid4
-from fastapi import APIRouter, HTTPException, Request, Query
+from fastapi import APIRouter, Body, HTTPException, Request, Query
 from sqlalchemy import select
 from app.core.context import AgentContext
 from app.models.iacon import IaconWork, IaconFollowup
@@ -128,6 +128,18 @@ async def open_items_cleanup(request: Request, apply: bool = False, limit: int =
     """
     return await request.app.state.orion.reclassify_open_items(1, context().timezone, apply=apply, limit=limit,
                                                              only=only or None)
+
+
+@router.post("/repair/plan")
+async def repair_plan(request: Request):
+    """Judge the whole memory and return what should change. Changes no record."""
+    return await request.app.state.orion.repair(1).plan(1, context().timezone)
+
+
+@router.post("/repair/apply")
+async def repair_apply(request: Request, plan: dict = Body(...)):
+    """Carry out a plan the owner has read. Records that changed since it was made are skipped."""
+    return await request.app.state.orion.repair(1).apply(1, context().timezone, plan)
 
 
 @router.post("/work/replay")

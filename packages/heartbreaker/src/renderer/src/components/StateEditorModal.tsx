@@ -2,12 +2,10 @@ import React, { useRef, useState } from 'react'
 import { memoryFileLabel, saveMemoryState } from '../lib/api'
 import type { IaconStateFields, MemoryFileInfo } from '../lib/api'
 import type { AppConfig } from '../lib/types'
+import { useT } from '../lib/i18n'
 import { fade, tones } from '../profile/theme'
 
-const statuses: Record<IaconStateFields['status'], string> = {
-  active: 'Active', waiting: 'Waiting', planned: 'Planned',
-  completed: 'Completed', cancelled: 'Cancelled', superseded: 'Superseded',
-}
+const STATUSES: IaconStateFields['status'][] = ['active', 'waiting', 'planned', 'completed', 'cancelled', 'superseded']
 
 function localDate(days = 0): string {
   const date = new Date()
@@ -29,6 +27,7 @@ export default function StateEditorModal({ config, file, onClose, onSaved, onHis
   onSaved: (file: MemoryFileInfo) => void
   onHistory?: () => void
 }) {
+  const t = useT().iacon
   const [title, setTitle] = useState(file ? memoryFileLabel(file) : '')
   const [state, setState] = useState<IaconStateFields>(() => file ? JSON.parse(file.content) : {
     summary: '', status: 'active', salience: 'normal', verified_on: localDate(),
@@ -49,7 +48,7 @@ export default function StateEditorModal({ config, file, onClose, onSaved, onHis
     const payload = { ...state, summary: state.summary.trim(), question: state.question.trim(),
       closed_on: terminal ? state.closed_on || localDate() : null }
     if (!title.trim() || !payload.summary || !payload.question) {
-      setError('Enter a title, summary, and follow-up question.')
+      setError(t.state.missing)
       return
     }
     const body = JSON.stringify([title.trim(), payload])
@@ -59,7 +58,7 @@ export default function StateEditorModal({ config, file, onClose, onSaved, onHis
     try {
       onSaved(await saveMemoryState(config, title.trim(), payload, request.current.id, file))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the state.')
+      setError(err instanceof Error ? err.message : t.failed)
     } finally {
       setSaving(false)
     }
@@ -68,66 +67,66 @@ export default function StateEditorModal({ config, file, onClose, onSaved, onHis
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'grid', placeItems: 'center',
       background: fade(tones.inkVoid, 0.76), padding: 20 }}>
-      <form role="dialog" aria-modal="true" aria-label={file ? 'Edit state' : 'New state'} onSubmit={save}
+      <form role="dialog" aria-modal="true" aria-label={file ? t.state.edit : t.newItem} onSubmit={save}
         onKeyDown={event => {
           if (event.key === 'Escape' && !saving) { event.stopPropagation(); onClose() }
         }}
         style={{ width: 'min(100%, 600px)', maxHeight: '90vh', overflowY: 'auto', padding: 22,
           background: tones.inkField, color: 'var(--hb-text)',
           border: `1px solid ${tones.fieldEdge}`, borderRadius: 'var(--r-tile)', boxSizing: 'border-box' }}>
-        <h2 style={{ margin: '0 0 16px' }}>{file ? 'Edit state' : 'New state'}</h2>
+        <h2 style={{ margin: '0 0 16px' }}>{file ? t.state.edit : t.newItem}</h2>
         <fieldset disabled={saving} style={{ display: 'grid', gap: 12, minWidth: 0, border: 0, margin: 0, padding: 0 }}>
-          <label style={labelStyle}>Title
+          <label style={labelStyle}>{t.state.title}
             <input autoFocus required maxLength={256} style={fieldStyle} value={title}
               onChange={event => setTitle(event.target.value)} />
           </label>
-          <label style={labelStyle}>Summary
+          <label style={labelStyle}>{t.state.summary}
             <textarea required maxLength={4000} rows={3} style={fieldStyle} value={state.summary}
               onChange={event => change('summary', event.target.value)} />
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
-            <label style={labelStyle}>Status
+            <label style={labelStyle}>{t.state.status}
               <select style={fieldStyle} value={state.status}
                 onChange={event => change('status', event.target.value as IaconStateFields['status'])}>
-                {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {STATUSES.map(value => <option key={value} value={value}>{t.status[value]}</option>)}
               </select>
             </label>
-            <label style={labelStyle}>Priority
+            <label style={labelStyle}>{t.state.priority}
               <select style={fieldStyle} value={state.salience}
                 onChange={event => change('salience', event.target.value as IaconStateFields['salience'])}>
-                <option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option>
+                <option value="high">{t.state.high}</option><option value="normal">{t.state.normal}</option><option value="low">{t.state.low}</option>
               </select>
             </label>
-            <label style={labelStyle}>Last confirmed
+            <label style={labelStyle}>{t.state.verified}
               <input type="date" required style={fieldStyle} value={state.verified_on}
                 onChange={event => change('verified_on', event.target.value)} />
             </label>
-            <label style={labelStyle}>Review date
+            <label style={labelStyle}>{t.state.review}
               <input type="date" required min={state.verified_on} style={fieldStyle} value={state.review_on}
                 onChange={event => change('review_on', event.target.value)} />
             </label>
-            <label style={labelStyle}>Start date
+            <label style={labelStyle}>{t.state.starts}
               <input type="date" style={fieldStyle} value={state.starts_on ?? ''}
                 onChange={event => change('starts_on', event.target.value || null)} />
             </label>
-            <label style={labelStyle}>Expected end
+            <label style={labelStyle}>{t.state.ends}
               <input type="date" min={state.starts_on ?? undefined} style={fieldStyle} value={state.ends_on ?? ''}
                 onChange={event => change('ends_on', event.target.value || null)} />
             </label>
-            {terminal && <label style={labelStyle}>Closed on
+            {terminal && <label style={labelStyle}>{t.state.closed}
               <input type="date" required style={fieldStyle} value={state.closed_on || localDate()}
                 onChange={event => change('closed_on', event.target.value || null)} />
             </label>}
           </div>
-          <label style={labelStyle}>Orion’s follow-up question
+          <label style={labelStyle}>{t.state.question}
             <textarea required maxLength={500} rows={2} style={fieldStyle} value={state.question}
               onChange={event => change('question', event.target.value)} />
           </label>
           {error && <div role="alert" style={{ color: 'var(--hb-red)' }}>{error}</div>}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            {onHistory && <button type="button" className="hb-btn" onClick={onHistory}>File & history</button>}
-            <button type="button" className="hb-btn" onClick={onClose}>Cancel</button>
-            <button type="submit" className="hb-btn hb-btn-tint">{saving ? 'Saving…' : 'Save state'}</button>
+            {onHistory && <button type="button" className="hb-btn" onClick={onHistory}>{t.history}</button>}
+            <button type="button" className="hb-btn" onClick={onClose}>{t.cancel}</button>
+            <button type="submit" className="hb-btn hb-btn-tint">{saving ? t.saving : t.save}</button>
           </div>
         </fieldset>
       </form>

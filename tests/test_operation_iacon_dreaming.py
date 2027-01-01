@@ -282,6 +282,14 @@ async def test_h_deletion_propagates_across_all_layers_caches_and_queues(tmp_pat
             1, source_id=r_secret["id"], target_id=r_friend["id"], relation="accompanied_by",
             valid_from="2026-10-01",
         )
+        # A chapter needs three records that say something, before the deletion and after it.
+        for n in range(2):
+            other = await _add_record(
+                catalogue, sessions, 1, key=f"outing{n}", title=f"Outing {n}", kind="entity",
+                payload={"entity_type": "place", "description": f"Went to place {n} with Mert."},
+                quote=f"Went to place {n} with Mert.",
+            )
+            await catalogue.upsert_edge(1, source_id=other["id"], target_id=r_friend["id"], relation="participant")
         await dreamer.dream_user(1, use_llm=False)
 
         # Enqueue a pending refresh work item targeting r_secret and warm all caches via a read
@@ -312,7 +320,7 @@ async def test_h_deletion_propagates_across_all_layers_caches_and_queues(tmp_pat
             active_edges = (await db.execute(select(IaconEdge).where(
                 IaconEdge.user_id == 1, IaconEdge.status != "deleted",
             ))).scalars().all()
-            assert active_edges == []
+            assert all(r_secret["id"] not in (e.source_id, e.target_id) for e in active_edges)
             aliases = (await db.execute(select(IaconEntityAlias).where(
                 IaconEntityAlias.record_id == r_secret["id"],
             ))).scalars().all()
@@ -419,9 +427,15 @@ async def test_autonomous_dreaming_consolidation_and_backfill(tmp_path):
             payload={"entity_type": "person", "description": "Combinatorics lecturer met at Antalya Math Camp."},
             quote="Met Dr Kemal at Antalya Math Camp.",
         )
-        # Simulate a legacy IaconLink without a corresponding IaconEdge
+        r3 = await _add_record(
+            catalogue, sessions, 1, key="bf3", title="Camp certificate", kind="entity",
+            payload={"entity_type": "project", "description": "Finished the Antalya camp with a certificate."},
+            quote="I got my certificate from the Antalya camp.",
+        )
+        # Simulate legacy IaconLinks without corresponding IaconEdges
         async with sessions() as db, db.begin():
             db.add(IaconLink(user_id=1, source_id=r1["id"], target_id=r2["id"], relation="participant"))
+            db.add(IaconLink(user_id=1, source_id=r3["id"], target_id=r1["id"], relation="about"))
 
         bf = await catalogue.backfill_links_and_aliases(1)
         assert bf["edges_created"] >= 1

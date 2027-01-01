@@ -8,6 +8,9 @@ import com.speda.heartbreaker.domain.NewsHeadline
 import com.speda.heartbreaker.domain.NewsTopic
 import com.speda.heartbreaker.domain.AircraftSpec
 import com.speda.heartbreaker.domain.AppConfig
+import com.speda.heartbreaker.domain.IaconBoard
+import com.speda.heartbreaker.domain.IaconOrigin
+import com.speda.heartbreaker.domain.IaconRecord
 import com.speda.heartbreaker.domain.ChatMessage
 import com.speda.heartbreaker.domain.PlaceSet
 import com.speda.heartbreaker.domain.Project
@@ -1299,10 +1302,47 @@ class IgorApi(
 
     // ── Knowledge bank / source-of-truth memory files (GET/PUT /memory/files) ────
 
-    suspend fun fetchMemoryFiles(config: AppConfig): List<MemoryFileInfo> = withContext(Dispatchers.IO) {
+    /** Every bank with its records, connections and chapters. Null when Igor cannot be reached. */
+    suspend fun iaconBoard(config: AppConfig): IaconBoard? = withContext(Dispatchers.IO) {
+        runCatching { getString(config, "/memory/board")?.let { json.decodeFromString<IaconBoard>(it) } }.getOrNull()
+    }
+
+    /** What was said that a record comes from, and its earlier versions. */
+    suspend fun iaconOrigin(config: AppConfig, recordId: String): IaconOrigin? = withContext(Dispatchers.IO) {
+        runCatching { getString(config, "/memory/records/$recordId/origin")?.let { json.decodeFromString<IaconOrigin>(it) } }.getOrNull()
+    }
+
+    /** The owner's correction. Refused, not merged, when the record moved on since it was read. */
+    suspend fun saveIaconRecord(
+        config: AppConfig, record: IaconRecord, title: String, text: String, aliases: List<String>?,
+    ): IaconSave = withContext(Dispatchers.IO) {
         runCatching {
-            getString(config, "/memory/files")?.let { json.decodeFromString<List<MemoryFileInfo>>(it) }
-        }.getOrNull() ?: emptyList()
+            val body = buildJsonObject {
+                put("expected_version", record.version)
+                put("title", title)
+                put("text", text)
+                if (aliases != null) put("aliases", json.encodeToJsonElement(aliases))
+            }
+            val request = Request.Builder().url("${config.apiBase}/memory/records/${record.recordId}")
+                .header("X-API-Key", config.apiKey).put(body.toString().toRequestBody(jsonMedia)).build()
+            restClient.newCall(request).execute().use { res ->
+                when {
+                    res.isSuccessful -> IaconSave.Ok
+                    res.code == 409 -> IaconSave.Changed
+                    else -> IaconSave.Failed
+                }
+            }
+        }.getOrDefault(IaconSave.Failed)
+    }
+
+    suspend fun forgetMemory(config: AppConfig, path: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching { deleteRequest(config, "/memory/files?path=${java.net.URLEncoder.encode(path, "UTF-8")}") != null }.getOrDefault(false)
+    }
+
+    suspend fun renameMemory(config: AppConfig, from: String, to: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            postJson(config, "/memory/files/rename", buildJsonObject { put("old_path", from); put("new_path", to) }) != null
+        }.getOrDefault(false)
     }
 
     suspend fun saveMemoryState(
@@ -1372,13 +1412,6 @@ class IgorApi(
                 }
             }
         }.getOrDefault(MemoryCommitResult.Failed)
-    }
-
-    suspend fun fetchMemoryRevisions(config: AppConfig, path: String): List<MemoryRevisionInfo> = withContext(Dispatchers.IO) {
-        runCatching {
-            val q = java.net.URLEncoder.encode(path, "UTF-8")
-            getString(config, "/memory/files/revisions?path=$q")?.let { json.decodeFromString<List<MemoryRevisionInfo>>(it) }
-        }.getOrNull() ?: emptyList()
     }
 
     suspend fun restoreMemoryRevision(config: AppConfig, revisionId: Int): MemoryFileInfo? = withContext(Dispatchers.IO) {
@@ -1625,20 +1658,6 @@ class IgorApi(
             .getOrDefault(false)
     }
 
-    /* ── Memory record health (GET /admin/memory/status, /memory/folders) ──── */
-
-    /** Where the observation record stands. No model call, so it is cheap
-     *  enough to read whenever the screen showing it is open. */
-    suspend fun memoryStatus(config: AppConfig): MemoryStatus? = withContext(Dispatchers.IO) {
-        runCatching {
-            getString(config, "/admin/memory/status")?.let { json.decodeFromString<MemoryStatus>(it) }
-        }.getOrNull()
-    }
-
-    /** Folders the store DECLARES, including ones holding no file yet — a folder
-     *  with no files does not exist in the files table at all, so without this
-     *  the knowledge bank cannot show where a thing WILL go before something has
-     *  gone there. */
     suspend fun fetchOwnerModel(config: AppConfig): OwnerModelSnapshot? = withContext(Dispatchers.IO) {
         runCatching {
             getString(config, "/memory/owner-model")?.let { json.decodeFromString<OwnerModelSnapshot>(it) }
@@ -1649,12 +1668,6 @@ class IgorApi(
         runCatching {
             getString(config, "/memory/continuity-log")?.let { json.decodeFromString<ContinuityLogSnapshot>(it) }
         }.getOrNull()
-    }
-
-    suspend fun fetchMemoryFolders(config: AppConfig): List<MemoryFolderInfo> = withContext(Dispatchers.IO) {
-        runCatching {
-            getString(config, "/memory/folders")?.let { json.decodeFromString<List<MemoryFolderInfo>>(it) }
-        }.getOrNull() ?: emptyList()
     }
 
     /**

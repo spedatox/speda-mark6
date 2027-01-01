@@ -810,6 +810,125 @@ class Catalogue:
         await db.flush()
         return await self._cascade_delete_record(db, user_id, record_id, retire_sources=retire_sources)
 
+    async def retire_record(self, user_id: int, record_id: str, expected_version: int, *, db=None) -> dict:
+        """Take one record out of memory on the owner's approval. Revisions and sources stay."""
+        if db is None:
+            async with write_session(self.sessions) as own:
+                return await self.retire_record(user_id, record_id, expected_version, db=own)
+        row = await db.get(IaconRecord, record_id)
+        if not row or row.user_id != user_id:
+            raise KeyError("Record not found")
+        if row.status != "accepted" or row.version != expected_version:
+            raise Conflict("Record version changed; reload before retiring it")
+        row.status, row.version, row.updated_at = "retracted", row.version + 1, datetime.now(timezone.utc)
+        db.add(IaconRevision(record_id=row.id, version=row.version,
+                             command_id=f"repair-retire:{row.id}:{row.version}", actor="owner",
+                             snapshot=snapshot(row)))
+        await db.flush()
+        return await self._cascade_delete_record(db, user_id, record_id, retire_sources=False)
+
+    async def merge_entities(self, user_id: int, entry: dict, *, db=None) -> dict:
+        """Join duplicate entities into one card, in one transaction.
+
+        entry is a reviewed repair-plan item: the record to keep with its version, the
+        card's new content, and the records to drop with theirs. Everything that pointed
+        at a dropped record points at the kept one afterwards. With nothing to drop this
+        just rewrites the card.
+        """
+        if db is None:
+            async with write_session(self.sessions) as own:
+                return await self.merge_entities(user_id, entry, db=own)
+        expected = {entry["record_id"]: entry["version"],
+                    **{d["record_id"]: d["version"] for d in entry.get("drop") or []}}
+        rows = {r.id: r for r in (await db.execute(select(IaconRecord).where(
+            IaconRecord.user_id == user_id, IaconRecord.id.in_(expected),
+            IaconRecord.kind == "entity", IaconRecord.status == "accepted"))).scalars()}
+        if {i: r.version for i, r in rows.items()} != expected:
+            raise Conflict("An entity changed since the plan was made")
+        keep, dropped = rows[entry["record_id"]], [rows[i] for i in expected if i != entry["record_id"]]
+        links = list((await db.execute(select(IaconLink).where(IaconLink.user_id == user_id, or_(
+            IaconLink.source_id.in_(expected), IaconLink.target_id.in_(expected))))).scalars())
+        outgoing = {(x.target_id, x.relation) for x in links
+                    if x.source_id in expected and x.target_id not in expected}
+        active = set((await db.execute(select(IaconRecord.id).where(IaconRecord.user_id == user_id,
+            IaconRecord.status == "accepted", IaconRecord.id.in_({t for t, _ in outgoing})))).scalars())
+        evidence = {(e["source_id"], e["start"], e["end"]): e for r in [keep, *dropped] for e in r.evidence}
+        sources = {s.id: s for s in (await db.execute(select(MemoryChange).where(
+            MemoryChange.user_id == user_id, MemoryChange.revoked.is_(False),
+            MemoryChange.id.in_({e["source_id"] for e in evidence.values()})))).scalars()}
+        retired = set((await db.execute(select(IaconSourceRetirement.source_id).where(
+            IaconSourceRetirement.user_id == user_id,
+            IaconSourceRetirement.source_id.in_(sources)))).scalars())
+        # One withdrawn source would hide the whole joined card from context.
+        usable = [e for e in evidence.values() if e["source_id"] in sources and e["source_id"] not in retired
+                  and sources[e["source_id"]].provenance.get("eligible_for_context", True)]
+        now_ts = datetime.now(timezone.utc)
+        repointed = set()
+        present = {(x.source_id, x.target_id, x.relation) for x in links}
+        drop_ids = {r.id for r in dropped}
+        for link in links:
+            if link.target_id not in drop_ids or link.source_id in expected:
+                continue
+            repointed.add(link.source_id)
+            key = (link.source_id, keep.id, link.relation)
+            if key not in present:
+                present.add(key)
+                db.add(IaconLink(user_id=user_id, source_id=key[0], target_id=key[1], relation=key[2]))
+        edges = list((await db.execute(select(IaconEdge).where(IaconEdge.user_id == user_id,
+            IaconEdge.target_id.in_(expected), IaconEdge.status.in_(("accepted", "superseded")),
+            IaconEdge.source_id.not_in(expected)))).scalars())
+        held = {(e.source_id, e.relation) for e in edges if e.target_id == keep.id and e.status == "accepted"}
+        for edge in edges:
+            if edge.target_id == keep.id or (edge.status == "accepted" and (edge.source_id, edge.relation) in held):
+                continue
+            if edge.status == "accepted":
+                held.add((edge.source_id, edge.relation))
+            db.add(IaconEdge(id=uuid4().hex, user_id=user_id, source_id=edge.source_id, target_id=keep.id,
+                relation=edge.relation, description=edge.description, epistemic_mode=edge.epistemic_mode,
+                confidence=edge.confidence, valid_from=edge.valid_from, valid_until=edge.valid_until,
+                recorded_at=edge.recorded_at, superseded_at=edge.superseded_at, superseded_by=edge.superseded_by,
+                evidence=edge.evidence, status=edge.status, version=1, updated_at=now_ts))
+        await db.flush()
+        for row in dropped:
+            await self.retire_record(user_id, row.id, row.version, db=db)
+        result = await self.apply(user_id, Command(
+            command_id=f"repair-card:{keep.id}:{keep.version}", record_id=keep.id,
+            expected_version=keep.version, kind="entity", title=entry["title"],
+            payload={"entity_type": entry["entity_type"], "aliases": entry["aliases"],
+                     "description": entry["description"]},
+            evidence=(usable or keep.evidence)[:32],
+            links=[{"target_id": t, "relation": r} for t, r in sorted(outgoing) if t in active][:32]),
+            actor="owner", db=db)
+        # Their served views name the entity they are about, so each is rebuilt.
+        for source_id in repointed:
+            db.add(IaconWork(user_id=user_id, work_key=f"refresh:merge:{keep.id}:{result['version']}:{source_id}",
+                             kind="refresh", payload={"record_id": source_id}))
+        await db.flush()
+        if hasattr(self.store, "graph"):
+            self.store.graph.invalidate_user(user_id)
+        return result
+
+    async def retire_narrative(self, user_id: int, slug: str, *, expected_version: int | None = None,
+                               db=None) -> dict:
+        """Withdraw a chapter that no longer stands for anything. Owner-locked cards stay."""
+        if db is None:
+            async with write_session(self.sessions) as own:
+                return await self.retire_narrative(user_id, slug, expected_version=expected_version, db=own)
+        row = (await db.execute(select(IaconNarrative).where(IaconNarrative.user_id == user_id,
+            IaconNarrative.slug == slug))).scalar_one_or_none()
+        if not row:
+            raise KeyError("Narrative not found")
+        if row.owner_locked or (expected_version is not None and row.version != expected_version):
+            raise Conflict("Narrative is locked or changed")
+        row.status, row.version, row.updated_at = "deleted", row.version + 1, datetime.now(timezone.utc)
+        await db.execute(update(MemoryChange).where(MemoryChange.user_id == user_id,
+            MemoryChange.provenance["slug"].as_string() == slug, MemoryChange.revoked.is_(False),
+            MemoryChange.source_role == "canonical").values(revoked=True, routing_text=""))
+        await db.flush()
+        await self._project_narrative(db, user_id, row, [], {}, {})
+        await bump_epoch(db, user_id)
+        return {"slug": slug, "status": row.status, "version": row.version}
+
     async def list_narratives(self, user_id: int, *, tiers: tuple[str, ...] | None = None, db=None) -> list[dict]:
         if db is None:
             async with self.sessions() as own:

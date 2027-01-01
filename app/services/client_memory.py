@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 from uuid import uuid4
 from sqlalchemy import select
 from app.models.client_memory import ClientMemoryPath
-from app.models.iacon import IaconRecord, IaconRevision, IaconLink, IaconSourceRetirement
+from app.models.iacon import IaconNarrative, IaconRecord, IaconRevision, IaconLink, IaconSourceRetirement
 from app.models.memory_serving import MemoryChange
 from app.schemas.iacon import Command
 from app.services.coordination_budget import CoordinationError, insert_for
@@ -23,6 +23,21 @@ def checked_path(path):
 def content(record):
     return record.payload["content"] if record.kind == "document" else json.dumps(
         record.payload, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+# Where each kind of record keeps the words a person reads and corrects.
+TEXT_FIELD = {"entity": "description", "claim": "text", "preference": "text", "pattern": "text",
+              "episode": "description", "state": "summary", "document": "content"}
+BANKS = ("person", "organization", "place", "project", "course", "event", "open", "fact",
+         "preference", "pattern", "closed", "original")
+
+
+def bank(record):
+    if record.kind == "entity":
+        return record.payload["entity_type"]
+    if record.kind == "state":
+        return "closed" if record.payload.get("closed_on") else "open"
+    return {"claim": "fact", "episode": "event", "document": "original"}.get(record.kind, record.kind)
 
 
 class ClientMemory:
@@ -72,34 +87,117 @@ class ClientMemory:
 
     async def files(self, owner):
         async with self.sessions() as db, db.begin():
-            records = (await db.execute(select(IaconRecord).where(IaconRecord.user_id == owner,
-                IaconRecord.status == "accepted").order_by(IaconRecord.id).limit(10001))).scalars().all()
-            if len(records) > 10000:
-                raise CoordinationError("editor_limit", "Use the paginated Iacon catalogue for this collection", 413)
-            records = [r for r in records if not (
-                r.kind == "document" and any(p.startswith(".") for p in r.title.split("/")))]
-            # Load the whole listing's paths and evidence in a few queries. Per-record
-            # queries held the event loop for over a minute on a full catalogue.
-            paths = dict((await db.execute(select(ClientMemoryPath.record_id, ClientMemoryPath.path)
-                .where(ClientMemoryPath.user_id == owner))).tuples().all())
-            ids = sorted({e["source_id"] for r in records for e in r.evidence})
-            sources, retired = {}, set()
-            for start in range(0, len(ids), 5000):
-                chunk = ids[start:start + 5000]
-                sources.update({s.id: s for s in await db.execute(select(MemoryChange.id,
-                    MemoryChange.provenance, MemoryChange.source_role).where(
-                    MemoryChange.user_id == owner, MemoryChange.id.in_(chunk),
-                    MemoryChange.revoked.is_(False)))})
-                retired.update(await db.scalars(select(IaconSourceRetirement.source_id).where(
-                    IaconSourceRetirement.user_id == owner, IaconSourceRetirement.source_id.in_(chunk))))
-            result = []
-            for record in records:
-                path = paths.get(record.id) or (await self._bind(db, owner, record)).path
-                own = {e["source_id"]: sources[e["source_id"]] for e in record.evidence
-                       if e["source_id"] in sources}
-                result.append(self._present(record, path, own,
-                    record_scope(record, own, retired=not retired.isdisjoint(own))))
-            return sorted(result, key=lambda r: r["path"])
+            return sorted((view for _, view in await self._listing(db, owner)), key=lambda r: r["path"])
+
+    async def board(self, owner):
+        """The whole memory as its banks: every record readable, with what it is connected to."""
+        async with self.sessions() as db, db.begin():
+            listing = await self._listing(db, owner)
+            shown = {record.id for record, _ in listing}
+            related = {i: {} for i in shown}
+            for source, target, relation in (await db.execute(select(IaconLink.source_id, IaconLink.target_id,
+                    IaconLink.relation).where(IaconLink.user_id == owner).order_by(IaconLink.id))).all():
+                if source in shown and target in shown and source != target:
+                    related[source].setdefault(target, relation)
+                    related[target].setdefault(source, relation)
+            chapters = (await db.execute(select(IaconNarrative).where(IaconNarrative.user_id == owner,
+                IaconNarrative.tier == "chapter", IaconNarrative.status == "accepted").order_by(
+                    IaconNarrative.updated_at.desc(), IaconNarrative.id))).scalars().all()
+            records = []
+            for record, view in listing:
+                p = record.payload
+                records.append({**view, "bank": bank(record),
+                    # Only the state and document editors work on the stored form.
+                    "content": view["content"] if record.kind in {"state", "document"} else "",
+                    "title": record.title.rsplit("/", 1)[-1].removesuffix(".md")
+                             if record.title.startswith("/memories/") else record.title,
+                    # Originals are fetched in full only through their own content.
+                    "text": "" if record.kind == "document" else str(p.get(TEXT_FIELD[record.kind]) or ""),
+                    "aliases": p.get("aliases") or [],
+                    "date": p.get("occurred_on") or p.get("starts_on") or p.get("valid_from"),
+                    "until": p.get("occurred_until") or p.get("ends_on") or p.get("valid_until"),
+                    "status": p.get("status"), "salience": p.get("salience"), "review_on": p.get("review_on"),
+                    "question": p.get("question"), "ends_when": p.get("ends_when"),
+                    "countermeasure": p.get("countermeasure"),
+                    "related": [{"record_id": i, "relation": r} for i, r in related[record.id].items()]})
+            records.sort(key=lambda r: (r["title"].casefold(), r["record_id"]))
+            return {"banks": [{"id": b, "count": sum(r["bank"] == b for r in records)} for b in BANKS],
+                    "records": records,
+                    "chapters": [{"id": c.id, "title": c.title, "summary": c.summary_markdown,
+                                  "updated_at": c.updated_at.isoformat(),
+                                  "record_ids": [i for i in c.source_record_ids if i in shown]} for c in chapters]}
+
+    async def origin(self, owner, record_id):
+        """Where one record came from, in the words that were said, and how it has changed."""
+        async with self.sessions() as db:
+            record = await db.get(IaconRecord, record_id)
+            if not record or record.user_id != owner:
+                raise KeyError("Memory record not found")
+            rows = (await db.execute(select(IaconRevision).where(IaconRevision.record_id == record.id)
+                .order_by(IaconRevision.version.desc()).limit(50))).scalars().all()
+            # An edit replaces the evidence, so the first words are in the earlier versions.
+            evidence = {(e["source_id"], e["quote"]): e
+                        for e in [e for r in reversed(rows) for e in r.snapshot["evidence"]] + record.evidence}
+            sources = {s.id: s for s in (await db.execute(select(MemoryChange).where(
+                MemoryChange.user_id == owner, MemoryChange.revoked.is_(False),
+                MemoryChange.id.in_({e["source_id"] for e in evidence.values()})))).scalars()}
+            said = []
+            for e in evidence.values():
+                source = sources.get(e["source_id"])
+                # The owner's own edits are the history below, not something that was said.
+                if source and not source.source_key.startswith(("owner-editor:", "owner-state:")):
+                    said.append({"quote": e["quote"], "by": source.source_role,
+                                 "at": source.created_at.isoformat()})
+            return {"said": said, "history": [{"id": r.id, "by": r.actor, "at": r.created_at.isoformat(),
+                "title": r.snapshot["title"], "removed": r.snapshot["status"] == "retracted",
+                "text": str(r.snapshot["payload"].get(TEXT_FIELD[r.snapshot["kind"]]) or "")[:8000]} for r in rows]}
+
+    async def edit(self, owner, record_id, body):
+        """The owner's correction of one record, in plain words rather than stored JSON."""
+        async with self.sessions() as db, db.begin():
+            record = await db.get(IaconRecord, record_id)
+            if not record or record.user_id != owner or record.status != "accepted":
+                raise KeyError("Memory record not found")
+            if record.version != body.expected_version:
+                raise Conflict("Memory record changed")
+            if record.kind in {"document", "state"}:
+                raise ValueError("Use this record's own editor")
+            payload = {**record.payload, TEXT_FIELD[record.kind]: body.text.strip()}
+            if record.kind == "entity" and body.aliases is not None:
+                payload["aliases"] = list(dict.fromkeys(a.strip() for a in body.aliases if a.strip()))
+            await self._write(db, owner, record, text=json.dumps(payload, ensure_ascii=False), title=body.title)
+            return await self._view(db, owner, record)
+
+    async def _listing(self, db, owner):
+        """Every visible record with its editor view, loaded in a few queries."""
+        records = (await db.execute(select(IaconRecord).where(IaconRecord.user_id == owner,
+            IaconRecord.status == "accepted").order_by(IaconRecord.id).limit(10001))).scalars().all()
+        if len(records) > 10000:
+            raise CoordinationError("editor_limit", "Use the paginated Iacon catalogue for this collection", 413)
+        records = [r for r in records if not (
+            r.kind == "document" and any(p.startswith(".") for p in r.title.split("/")))]
+        # Load the whole listing's paths and evidence in a few queries. Per-record
+        # queries held the event loop for over a minute on a full catalogue.
+        paths = dict((await db.execute(select(ClientMemoryPath.record_id, ClientMemoryPath.path)
+            .where(ClientMemoryPath.user_id == owner))).tuples().all())
+        ids = sorted({e["source_id"] for r in records for e in r.evidence})
+        sources, retired = {}, set()
+        for start in range(0, len(ids), 5000):
+            chunk = ids[start:start + 5000]
+            sources.update({s.id: s for s in await db.execute(select(MemoryChange.id,
+                MemoryChange.provenance, MemoryChange.source_role).where(
+                MemoryChange.user_id == owner, MemoryChange.id.in_(chunk),
+                MemoryChange.revoked.is_(False)))})
+            retired.update(await db.scalars(select(IaconSourceRetirement.source_id).where(
+                IaconSourceRetirement.user_id == owner, IaconSourceRetirement.source_id.in_(chunk))))
+        result = []
+        for record in records:
+            path = paths.get(record.id) or (await self._bind(db, owner, record)).path
+            own = {e["source_id"]: sources[e["source_id"]] for e in record.evidence
+                   if e["source_id"] in sources}
+            result.append((record, self._present(record, path, own,
+                record_scope(record, own, retired=not retired.isdisjoint(own)))))
+        return result
 
     async def _resolve(self, db, owner, path):
         binding = (await db.execute(select(ClientMemoryPath).where(

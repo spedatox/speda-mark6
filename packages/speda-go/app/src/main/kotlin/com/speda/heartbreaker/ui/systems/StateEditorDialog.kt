@@ -29,6 +29,7 @@ import com.speda.heartbreaker.data.MemoryFileInfo
 import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
+import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.HbText
 import com.speda.heartbreaker.ui.settings.GlassField
 import com.speda.heartbreaker.ui.settings.Panel
@@ -50,9 +51,9 @@ internal fun StateEditorDialog(
     file: MemoryFileInfo?,
     onClose: () -> Unit,
     onSaved: (MemoryFileInfo) -> Unit,
-    onHistory: (() -> Unit)?,
 ) {
     val palette = LocalHbPalette.current
+    val t = LocalStrings.current.iacon
     val scope = rememberCoroutineScope()
     val today = LocalDate.now()
     val initial = remember(file) {
@@ -69,47 +70,45 @@ internal fun StateEditorDialog(
         Panel {
             Column(Modifier.fillMaxHeight(0.87f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HbText(if (file == null) "New state" else "Edit state", style = HbType.headerBar.copy(fontSize = 20.sp),
+                HbText(if (file == null) t.newItem else t.stateEdit, style = HbType.headerBar.copy(fontSize = 20.sp),
                     color = palette.text)
                 val state = draft
                 if (state == null) {
-                    HbText("Could not read this state.", style = HbType.read, color = palette.red)
-                    onHistory?.let { SettingsButton("File & history", it) }
-                    SettingsButton("Close", onClose)
+                    HbText(t.unreadable, style = HbType.read, color = palette.red)
+                    SettingsButton(t.close, onClose)
                     return@Column
                 }
                 val terminal = state.status in statuses.drop(3)
-                StateText("Title", title, !saving, maxLength = 256) { title = it }
-                StateText("Summary", state.summary, !saving, maxLength = 4000, multiline = true) {
+                StateText(t.stateTitle, title, !saving, maxLength = 256) { title = it }
+                StateText(t.stateSummary, state.summary, !saving, maxLength = 4000, multiline = true) {
                     draft = state.copy(summary = it)
                 }
-                StateChoice("Status", state.status, statuses, !saving) { draft = state.copy(status = it) }
-                StateChoice("Priority", state.salience, priorities, !saving) { draft = state.copy(salience = it) }
-                StateDate("Last confirmed", state.verifiedOn, !saving) { draft = state.copy(verifiedOn = it.orEmpty()) }
-                StateDate("Review date", state.reviewOn, !saving) { draft = state.copy(reviewOn = it.orEmpty()) }
-                StateDate("Start date", state.startsOn, !saving, optional = true) { draft = state.copy(startsOn = it) }
-                StateDate("Expected end", state.endsOn, !saving, optional = true) { draft = state.copy(endsOn = it) }
-                if (terminal) StateDate("Closed on", state.closedOn ?: today.toString(), !saving) {
+                StateChoice(t.stateStatus, state.status, statuses, t.status, !saving) { draft = state.copy(status = it) }
+                StateChoice(t.statePriority, state.salience, priorities, t.priority, !saving) { draft = state.copy(salience = it) }
+                StateDate(t.stateVerified, state.verifiedOn, !saving) { draft = state.copy(verifiedOn = it.orEmpty()) }
+                StateDate(t.stateReview, state.reviewOn, !saving) { draft = state.copy(reviewOn = it.orEmpty()) }
+                StateDate(t.stateStarts, state.startsOn, !saving, optional = true) { draft = state.copy(startsOn = it) }
+                StateDate(t.stateEnds, state.endsOn, !saving, optional = true) { draft = state.copy(endsOn = it) }
+                if (terminal) StateDate(t.stateClosed, state.closedOn ?: today.toString(), !saving) {
                     draft = state.copy(closedOn = it)
                 }
-                StateText("Orion’s follow-up question", state.question, !saving, maxLength = 500, multiline = true) {
+                StateText(t.stateQuestion, state.question, !saving, maxLength = 500, multiline = true) {
                     draft = state.copy(question = it)
                 }
                 if (error.isNotEmpty()) HbText(error, style = HbType.read, color = palette.red)
-                onHistory?.let { SettingsButton("File & history", it, enabled = !saving) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsButton("Cancel", onClose, enabled = !saving)
-                    SettingsButton(if (saving) "Saving…" else "Save state", enabled = !saving, tint = palette.accent,
+                    SettingsButton(t.cancel, onClose, enabled = !saving)
+                    SettingsButton(if (saving) t.saving else t.save, enabled = !saving, tint = palette.accent,
                         onClick = {
                             val body = title.trim() to state.copy(summary = state.summary.trim(), question = state.question.trim(),
                                 closedOn = if (terminal) state.closedOn ?: today.toString() else null)
                             val fields = body.second
                             error = when {
                                 body.first.isBlank() || fields.summary.isBlank() || fields.question.isBlank() ->
-                                    "Enter a title, summary, and follow-up question."
-                                fields.reviewOn < fields.verifiedOn -> "Review date must be on or after the confirmation date."
+                                    t.stateMissing
+                                fields.reviewOn < fields.verifiedOn -> t.stateReviewEarly
                                 fields.startsOn != null && fields.endsOn != null && fields.endsOn < fields.startsOn ->
-                                    "Expected end must be on or after the start date."
+                                    t.stateEndsEarly
                                 else -> ""
                             }
                             if (error.isEmpty() && !saving) {
@@ -122,7 +121,7 @@ internal fun StateEditorDialog(
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (failure: Exception) {
-                                        error = failure.message ?: "Could not save the state."
+                                        error = failure.message ?: t.failed
                                     } finally {
                                         saving = false
                                     }
@@ -144,14 +143,14 @@ private fun StateText(label: String, value: String, enabled: Boolean, maxLength:
 }
 
 @Composable
-private fun StateChoice(label: String, value: String, options: List<String>, enabled: Boolean, onChange: (String) -> Unit) {
+private fun StateChoice(label: String, value: String, options: List<String>, names: Map<String, String>, enabled: Boolean, onChange: (String) -> Unit) {
     StateLabel(label)
     var expanded by remember { mutableStateOf(false) }
     Box {
-        SettingsButton(value.replaceFirstChar { it.uppercase() }, { expanded = true }, enabled = enabled)
+        SettingsButton(names[value] ?: value, { expanded = true }, enabled = enabled)
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
-                DropdownMenuItem(text = { HbText(option.replaceFirstChar { it.uppercase() }, style = HbType.read) },
+                DropdownMenuItem(text = { HbText(names[option] ?: option, style = HbType.read) },
                     onClick = { onChange(option); expanded = false })
             }
         }
@@ -163,13 +162,13 @@ private fun StateDate(label: String, value: String?, enabled: Boolean, optional:
     val context = LocalContext.current
     StateLabel(label)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsButton(value ?: "Set date", enabled = enabled, onClick = {
+        SettingsButton(value ?: LocalStrings.current.iacon.setDate, enabled = enabled, onClick = {
             val date = value?.let { LocalDate.parse(it) } ?: LocalDate.now()
             DatePickerDialog(context, { _, year, month, day ->
                 onChange(LocalDate.of(year, month + 1, day).toString())
             }, date.year, date.monthValue - 1, date.dayOfMonth).show()
         })
-        if (optional && value != null) SettingsButton("Clear", { onChange(null) }, enabled = enabled)
+        if (optional && value != null) SettingsButton(LocalStrings.current.iacon.clear, { onChange(null) }, enabled = enabled)
     }
 }
 

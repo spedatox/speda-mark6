@@ -53,6 +53,7 @@ import com.speda.heartbreaker.designsystem.theme.LocalHbPalette
 import com.speda.heartbreaker.designsystem.theme.Tone
 import com.speda.heartbreaker.designsystem.type.HbType
 import com.speda.heartbreaker.domain.AppConfig
+import com.speda.heartbreaker.domain.IaconBoard
 import com.speda.heartbreaker.i18n.LocalStrings
 import com.speda.heartbreaker.ui.HbText
 import com.speda.heartbreaker.ui.settings.Panel
@@ -63,8 +64,8 @@ import kotlinx.coroutines.launch
 /**
  * SYSTEMS 56A. — mobile port of SystemsBoard.tsx: uplink telemetry, network
  * nodes, the CORE ROUTING_MATRIX (model routing + MCP toolsets + per-agent
- * cores), TOKEN_BUDGET gauge, RESPONSE_TRACE sparkline and the DATA_BANKS
- * knowledge bank — reflowed into a single scrollable column (the mobile spec
+ * cores), TOKEN_BUDGET gauge, RESPONSE_TRACE sparkline and Iacon, the
+ * shared memory — reflowed into a single scrollable column (the mobile spec
  * per the port plan §1: "single-column Systems Board"). Every value comes
  * from the backend; nothing here is set dressing.
  */
@@ -127,6 +128,14 @@ fun SystemsBoardScreen(
 
     BackHandler(onBack = onClose)
 
+    val scroll = rememberScrollState()
+    var memory by remember(config) { mutableStateOf<IaconBoard?>(null) }
+    var iacon by remember { mutableStateOf<IaconView?>(null) }
+    iacon?.let { start ->
+        IaconScreen(config, api, memory, start, onBoard = { memory = it }, onClose = { iacon = null })
+        return
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -150,7 +159,7 @@ fun SystemsBoardScreen(
             HbText("MK VI", style = HbType.headerBar.copy(fontSize = 10.sp), color = palette.accentDim, caps = true)
         }
 
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 2.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 14.dp, vertical = 2.dp)) {
             SectionHeader(t.systemsBoard.uplinkStatus)
             Panel {
                 KV(t.systemsBoard.link, if (health.online) t.systemsBoard.online else t.systemsBoard.deny, if (health.online) palette.green else palette.red)
@@ -263,8 +272,8 @@ fun SystemsBoardScreen(
                 }
             }
 
-            SectionHeader(t.systemsBoard.dataBanks)
-            KnowledgeBank(config = config, api = api)
+            SectionHeader("Iacon")
+            IaconPanel(config, api, memory, onBoard = { memory = it }, onOpen = { iacon = it })
 
             Spacer(Modifier.height(24.dp))
         }

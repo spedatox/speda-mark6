@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import { workspaceTour } from './sidePaneDemoData'
+import { iaconBoard, iaconKnown, iaconOrigin } from './iaconDemoData'
 import { newsDesk, newsHeadlines, newsTopic } from './newsDemoData'
 
 export function sidePaneFixture(): Plugin {
@@ -49,7 +50,11 @@ export function sidePaneFixture(): Plugin {
           owner_agent: 'optimus', execution_type: 'forge', model: 'Demo worker', can_interrupt: false, can_message: false, last_sequence: 2 }
         const body = path === `/legion/executions/${executionId}` ? execution
           : path === '/legion/executions' ? [execution]
+          : path === '/connections' ? { servers: [], active_tool_tokens: 0, itpm_limit: null }
           : path === '/news/desk' ? newsDesk
+          : path === '/memory/board' ? iaconBoard
+          : path === '/memory/owner-model' ? iaconKnown
+          : /^\/memory\/records\/\w+\/origin$/.test(path) ? iaconOrigin(path.split('/')[3])
           : path === '/news/items' ? newsHeadlines.filter(h => !url.searchParams.get('category') || h.category === url.searchParams.get('category'))
           : path.startsWith('/news/topics/') ? newsTopic
           : /^\/sessions\/\d+\/room$/.test(path) ? null

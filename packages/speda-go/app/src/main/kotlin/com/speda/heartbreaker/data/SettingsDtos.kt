@@ -376,46 +376,8 @@ data class PortalActionResult(
     val error: String? = null,
 )
 
-/* ── Memory record health (GET /admin/memory/status, /memory/folders) ──────── */
+/* ── Always known (GET /memory/owner-model, /memory/continuity-log) ─────────── */
 
-/** Progress written by a running rebuild itself, so a long job can say where it
- *  is instead of only that it is alive. */
-@Serializable
-data class MemoryJobProgress(
-    val done: Int = 0,
-    val total: Int = 0,
-    val stored: Int = 0,
-)
-
-@Serializable
-data class MemoryJobStatus(
-    val id: Int = 0,
-    val status: String = "",                  // pending | running | done | failed
-    val attempts: Int = 0,
-    @SerialName("last_error") val lastError: String? = null,
-    val progress: MemoryJobProgress? = null,
-)
-
-/** GET /admin/memory/status — where the observation record stands. Cheap (no
- *  model call), so it is safe to read whenever the screen is open.
- *
- *  [atRiskFacts] and [thinCompositions] are the two failures that are invisible
- *  from the documents themselves: a fact nothing cites any more, and a composed
- *  file (owner.md, current.md) thin enough that it stopped saying anything. */
-@Serializable
-data class MemoryStatus(
-    val job: MemoryJobStatus? = null,
-    val observations: Int = 0,
-    @SerialName("by_origin") val byOrigin: Map<String, Int> = emptyMap(),
-    @SerialName("at_risk_facts") val atRiskFacts: Int = 0,
-    @SerialName("thin_compositions") val thinCompositions: List<String> = emptyList(),
-    val verdict: String = "",
-)
-
-/** GET /memory/folders — folders the store DECLARES, including ones holding no
- *  file yet. A folder with no files does not exist in the table, so without this
- *  the knowledge bank cannot show where a thing WILL go before something has
- *  gone there. */
 /** One entry of the always-on owner model (GET /memory/owner-model). */
 @Serializable
 data class OwnerModelItem(
@@ -466,13 +428,6 @@ data class ContinuityLogSnapshot(
     val text: String = "",
 )
 
-@Serializable
-data class MemoryFolderInfo(
-    val path: String,
-    val summary: String = "",
-    @SerialName("owner_agent") val ownerAgent: String? = null,
-    val open: Boolean = false,
-)
 
 /**
  * [CustomMcpServer.command] as one editable line.

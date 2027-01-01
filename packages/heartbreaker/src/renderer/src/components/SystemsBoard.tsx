@@ -6,17 +6,18 @@ import { useChatContext } from '../store/chat'
 import { useSettings } from '../store/settings'
 import { useHealth } from '../lib/useHealth'
 import { useIsMobile } from '../lib/useIsMobile'
-import { fetchModels, getConnections, getBudgetMode, setConnection, fetchMemoryFiles, fetchAgentModels, pinAgentModel, fetchLegionModels, pinLegionModel } from '../lib/api'
-import type { ConnectionInfo, MemoryFileInfo, AgentModelInfo, LegionModelInfo } from '../lib/api'
+import { fetchModels, getConnections, getBudgetMode, setConnection, fetchAgentModels, pinAgentModel, fetchLegionModels, pinLegionModel } from '../lib/api'
+import type { ConnectionInfo, AgentModelInfo, LegionModelInfo } from '../lib/api'
 import type { AppConfig, ModelInfo } from '../lib/types'
 import { agentColor, monogram } from '../lib/agents'
 import AgentModelPicker from './AgentModelPicker'
 import GlassSelect from './GlassSelect'
 import { Skeleton, SkeletonList } from './Skeleton'
-import MemoryExplorerModal from './MemoryExplorerModal'
-import MemoryEditorModal from './MemoryEditorModal'
-import GlassFolderIcon from './GlassFolderIcon'
-import { black, fade, tones, white } from '../profile/theme'
+import Iacon from './Iacon'
+import { iaconApi } from '../lib/iacon'
+import type { BankId, IaconBoard } from '../lib/iacon'
+import { useT } from '../lib/i18n'
+import { fade, tones, white } from '../profile/theme'
 
 /**
  * SYSTEMS BOARD — the deep view of the deck's instrumentation.
@@ -28,7 +29,7 @@ import { black, fade, tones, white } from '../profile/theme'
  *   Uplink + network nodes→ /health telemetry and the per-server token load
  *   Token budget          → the live ITPM prompt-prefix budget
  *   RTT trace             → sparkline from the /health probe
- *   Data banks            → big fluid glass folder categories
+ *   Iacon                 → the memory's banks; each opens Iacon itself
  *
  * Every value on this board comes from the backend. Nothing is set dressing —
  * the old header's "SYSTEMS 56A. / MODE 3Dx. 78A / ver 17" instrument markings
@@ -38,85 +39,6 @@ import { black, fade, tones, white } from '../profile/theme'
 
 const MONO = "var(--font-mono)"
 const UI = 'var(--font-ui)'
-
-interface MemoryCategoryDef {
-  id: string
-  name: string
-  path: string
-  badge: 'dossier' | 'finance' | 'wellness' | 'projects' | 'social' | 'academic' | 'cybersec' | 'ops'
-  color: string
-  match: (path: string) => boolean
-}
-
-const MEMORY_CATEGORIES: MemoryCategoryDef[] = [
-  {
-    id: 'dossier',
-    name: 'DOSSIER',
-    path: '',
-    badge: 'dossier',
-    color: tones.ice,
-    match: p => {
-      const rel = p.replace(/^\/memories\//, '')
-      return !rel.includes('/') || rel.includes('dossier') || rel.includes('owner') || rel.includes('current') || rel.includes('patterns')
-    },
-  },
-  {
-    id: 'finance',
-    name: 'FİNANS',
-    path: 'finance',
-    badge: 'finance',
-    color: tones.amberBright,
-    match: p => p.startsWith('/memories/finance'),
-  },
-  {
-    id: 'wellness',
-    name: 'SAĞLIK',
-    path: 'wellness',
-    badge: 'wellness',
-    color: tones.tagGreen,
-    match: p => p.startsWith('/memories/wellness'),
-  },
-  {
-    id: 'projects',
-    name: 'PROJELER',
-    path: 'projects',
-    badge: 'projects',
-    color: tones.tagBlue,
-    match: p => p.startsWith('/memories/projects'),
-  },
-  {
-    id: 'social',
-    name: 'SOSYAL',
-    path: 'social',
-    badge: 'social',
-    color: tones.tagPink,
-    match: p => p.startsWith('/memories/social'),
-  },
-  {
-    id: 'academic',
-    name: 'AKADEMİK',
-    path: 'academic',
-    badge: 'academic',
-    color: tones.tagYellow,
-    match: p => p.startsWith('/memories/academic'),
-  },
-  {
-    id: 'cybersec',
-    name: 'SİBER',
-    path: 'cybersec',
-    badge: 'cybersec',
-    color: tones.dangerDelete,
-    match: p => p.startsWith('/memories/cybersec'),
-  },
-  {
-    id: 'ops',
-    name: 'SİSTEM',
-    path: 'ops',
-    badge: 'ops',
-    color: tones.tagTeal,
-    match: p => p.startsWith('/memories/ops') || p.includes('.audit') || p.includes('log.md'),
-  },
-]
 
 const PROVIDER_TAGS: Record<string, string> = {
   anthropic: 'ANTHROPIC', openai: 'OPENAI', gemini: 'GEMINI', zai: 'Z.AI · GLM', deepseek: 'DEEPSEEK', ollama: 'OLLAMA · LOCAL',
@@ -354,11 +276,9 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
   const [budgetTokens, setBudgetTokens] = useState({ used: 0, limit: 0 })
   const [budgetMode, setBudgetMode] = useState(true)
   const [rtt, setRtt] = useState<number[]>([])
-  const [memFiles, setMemFiles] = useState<MemoryFileInfo[]>([])
-  const [banksWide, setBanksWide] = useState(false)
-  const [showExplorer, setShowExplorer] = useState(false)
-  const [explorerInitialPath, setExplorerInitialPath] = useState<string | null>(null)
-  const [editorFile, setEditorFile] = useState<MemoryFileInfo | null>(null)
+  const t = useT().iacon
+  const [memory, setMemory] = useState<IaconBoard | null>(null)
+  const [showIacon, setShowIacon] = useState<{ bank: BankId | null } | null>(null)
   const [agentInfos, setAgentInfos] = useState<AgentModelInfo[]>([])
   const [legionInfos, setLegionInfos] = useState<LegionModelInfo[]>([])
   // False until the boot batch below settles — without it, an agent switch
@@ -378,7 +298,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
       fetchAgentModels(config).then(setAgentInfos),
       fetchLegionModels(config).then(setLegionInfos),
       getBudgetMode(config).then(setBudgetMode).catch(() => {}),
-      fetchMemoryFiles(config).then(setMemFiles).catch(() => {}),
+      iaconApi.board(config).then(setMemory).catch(() => {}),
       loadConns(),
     ]).finally(() => setBoardLoaded(true))
   }, [config]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -391,19 +311,13 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
   }, [health.latencyMs])
 
   useEffect(() => {
-    // Esc retracts the extended knowledge bank first; a second Esc closes the board.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (banksWide) setBanksWide(false)
-      else onClose()
+      if (!showIacon) onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, banksWide])
-
-  const applyFresh = (f: MemoryFileInfo) => {
-    setMemFiles(prev => prev.map(x => (x.path === f.path ? { ...x, ...f } : x)))
-  }
+  }, [onClose, showIacon])
 
   const toggleServer = async (c: ConnectionInfo) => {
     setServers(ss => ss.map(s => s.server === c.server ? { ...s, active: !c.active } : s))
@@ -447,10 +361,7 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
       gridTemplateColumns: isMobile
         ? 'minmax(0, 1fr)'
         : 'minmax(220px, 300px) minmax(340px, 1fr) minmax(200px, 268px)',
-      // Bottom track is fr-based so EXTEND can animate it: the knowledge bank
-      // rises to ~80% of the board while the tactical grid compresses upward.
-      gridTemplateRows: isMobile ? 'auto' : `44px 1fr ${banksWide ? '4.4fr' : '230px'}`,
-      transition: 'grid-template-rows 0.5s cubic-bezier(0.22, 0.9, 0.3, 1)',
+      gridTemplateRows: isMobile ? 'auto' : '44px 1fr 230px',
       overflowY: isMobile ? 'auto' : undefined,
       gap: 16, padding: '10px 24px 24px',
       background: fade(tones.inkNight, 0.55),
@@ -517,8 +428,6 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
       </div>
 
       {/* ── Left column — uplink telemetry + network nodes ───────────────── */}
-      {/* overflow hidden: when the knowledge bank extends, the compressed row
-          clips these panels instead of letting them spill over the bank */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minHeight: 0, overflow: 'hidden' }}>
         <Panel title="Uplink" style={{ flexShrink: 0, animation: 'hbRise 0.4s 0.05s ease both' }}>
           <KV k="Link" v={health.online ? 'Online' : 'Offline'}
@@ -837,204 +746,21 @@ export default function SystemsBoard({ config, onClose }: { config: AppConfig; o
         </Panel>
       </div>
 
-      {/* ── Bottom band — knowledge bank: what Speda knows about the owner ─ */}
-      <Panel title="Memory files" light pad={false}
-        right={
-          <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ fontSize: '0.8125rem', color: 'var(--hb-text-faint)' }}>
-              {memFiles.length} files
-            </span>
-            <button
-              onClick={() => {
-                setExplorerInitialPath('')
-                setShowExplorer(true)
-              }}
-              title="Tüm hafıza dosyalarını Windows Gezgini tarzı pencerede aç"
-              className="hb-btn hb-btn-tint"
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 6,
-                height: 26, padding: '0 10px', fontSize: '0.75rem',
-                cursor: 'pointer',
-              }}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill={tones.amberFolder} stroke="none">
-                <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
-              </svg>
-              <span>Dosya Gezgini</span>
-            </button>
-            <button
-              onClick={() => setBanksWide(w => !w)}
-              title={banksWide ? 'Retract (Esc)' : 'Extend the knowledge bank'}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 6,
-                border: 'none', background: 'transparent', cursor: 'pointer',
-                padding: '0 2px',
-                fontSize: '0.8125rem',
-                color: banksWide ? 'var(--hb-cyan-bright)' : 'var(--hb-text-dim)',
-                transition: 'color 0.15s',
-              }}
-            >
-              {banksWide ? 'Retract' : 'Extend'}
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
-                style={{ transform: banksWide ? 'rotate(180deg)' : 'none', transition: 'transform 0.3s cubic-bezier(0.22, 0.9, 0.3, 1)' }}>
-                <polyline points="6 14 12 8 18 14" />
-              </svg>
-            </button>
-          </span>
-        }
+      {/* ── Bottom band — Iacon: what Speda knows about the owner ─────────── */}
+      <Panel title={t.title} light pad={false}
+        right={<span style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          {memory && <span style={{ fontSize: '0.8125rem', color: 'var(--hb-text-dim)' }}>{t.size(memory.records.length, memory.chapters.length)}</span>}
+          <button className="hb-btn hb-btn-tint" onClick={() => setShowIacon({ bank: null })}
+            style={{ height: 30, padding: '0 14px', fontSize: '0.8125rem', cursor: 'pointer' }}>{t.open}</button>
+        </span>}
         style={{ gridColumn: '1 / -1', animation: 'hbRise 0.45s 0.26s ease both' }}
       >
-        <div style={{
-          display: 'flex', flexDirection: 'column',
-          height: isMobile ? (banksWide ? '68vh' : 320) : '100%',
-          transition: 'height 0.5s cubic-bezier(0.22, 0.9, 0.3, 1)',
-          overflow: 'hidden', padding: '10px 18px',
-        }}>
-          {/* Top Fluid Glass Header Strip */}
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '2px 4px 10px', flexWrap: 'wrap', gap: 8,
-            borderBottom: `1px solid ${white(0.06)}`,
-            marginBottom: 10,
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{
-                width: 7, height: 7, borderRadius: 'var(--r-pill)',
-                background: 'var(--hb-cyan-bright)',
-                boxShadow: '0 0 8px var(--hb-cyan-bright)',
-              }} />
-              <span style={{ fontFamily: UI, fontSize: '0.82rem', fontWeight: 700, letterSpacing: '0.12em', color: 'var(--hb-cyan-bright)' }}>
-                SPEDA // STARK FLUID GLASS KNOWLEDGE VAULT
-              </span>
-              <span style={{ fontSize: '0.78rem', color: 'var(--hb-text-faint)' }}>
-                ({memFiles.length} aktif arşiv dosyası · 8 dinamik alan)
-              </span>
-            </div>
-
-            <button
-              onClick={() => {
-                setExplorerInitialPath('')
-                setShowExplorer(true)
-              }}
-              className="glass glass-interactive"
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 8,
-                padding: '4px 14px', borderRadius: 'var(--r-card)',
-                fontFamily: UI, fontSize: '0.78rem', fontWeight: 700, letterSpacing: '0.08em',
-                color: 'var(--hb-cyan-bright)', cursor: 'pointer',
-                border: '1px solid rgba(var(--hb-cyan-bright-rgb), 0.38)',
-                background: 'linear-gradient(180deg, rgba(var(--hb-cyan-bright-rgb), 0.14) 0%, rgba(var(--hb-accent-rgb), 0.04) 100%), var(--glass-fill)',
-                boxShadow: `0 2px 12px ${black(0.35)}`,
-              }}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
-              </svg>
-              <span>TÜM HAFIZA GEZGİNİ (ROOT EXPLORER) ↗</span>
-            </button>
-          </div>
-
-          {/* Big Glass Folder Categories - Single Line Square Cards */}
-          <div style={{
-            flex: 1,
-            display: 'grid',
-            gridTemplateColumns: isMobile ? 'repeat(4, 1fr)' : 'repeat(8, minmax(0, 1fr))',
-            gap: 10,
-            alignItems: 'stretch',
-            paddingRight: 2,
-          }}>
-            {!boardLoaded ? (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <SkeletonList rows={2} mark={false} />
-              </div>
-            ) : (
-              MEMORY_CATEGORIES.map(cat => {
-                const fileCount = memFiles.filter(f => cat.match(f.path)).length
-                return (
-                  <div
-                    key={cat.id}
-                    onClick={() => {
-                      setExplorerInitialPath(cat.path)
-                      setShowExplorer(true)
-                    }}
-                    title={`${cat.name} (${fileCount} dosya)`}
-                    className="glass glass-interactive"
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 10,
-                      padding: '12px 6px',
-                      borderRadius: 'var(--r-tile)',
-                      cursor: 'pointer',
-                      position: 'relative',
-                      overflow: 'hidden',
-                      border: `1px solid ${white(0.1)}`,
-                      background: `linear-gradient(145deg, ${white(0.04)} 0%, ${fade(tones.inkPanel, 0.72)} 100%), var(--glass-fill)`,
-                      boxShadow: 'var(--glass-shadow)',
-                      transition: 'all 0.22s cubic-bezier(0.2, 0.9, 0.3, 1)',
-                    }}
-                    onMouseEnter={e => {
-                      e.currentTarget.style.borderColor = cat.color
-                      e.currentTarget.style.boxShadow = `0 8px 24px ${fade(cat.color, 0.157)}, inset 0 1px 0 ${white(0.25)}`
-                      e.currentTarget.style.transform = 'translateY(-3px)'
-                    }}
-                    onMouseLeave={e => {
-                      e.currentTarget.style.borderColor = white(0.1)
-                      e.currentTarget.style.boxShadow = 'var(--glass-shadow)'
-                      e.currentTarget.style.transform = 'translateY(0)'
-                    }}
-                  >
-                    <GlassFolderIcon size={60} color={cat.color} badgeIcon={cat.badge} />
-                    <span style={{
-                      fontFamily: UI,
-                      fontSize: '0.80rem',
-                      fontWeight: 700,
-                      letterSpacing: '0.08em',
-                      color: tones.white,
-                      textAlign: 'center',
-                      textTransform: 'uppercase',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      maxWidth: '100%',
-                    }}>
-                      {cat.name}
-                    </span>
-                  </div>
-                )
-              })
-            )}
-          </div>
-        </div>
+        {!boardLoaded ? <div style={{ padding: '0 18px' }}><SkeletonList rows={2} mark={false} /></div>
+          : <div className="iac-glance">{memory?.banks.filter(b => b.count > 0).map(b =>
+            <button key={b.id} onClick={() => setShowIacon({ bank: b.id })}><strong>{b.count.toLocaleString()}</strong>{t.banks[b.id]}</button>)}</div>}
       </Panel>
 
-      {showExplorer && (
-        <MemoryExplorerModal
-          config={config}
-          initialPath={explorerInitialPath}
-          onClose={() => setShowExplorer(false)}
-          onFilesChanged={() => {
-            fetchMemoryFiles(config).then(files => {
-              setMemFiles(files)
-            }).catch(() => {})
-          }}
-        />
-      )}
-
-      {editorFile && (
-        <MemoryEditorModal
-          config={config}
-          file={editorFile}
-          onClose={() => setEditorFile(null)}
-          onSave={updated => {
-            applyFresh(updated)
-            setEditorFile(null)
-          }}
-        />
-      )}
+      {showIacon && <Iacon config={config} start={showIacon.bank} onClose={() => setShowIacon(null)} onChanged={setMemory} />}
     </div>
   )
 }
-

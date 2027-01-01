@@ -69,6 +69,9 @@ data class MemoryFileInfo(
         get() = displayTitle?.takeIf { it.isNotBlank() } ?: path.substringAfterLast('/').removeSuffix(".md")
 }
 
+/** How an edit to one record ended. */
+enum class IaconSave { Ok, Changed, Failed }
+
 @Serializable
 data class IaconStateFields(
     val summary: String = "",
@@ -80,18 +83,6 @@ data class IaconStateFields(
     @SerialName("ends_on") val endsOn: String? = null,
     @SerialName("closed_on") val closedOn: String? = null,
     val question: String = "",
-)
-
-/** One committed revision of a memory file (GET /memory/files/revisions). */
-@Serializable
-data class MemoryRevisionInfo(
-    val id: Int,
-    val path: String,
-    val author: String = "",
-    val action: String = "",
-    @SerialName("created_at") val createdAt: String? = null,
-    val before: String = "",
-    val after: String = "",
 )
 
 /** Result of PUT /memory/files — success, an owner/agent write race (409), or failure. */
