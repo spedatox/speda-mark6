@@ -95,7 +95,7 @@ def extract(body):
 
 def _text(spec, key, limit, required=True):
     value = spec.get(key)
-    if value is None and not required:
+    if not required and (value is None or value == ""):
         return ""
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise VisualError(f"'{key}' must be text of 1 to {limit} characters")

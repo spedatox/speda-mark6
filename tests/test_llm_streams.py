@@ -148,3 +148,38 @@ async def test_fallback_recomputes_model_default_but_keeps_explicit_turn_intent(
     assert seen[-1]["reasoning_effort"] == "low"
     assert message.policy.source == "model"
     await client.close()
+
+
+async def test_zai_streams_long_tool_calls_as_they_are_written(memory):
+    seen = []
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=chat_events(tool=True))
+    config = Settings(_env_file=None, zai_api_key="fixture-only", kimi_api_key="fixture-only")
+    client = LLMClient(service(memory), config, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    tools = [{"name": "lookup", "description": "Look up", "input_schema": {"type": "object", "properties": {}}}]
+    for model, given in (("zai:glm-5.3-flash", tools), ("zai:glm-5.3-flash", []), ("kimi:kimi-k2.6", tools)):
+        async with client.stream_message(model=model, system="", messages=[], tools=given) as stream:
+            await stream.get_final_message()
+    assert [body.get("tool_stream") for body in seen] == [True, None, None]
+    await client.close()
+
+
+async def test_a_busy_provider_is_asked_again_and_other_errors_are_not(memory, monkeypatch):
+    from app.services import llm_client
+    monkeypatch.setattr(llm_client, "BUSY_WAITS", (0, 0))
+    for answers, calls_made, succeeds in (([429, 429, 200], 3, True), ([429, 429, 429, 200], 3, False), ([500, 200], 1, False)):
+        calls, left = [], list(answers)
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(left.pop(0), headers={"content-type": "text/event-stream"}, text=chat_events())
+        client = client_for(memory, handler)
+        if succeeds:
+            async with client.stream_message(model="kimi:kimi-k2.6", system="", messages=[]) as stream:
+                assert (await stream.get_final_message()).policy.spec.ref == "kimi:kimi-k2.6"
+        else:
+            with pytest.raises(ProviderError):
+                async with client.stream_message(model="kimi:kimi-k2.6", system="", messages=[]) as stream:
+                    await stream.get_final_message()
+        assert len(calls) == calls_made
+        await client.close()

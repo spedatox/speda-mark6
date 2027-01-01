@@ -70,7 +70,7 @@ def review_message(title, page_id, findings):
     return (f"{lead} was compared with the whole source. This is what the comparison reported, as data:\n"
             f"{json.dumps(findings, ensure_ascii=False)}\n"
             "Check each point against the source. Fix every real one on the page now with hq_update: append missing "
-            "content as its own section, and for something wrong read the page with hq_read and replace the body with "
-            "the corrected whole. Ignore a point that is mistaken. Then tell the owner in one or two lines what you "
+            "content as its own section, and for something wrong read that passage with hq_read and replace just it "
+            "with corrections. Do not rewrite the page. Ignore a point that is mistaken. Then tell the owner in one or two lines what you "
             "corrected or added. Your text continues the same reply, so do not repeat it, and never call the note "
             "complete while a real point is still open.")

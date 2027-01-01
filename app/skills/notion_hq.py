@@ -549,6 +549,14 @@ class HQUpdateSkill(_HQSkill):
             "body": {"type": "string", "maxLength": 100000, "description": "Content to write into the page. " + _SYNTAX_SHORT},
             "body_mode": {"type": "string", "enum": ["append", "replace"],
                           "description": "append (default) adds below the existing content; replace rewrites it."},
+            "corrections": {"type": "array", "minItems": 1, "maxItems": 50,
+                            "description": "Fix passages already on the page without rewriting it. Applied before body.",
+                            "items": {"type": "object", "additionalProperties": False, "required": ["old_text", "new_text"],
+                                      "properties": {
+                "old_text": {"type": "string", "minLength": 1, "maxLength": 20000, "description": "Copied exactly from "
+                             "hq_read, and long enough to occur only once on the page."},
+                "new_text": {"type": "string", "maxLength": 20000, "description": "What takes its place; empty deletes it. "
+                             "Text only, no new visuals."}}}},
         },
         "required": ["page_id"],
         "additionalProperties": False,
@@ -560,15 +568,19 @@ class HQUpdateSkill(_HQSkill):
         if key not in WRITABLE:
             return _result(status="refused", reason="That page is not a row of an HQ database.")
         values, refused = await self.values(key, args, context, creating=False)
-        if refused and not values and not args.get("body", "").strip():
+        fixes = args.get("corrections") or []
+        if refused and not values and not fixes and not args.get("body", "").strip():
             return _result(status="invalid_arguments", reason="Nothing was changed.", **await self.not_saved(key, refused))
         body, warnings = args.get("body", ""), []
         self.hq.check_body(body)
         if args.get("attachments") and "attachments" not in refused:
             values["Files"] = await self.attach(args, context, page)
         updated, _ = await self.hq.update(args["page_id"], key, values)
+        if fixes:
+            warnings = await self.hq.correct(args["page_id"], fixes)
         if body.strip():
-            warnings = await self.hq.write_body(args["page_id"], body, args.get("body_mode", "append"))
+            warnings = warnings + await self.hq.write_body(args["page_id"], body, args.get("body_mode", "append"))
+        if fixes or body.strip():
             if key == "left_for_you":
                 self.check_later(context, updated["id"], updated["title"], args.get("sources"))
         return _result(status="updated", database=key, page=updated, **({"warnings": warnings} if warnings else {}),

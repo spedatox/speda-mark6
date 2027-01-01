@@ -186,6 +186,20 @@ class FakeNotion:
                 self.markdown[parts[1]] = (f"{before}\n\n{body['insert_content']['content']}".strip(), truncated)
                 return httpx.Response(200, json={"warnings": [{"code": "unsupported_tag", "message": "Unknown tag foo."}]
                                                  if "<foo>" in body["insert_content"]["content"] else []})
+            if body["type"] == "update_content":
+                text, truncated = self.markdown[parts[1]]
+                warnings, hits = [], 0
+                for item in body["update_content"]["content_updates"]:
+                    found = text.count(item["old_str"])
+                    if found > 1:
+                        return httpx.Response(400, json={"code": "validation_error", "message": "Matches several places."})
+                    hits += found
+                    warnings += [] if found else [{"code": "no_match", "message": f"No match: {item['old_str']}"}]
+                    text = text.replace(item["old_str"], item["new_str"])
+                if not hits:
+                    return httpx.Response(400, json={"code": "validation_error", "message": "Nothing matched."})
+                self.markdown[parts[1]] = (text, truncated)
+                return httpx.Response(200, json={"warnings": warnings})
             self.markdown[parts[1]] = (body["replace_content"]["new_str"], False)
             assert body["replace_content"]["allow_deleting_content"] is False
             return httpx.Response(200, json={})
@@ -698,3 +712,15 @@ async def test_the_same_note_is_not_filed_twice(notion, tools):
     again = await call(tools, "hq_create", args)
     assert first["status"] == "created"
     assert again["status"] == "exists" and again["page"]["id"] == first["page"]["id"]
+
+
+async def test_one_passage_is_corrected_without_rewriting_the_page(notion, tools):
+    made = await call(tools, "hq_create", {"database": "materials", "title": "Ch 8", "course_code": "MIS243",
+                                           "kind": "Slides", "body": "df = 2.\n\nThe rest stays."})
+    page = made["page"]["id"]
+    fixed = await call(tools, "hq_update", {"page_id": page, "body": "Added.", "corrections": [
+        {"old_text": "df = 2.", "new_text": "df = 6."}, {"old_text": "not there", "new_text": "x"}]})
+    assert fixed["status"] == "updated" and fixed["warnings"] == ["No match: not there"]
+    assert notion.markdown[page][0] == "df = 6.\n\nThe rest stays.\n\nAdded."
+    missed = await call(tools, "hq_update", {"page_id": page, "corrections": [{"old_text": "gone", "new_text": "x"}]})
+    assert missed["status"] == "error"

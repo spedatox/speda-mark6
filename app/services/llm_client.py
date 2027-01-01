@@ -15,6 +15,8 @@ from app.services.coordination_budget import CoordinationError, ModelDispatchRej
 from app.services.llm_protocol import decode, request_body
 from app.services.model_policy import parse_model_ref
 
+BUSY_WAITS = (2, 6, 15, 30)  # seconds, when a provider answers "too many requests"
+
 logger = logging.getLogger(__name__)
 
 
@@ -95,12 +97,12 @@ class LLMClient:
     async def stream_message(self, *, model, system, messages, tools=None, max_tokens=16384,
                              policy=None, user_id=1, agent_id="speda", role="interactive", thinking=None, cache_key=None):
         policy = policy or await self.policy.resolve(model=model, user_id=user_id, agent_id=agent_id, role=role, request=thinking)
-        candidates = (policy.spec.ref, *policy.fallbacks)
+        candidates, waits = [policy.spec.ref, *policy.fallbacks], list(BUSY_WAITS)
         stream = None
         # One application retry owner. No retries after opening or after tools ran.
         async with asyncio.timeout(policy.remaining()):
             for attempt, ref in enumerate(candidates, 1):
-                selected = policy if attempt == 1 else await self.policy.resolve(model=ref,
+                selected = policy if ref == policy.spec.ref else await self.policy.resolve(model=ref,
                     user_id=user_id, agent_id=agent_id, role=role,
                     request=policy.requested if policy.source in {"turn", "parent"} else None,
                     snapshot=(policy.revision, policy.snapshot), deadline=policy.deadline)
@@ -128,6 +130,13 @@ class LLMClient:
                         await asyncio.shield(self.spending.finish(reservation,
                             "rejected" if exc.code.startswith("http_") or exc.code in {
                                 "invalid_access_program", "unsupported_access_program", "access_program_not_enabled"} else "unknown"))
+                    if exc.code == "http_429" and attempt == len(candidates) and waits and policy.remaining() > waits[0]:
+                        # Turned away before it started, so nothing was generated or charged. One crowded
+                        # moment must not end a turn that has already done minutes of work.
+                        logger.warning("provider_busy_waiting", extra={"agent": agent_id, "role": role, "seconds": waits[0]})
+                        await asyncio.sleep(waits.pop(0))
+                        candidates.append(ref)
+                        continue
                     if not exc.retryable or attempt == len(candidates):
                         raise
                     logger.warning("provider_fallback_after_error",
@@ -200,6 +209,10 @@ class ProviderStream:
             body = self.body if self.policy.spec.protocol == "google" else {**self.body, "stream": True}
             if self.policy.spec.protocol == "chat":
                 body["stream_options"] = {"include_usage": True}
+                if body.get("tools") and self.policy.spec.ref.startswith("zai:"):
+                    # Without it Z.ai sends nothing until a whole tool call is written, and a long
+                    # one (a page of notes) outlasts the silence after which the connection is dropped.
+                    body["tool_stream"] = True
             self.response = await self.owner.http.send(self.owner.http.build_request("POST", url, headers=headers, json=body), stream=True)
             if self.response.status_code >= 400:
                 status = self.response.status_code

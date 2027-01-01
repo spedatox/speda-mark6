@@ -406,6 +406,13 @@ class NotionHQ:
         warnings = [warning.get("message") or warning.get("code") for warning in done.get("warnings") or []]
         return warnings + await self.place(page_id, visuals)
 
+    async def correct(self, page_id, corrections):
+        """Replace exact passages of a page, leaving the rest alone. Returns what was not found."""
+        done = await self._request("PATCH", f"/pages/{page_id}/markdown", {
+            "type": "update_content", "update_content": {"allow_deleting_content": False, "content_updates": [
+                {"old_str": item["old_text"], "new_str": item["new_text"]} for item in corrections]}, **MARKDOWN})
+        return [warning.get("message") or warning.get("code") for warning in done.get("warnings") or []]
+
     async def upload(self, name, mime, data):
         """Send one file to Notion; returns the value that attaches it to a files property."""
         if self._upload_limit is None:
