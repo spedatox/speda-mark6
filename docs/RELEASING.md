@@ -24,10 +24,15 @@ or a manual run selected on `main`.
    changed nothing) or the installed driver predates registry releases, CI
    copies the gzipped `docker save` archive instead and the host verifies its
    digest as before. Production data and credentials never come from CI.
-5. Close the application write gate, drain active work, and stop the existing n8n
-   scheduler and application. Retain a complete SQLite backup and private config
-   snapshot. Rehearse the additive schema with the new and previous images before
-   applying it to the existing database. Verify original rows are unchanged.
+5. Rehearse while the application keeps serving: back up the database at one
+   consistent moment, restore the backup into an isolated copy, check every row,
+   apply the additive schema there and start the new and previous images on it.
+   Then wait for active work, close the write gate, and stop the n8n scheduler
+   and application. Retain a private config snapshot. If the rehearsal changed
+   any table, column, index, constraint, trigger or function, or the live
+   structure moved since the backup, take a second backup of the stopped database,
+   apply the schema and verify original rows are unchanged. Otherwise the database
+   is left alone and the retained backup is the one from the rehearsal.
 6. Recreate only the application, verify authenticated access and readiness,
    restore n8n's previous running state, and reopen traffic. Retain both images,
    backups and the host deployment report.
@@ -69,8 +74,8 @@ runs through `sudo`. Choose one:
   Change visibility. The image holds no owner data or credentials, and the
   source repository is already public.
 
-After changing the driver, copy `scripts/deploy_production.py` to
-`/opt/speda-operations/cicd/scripts/`. Until then deployments keep working
+After changing the driver, copy `scripts/deploy_production.py` and
+`scripts/deploy_postgres.py` to `/opt/speda-operations/cicd/scripts/`. Until then deployments keep working
 through the archive fallback, without the speed-up.
 
 Deployment pauses Orion Spark (stop plus `orion-spark.inhibit`) and resumes it
@@ -80,8 +85,8 @@ Orion Spark sweeps whatever a failed deploy leaves.
 
 ## Failed deployments and rollback
 
-A schema rehearsal failure restarts the previous application without changing
-the live schema. If the new application fails its checks after an additive schema
+A schema rehearsal failure leaves the running application untouched. A later
+failure restarts the previous application. If the new application fails its checks after an additive schema
 upgrade, the previous image is restarted against the current database. Its
 compatibility was checked during rehearsal. The driver never copies an old backup
 over current data or private settings, including newly rotated credentials.

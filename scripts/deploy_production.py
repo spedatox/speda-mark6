@@ -31,6 +31,10 @@ class DataPreservationFailure(RuntimeError):
 
 # Startup registers MCP servers and adapters; a cold start has taken over a minute.
 READY_SECONDS = 240
+# The app keeps serving while running work finishes, so this wait costs no downtime.
+DRAIN_SECONDS = 300
+# Rehearsals run beside the live app: under pressure they give way, and are killed first.
+REHEARSAL_LIMITS = ['--cpu-shares', '256', '--oom-score-adj', '1000']
 MAINTENANCE_BODY = 'SPEDA is updating. Please retry shortly.'
 
 
@@ -185,8 +189,8 @@ class Deployment:
         if container_database(self.config['app_container']).scheme != 'sqlite+aiosqlite':
             raise RuntimeError('The running database does not match the SQLite deployment configuration')
 
-    def wait_idle(self):
-        deadline = time.monotonic() + 150
+    def wait_idle(self, seconds=150):
+        deadline = time.monotonic() + seconds
         while not self.idle():
             if time.monotonic() > deadline:
                 raise RuntimeError('Active work did not drain; deployment deferred without cancelling it')
@@ -253,7 +257,7 @@ class Deployment:
     def rehearse(self, image, data):
         name = 'renovated-cd-check-' + uuid4().hex[:12]
         try:
-            self.run(['docker', 'run', '-d', '--name', name, '--network', 'none',
+            self.run(['docker', 'run', '-d', '--name', name, *REHEARSAL_LIMITS, '--network', 'none',
                 '-e', 'SPEDA_DATA_DIR=/empty', '-e', 'DATABASE_URL=sqlite+aiosqlite:////data/speda.db',
                 '-e', 'SPEDA_API_KEY=isolated-release-check', '-e', 'EXTERNAL_INTEGRATIONS_ENABLED=false',
                 '-e', 'MEMORY_CAPTURE_ENABLED=false', '-v', str(data) + ':/data', image])
@@ -312,21 +316,35 @@ class Deployment:
             done['error'] = True
         return done
 
-    def prepare_database(self, image, old):
+    def structure(self, database=None):
+        """Every table, index and trigger definition; equal values mean no schema step is needed."""
+        with sqlite3.connect(Path(database or self.config['database']).resolve().as_uri() + '?mode=ro', uri=True) as db:
+            return sorted(map(list, db.execute('SELECT type, name, sql FROM sqlite_master')), key=repr)
+
+    def rehearse_database(self, image, old):
+        """Try the release on a restored copy while the app keeps serving. Never touches live data."""
         backup = self.logdir / 'before.db'
         snapshot_report = snapshot(self.config['database'], backup)
         scratch = self.logdir / 'rehearsal'
         scratch.mkdir()
         shutil.copy2(backup, scratch / 'speda.db')
+        before = self.structure(scratch / 'speda.db')
         migration = self.migration(image, scratch, backup)
         self.rehearse(image, scratch)
+        after = self.structure(scratch / 'speda.db')
         self.rehearse(old, scratch)
         if not verify(backup, scratch / 'speda.db')['preserved']:
             raise RuntimeError('Schema rehearsal altered existing rows')
-        self.migration(image, Path(self.config['database']).parent, backup)
+        return {'snapshot': snapshot_report, 'migration': migration, 'before': before, 'changed': before != after}
+
+    def migrate_database(self, image):
+        """Back up the stopped database, apply the rehearsed schema change and check every row."""
+        backup = self.logdir / 'before-final.db'
+        report = snapshot(self.config['database'], backup)
+        migration = self.migration(image, Path(self.config['database']).parent, backup)
         if not verify(backup, self.config['database'])['preserved']:
             raise DataPreservationFailure('Existing rows changed; writers remain stopped for reconciliation')
-        return snapshot_report, migration
+        return report, migration
 
     def locked_deploy(self, upload, release):
         app, n8n = self.config['app_container'], self.config['n8n_container']
@@ -346,11 +364,13 @@ class Deployment:
             if spark_active:
                 self.run(['systemctl', 'stop', spark])
             release = self.load_image(upload, release)
-            self.wait_idle()
+            rehearsed = self.rehearse_database(release['image_id'], old)
+            self.wait_idle(DRAIN_SECONDS)
             n8n_running = self.running(n8n)
             env_path = Path(self.config['deploy_env']); previous_env = env_path.read_text()
             (self.logdir / 'deploy.env').write_text(previous_env)
             proxy = self.logdir / 'proxy-original.json'
+            closed_at = time.monotonic()
             self.gate()
             # A gate left by a failed release also left n8n stopped; bring it back with traffic.
             n8n_running = n8n_running or getattr(self, 'inherited_gate', False)
@@ -359,14 +379,19 @@ class Deployment:
             app_stop_requested = True
             self.run(['docker', 'stop', '-t', '60', app]); stopped = True
             shutil.copytree(self.config['state_dir'], self.logdir / 'state-before')
-            snapshot_report, migration = self.prepare_database(release['image_id'], old)
+            snapshot_report, migration = rehearsed['snapshot'], rehearsed['migration']
+            # The live structure is read again now that writers are stopped, in case it moved meanwhile.
+            schema_step = rehearsed['changed'] or self.structure() != rehearsed['before']
+            if schema_step:
+                snapshot_report, migration = self.migrate_database(release['image_id'])
             atomic(env_path, image_env(previous_env, release['image_id'])); changed = True
             self.run(self.compose + ['up', '-d', '--no-deps', '--no-build', 'app'])
             self.health(app); self.check_backend(); self.authenticated_check()
             actual = self.run(['docker', 'inspect', app, '--format', '{{.Image}}'])
             if actual != release['image_id']: raise RuntimeError('Running image mismatch')
             healthy = True
-            result = {**release, 'previous_image_id': old, 'database_replaced': False,
+            result = {**release, 'schema_step': schema_step,
+                'closed_seconds': round(time.monotonic() - closed_at), 'previous_image_id': old, 'database_replaced': False,
                 'database_backend': 'postgresql' if self.config.get('postgres') else 'sqlite',
                 'private_config_retained': True, 'snapshot': snapshot_report, 'migration': migration,
                 'rollback_compatibility_rehearsed': True, 'orion_spark_paused': spark_active,

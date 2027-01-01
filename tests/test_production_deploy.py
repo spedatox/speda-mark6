@@ -96,6 +96,8 @@ def test_loaded_image_accepts_store_id_normalization_but_checks_all_layers_and_c
 
 
 class Host(Deployment):
+    new_table = False
+
     def __init__(self, config, *, failure=None):
         super().__init__(config); self.calls = []; self.image = OLD; self.failure = failure; self.failed = False
 
@@ -127,6 +129,8 @@ class Host(Deployment):
 
     def migration(self, image, data, backup):
         self.calls.append(['migration', image, str(data)])
+        if self.new_table:
+            with sqlite3.connect(Path(data) / 'speda.db') as db: db.execute('CREATE TABLE IF NOT EXISTS added(id INTEGER)')
         return {'new_tables': [], 'add_columns': [], 'unsupported_columns': []}
 
     def rehearse(self, image, data):
@@ -172,9 +176,46 @@ def test_success_and_failed_release_never_restore_over_current_data_or_config(ho
         assert db.execute('SELECT body FROM evidence WHERE id=1').fetchone()[0] == 'original owner evidence'
         if failure == 'health': assert db.execute('SELECT count(*) FROM evidence').fetchone()[0] == 2
     assert driver.image == (OLD if failure else NEW)
-    assert ['restore-proxy'] in driver.calls
+    # A failed rehearsal never closed traffic, so there is nothing to reopen.
+    assert (['restore-proxy'] in driver.calls) is (failure != 'rehearsal')
     assert not any(call[:2] == ['systemctl', 'start'] for call in driver.calls)
     assert (driver.logdir / 'before.db').is_file()
+
+
+def released(driver, tmp_path):
+    class Ready:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+    with patch('scripts.deploy_production.urlopen', return_value=Ready()):
+        return driver.locked_deploy(tmp_path, {'commit': COMMIT, 'image_id': NEW})
+
+
+@pytest.mark.parametrize('new_table', [False, True])
+def test_the_app_stops_only_after_the_rehearsal_and_live_data_is_touched_only_for_a_new_structure(host, tmp_path, new_table):
+    driver = Host(host); driver.new_table = new_table
+    result = released(driver, tmp_path)
+    stop = driver.calls.index(['docker', 'stop', '-t', '60', 'app'])
+    before, after = driver.calls[:stop], driver.calls[stop:]
+    assert [c[1] for c in before if c[0] == 'rehearse'] == [NEW, OLD] and not [c for c in after if c[0] == 'rehearse']
+    live = str(Path(host['database']).parent)
+    assert not [c for c in before if c[0] == 'migration' and c[2] == live]
+    assert [c[2] for c in after if c[0] == 'migration'] == ([live] if new_table else [])
+    assert result['schema_step'] is new_table
+    assert (driver.logdir / 'before-final.db').exists() is new_table
+
+
+def test_a_structure_that_moved_during_the_rehearsal_still_gets_the_full_database_step(host, tmp_path):
+    class Moving(Host):
+        def wait_idle(self, seconds=150):
+            with sqlite3.connect(host['database']) as db: db.execute('CREATE TABLE IF NOT EXISTS late(id INTEGER)')
+    assert released(Moving(host), tmp_path)['schema_step'] is True
+
+
+def test_a_failed_rehearsal_never_stops_the_app(host, tmp_path):
+    driver = Host(host, failure='rehearsal')
+    with pytest.raises(RuntimeError, match='rehearsal failed'): released(driver, tmp_path)
+    assert not any(c[:2] == ['docker', 'stop'] for c in driver.calls)
 
 
 def test_live_workers_and_paid_calls_hold_deployment(host):
