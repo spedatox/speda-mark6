@@ -9,7 +9,7 @@ from app.skills.notion_hq import hq_skills
 
 INDEX = "11111111-1111-1111-1111-111111111111"
 DS = {key: f"ds-{key}" for key in ("terms", "courses", "instructors", "lectures", "materials", "left_for_you",
-                                   "journal", "observations", "open_loops", "inbox")}
+                                   "journal", "observations", "open_loops", "inbox", "transcript")}
 SCHEMAS = {
     "courses": {"Name": "title", "Code": "rich_text", "Status": "select", "Summary": "rich_text",
                 "Instructor": "relation", "Term": "relation", "Lectures": "relation", "Materials": "relation",
@@ -20,7 +20,13 @@ SCHEMAS = {
                   "Summary": "rich_text", "Files": "files"},
     "journal": {"Title": "title", "Date": "date", "Kind": "select", "Course": "relation", "Summary": "rich_text"},
     "instructors": {"Name": "title", "Teaching Style": "rich_text", "Exam Style": "rich_text"},
-    "terms": {"Name": "title", "Status": "select", "Start": "date"},
+    "terms": {"Name": "title", "Status": "select", "Start": "date", "Season": "select", "Academic Year": "rich_text",
+              "GPA": "number", "CGPA": "number", "Graded ECTS": "number"},
+    "transcript": {"Name": "title", "Code": "rich_text", "Term": "relation", "Course": "relation", "Status": "select",
+                   "Midterm": "number", "Final": "number", "Homework": "number", "Attendance": "number",
+                   "Overall": "number", "Letter": "select", "ECTS": "number", "Credits": "number", "Note": "rich_text",
+                   "Midterm Weight": "number", "Final Weight": "number", "Homework Weight": "number",
+                   "Attendance Weight": "number", "Midterm Class Average": "number", "Final Class Average": "number"},
     "left_for_you": {"Title": "title", "Course": "relation", "Kind": "select", "Due": "date", "Status": "select",
                      "Summary": "rich_text"},
     "open_loops": {"Title": "title", "Course": "relation", "Due": "date", "Status": "select", "Next Step": "rich_text"},
@@ -357,7 +363,54 @@ async def test_overview_lists_what_needs_upkeep(notion, tools):
         "active_courses_without_a_study_note": [],
         "left_for_you_without_a_course": [{"id": "n2", "title": "Later"}],
         "study_notes_not_due_on_exam_day": [{"id": "n3", "title": "Ch 1", "due": None}],
-        "active_courses_without_an_exam_date": ["MIS243"]}
+        "active_courses_without_an_exam_date": ["MIS243"],
+        "transcript_missing_scores": [], "active_courses_not_in_transcript": ["MIS243", "MAR411"],
+        "terms_with_an_outdated_gpa": []}
+
+
+def graded(notion, page_id, code, term, letter, ects, status="Passed", **more):
+    notion.add("transcript", page_id, Name=code, Code=code, Term=[term], Status=status, ECTS=ects,
+               **({"Letter": letter} if letter else {}), **more)
+
+
+async def test_a_new_grade_moves_the_gpa_of_its_term_and_every_later_one(notion, tools):
+    notion.add("terms", "term-0", Name="2025-26 Fall", Status="Past", Season="Fall", **{"Academic Year": "2025-26"})
+    notion.pages["term-1"]["properties"].update({"Season": notion_value("select", "Fall"),
+                                                 "Academic Year": notion_value("rich_text", "2026-27")})
+    graded(notion, "t1", "MIS141", "term-0", "CC", 4, Final=50)
+    graded(notion, "t2", "MIS215", "term-1", None, 5, status="In Progress")
+    done = await call(tools, "hq_file", {"entries": [
+        {"database": "transcript", "title": "Programming I", "code": "mis 111", "term_id": "term-0", "status": "Passed",
+         "letter": "BA", "ects": 6, "overall": 87, "final": 91},
+        {"database": "transcript", "title": "Turkish", "code": "TUR101", "term_id": "term-1", "status": "Exempt",
+         "letter": "AA", "ects": 2}]})
+    assert done["created"] == 2 and "gpa_not_updated" not in done
+    values = lambda t: {k: v.get("number") for k, v in notion.pages[t]["properties"].items() if v["type"] == "number"}
+    assert values("term-0") == {"GPA": 2.9, "CGPA": 2.9, "Graded ECTS": 10}
+    assert values("term-1") == {"GPA": None, "CGPA": 3.08, "Graded ECTS": 2}  # no term GPA while a course is open
+    result = await call(tools, "hq_overview", {})
+    assert result["transcript"]["cgpa"] == 3.08 and len(result["transcript"]["courses"]) == 4
+    assert result["upkeep"]["terms_with_an_outdated_gpa"] == []
+
+
+async def test_a_saved_grade_survives_a_failed_gpa_update(notion, tools):
+    graded(notion, "t1", "MIS141", "term-1", None, 4)
+    notion.fail = lambda method, path, body: httpx.Response(400, json={"code": "validation_error", "message": "No."}) \
+        if method == "PATCH" and path == "/pages/term-1" else None
+    result = await call(tools, "hq_update", {"page_id": "t1", "letter": "CC"})
+    assert result["status"] == "updated" and "grade is saved" in result["gpa_not_updated"]
+
+
+async def test_overview_names_the_scores_the_transcript_lacks(notion, tools):
+    notion.add("courses", "past", Name="Past exam", Code="AAA101", Status="Active", **{"Exam Date": "2020-01-08"})
+    notion.add("courses", "ahead", Name="Exam ahead", Code="BBB101", Status="Active", **{"Exam Date": "2999-01-08"})
+    graded(notion, "a", "AAA101", "term-1", None, 4, status="In Progress", Course=["past"], Midterm=70)
+    graded(notion, "b", "BBB101", "term-1", None, 4, status="In Progress", Course=["ahead"])
+    graded(notion, "c", "MIS243", "term-1", None, 4, status="In Progress", Course=["course-243"])
+    upkeep = (await call(tools, "hq_overview", {}))["upkeep"]
+    assert upkeep["transcript_missing_scores"] == [{"id": "a", "code": "AAA101", "missing": ["Final", "Letter"]},
+                                                   {"id": "b", "code": "BBB101", "missing": ["Midterm"]}]
+    assert upkeep["active_courses_not_in_transcript"] == []
 
 
 class Calendar:

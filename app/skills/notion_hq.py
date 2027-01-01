@@ -5,8 +5,9 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.services.notion_hq import DATABASES, NotionHQError, normalize_code
+from app.services.notion_hq import DATABASES, NotionHQError, normalize_code, stale_terms
 from app.services.room_attachments import Attachments
+from app.services.transcript import final_needed
 from app.skills.base import Skill
 
 logger = logging.getLogger(__name__)
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 OWNER_USERS = frozenset({1})
 CALENDAR_SECONDS = 8
 WRITABLE = ("lectures", "materials", "left_for_you", "journal", "observations", "open_loops",
-            "inbox", "instructors", "courses", "terms")
+            "inbox", "instructors", "courses", "terms", "transcript")
 
 # Tool argument -> Notion property name. An argument applies only to databases whose schema has
 # the property; anything else is refused so the model learns which fields belong where.
@@ -25,11 +26,15 @@ FIELDS = {
     "link": "Link", "note": "Note", "due": "Due", "code": "Code", "email": "Email", "office": "Office",
     "teaching_style": "Teaching Style", "exam_style": "Exam Style", "academic_year": "Academic Year",
     "season": "Season", "start": "Start", "end": "End", "exam_date": "Exam Date",
+    "midterm": "Midterm", "final": "Final", "homework": "Homework", "attendance": "Attendance", "overall": "Overall",
+    "letter": "Letter", "ects": "ECTS", "credits": "Credits", "midterm_weight": "Midterm Weight",
+    "final_weight": "Final Weight", "homework_weight": "Homework Weight", "attendance_weight": "Attendance Weight",
+    "midterm_class_average": "Midterm Class Average", "final_class_average": "Final Class Average",
 }
 DATE_PROPERTIES = ("Date", "Last Confirmed")
 CREATE_DEFAULTS = {"left_for_you": {"Status": "Unread"}, "open_loops": {"Status": "Open"},
                    "inbox": {"Status": "Unsorted"}, "lectures": {"State": "Cleaned"},
-                   "observations": {"Status": "Active"}}
+                   "observations": {"Status": "Active"}, "transcript": {"Status": "In Progress"}}
 
 # Notion-flavored Markdown v2 and the visuals note_visuals draws. The full guide rides on hq_create only.
 _SYNTAX = (
@@ -57,6 +62,7 @@ _SYNTAX = (
 )
 _SYNTAX_SHORT = "Same Notion Markdown, ```chart and ```explore blocks as the body field of hq_create. "
 
+_SCORE = {"type": "number", "minimum": 0, "maximum": 100}
 _FIELD_SCHEMA = {
     "title": {"type": "string", "maxLength": 300, "description": "Row title. Lectures: 'Week 5 — Depreciation methods'."},
     "course_code": {"type": "string", "maxLength": 16, "description": "Course code as in the timetable, e.g. MIS243. Links the row to that course."},
@@ -68,23 +74,34 @@ _FIELD_SCHEMA = {
                     "maxItems": 5, "description": "Materials: ids of documents the owner shared in this conversation (as read_chat_attachment takes them) to store on the row as files. Files already on the row stay."},
     "kind": {"type": "string", "description": "Materials: Compiled Notes, Cheat Sheet, Study Notes, Practice Test, Past Exam, Slides, Reading, Syllabus, Link. Left For You: Study Note, Revision Pack, Quiz, Heads-up. Journal: Session, Job, Decision, Maintenance."},
     "state": {"type": "string", "enum": ["Raw", "Cleaned", "Studied"], "description": "Lectures only."},
-    "status": {"type": "string", "description": "Left For You: Unread, Read, Done. Open Loops: Open, Done, Dropped. Inbox: Unsorted, Filed. Observations: Active, Resolved. Courses: Active, Upcoming, Archived. Terms: Current, Upcoming, Past."},
+    "status": {"type": "string", "description": "Left For You: Unread, Read, Done. Open Loops: Open, Done, Dropped. Inbox: Unsorted, Filed. Observations: Active, Resolved. Courses: Active, Upcoming, Archived. Terms: Current, Upcoming, Past. Transcript: In Progress, Passed, Failed, Exempt."},
     "week": {"type": "integer", "minimum": 1, "maximum": 30, "description": "Lectures: week of term."},
     "topics": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 12, "description": "Lectures: short topic tags."},
     "area": {"type": "string", "enum": ["Weakness", "Strength", "Habit", "Instructor", "Exam Pattern"], "description": "Observations only."},
     "evidence": {"type": "string", "maxLength": 1000, "description": "Observations: what the claim rests on."},
     "next_step": {"type": "string", "maxLength": 500, "description": "Open Loops: the next concrete action."},
     "link": {"type": "string", "maxLength": 2000, "description": "URL (Materials, Inbox)."},
-    "note": {"type": "string", "maxLength": 1000, "description": "Inbox: what the item is and where it should go."},
-    "code": {"type": "string", "maxLength": 16, "description": "Courses: the course code itself."},
+    "note": {"type": "string", "maxLength": 1000, "description": "Inbox: what the item is and where it should go. Transcript: anything unusual about the grade."},
+    "code": {"type": "string", "maxLength": 16, "description": "Courses and Transcript: the course code itself."},
     "exam_date": {"type": "string", "description": "Courses: the next exam as Google Calendar has it, ISO with time and offset, e.g. 2027-01-11T11:00:00+03:00."},
-    "term_id": {"type": "string", "description": "Courses: page ID of the Terms row."},
+    "term_id": {"type": "string", "description": "Courses and Transcript: page ID of the Terms row."},
     "instructor_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Courses: page IDs of Instructors rows."},
     "email": {"type": "string", "maxLength": 200}, "office": {"type": "string", "maxLength": 200},
     "teaching_style": {"type": "string", "maxLength": 2000, "description": "Instructors: how they teach and what they stress."},
     "exam_style": {"type": "string", "maxLength": 2000, "description": "Instructors: what their exams test and how."},
     "academic_year": {"type": "string", "maxLength": 16}, "season": {"type": "string", "enum": ["Fall", "Spring", "Summer"]},
     "start": {"type": "string", "description": "Terms: ISO start date."}, "end": {"type": "string", "description": "Terms: ISO end date."},
+    "midterm": {**_SCORE, "description": "Transcript: midterm score out of 100."},
+    "final": {**_SCORE, "description": "Transcript: final exam score out of 100."},
+    "homework": {**_SCORE, "description": "Transcript: average of assignments, labs, quizzes and projects."},
+    "attendance": {**_SCORE, "description": "Transcript: attendance score, when the course grades it."},
+    "midterm_weight": {**_SCORE, "description": "Transcript: percent of the course grade; also final_weight, homework_weight, attendance_weight. Together 100."},
+    "final_weight": _SCORE, "homework_weight": _SCORE, "attendance_weight": _SCORE,
+    "overall": {**_SCORE, "description": "Transcript: the overall score OBS published (Ort.)."},
+    "letter": {"type": "string", "enum": ["AA", "BA", "BB", "CB", "CC", "DC", "DD", "FD", "FF"],
+               "description": "Transcript: the letter OBS published. Grading is on a curve, so never work it out from a score."},
+    "ects": {"type": "number", "minimum": 0, "maximum": 60}, "credits": {"type": "number", "minimum": 0, "maximum": 60},
+    "midterm_class_average": _SCORE, "final_class_average": _SCORE,
 }
 
 
@@ -119,9 +136,22 @@ class _HQSkill(Skill):
         if getattr(context, "user_id", None) not in OWNER_USERS:
             return _result(status="error", code="not_authorized", message="Notion HQ belongs to the owner.")
         try:
-            return await self.run(args, context)
+            result = await self.run(args, context)
         except NotionHQError as error:
             return _failure(error)
+        return result if self.read_only else await self.settle(result)
+
+    async def settle(self, result):
+        """After a transcript write, bring every term's GPA along. The grade is already saved, so only report a failure."""
+        data = json.loads(result)
+        if not any(r.get("database") == "transcript" and r.get("status") in ("created", "updated")
+                   for r in data.get("results") or [data]):
+            return result
+        try:
+            await self.hq.refresh_gpa()
+        except NotionHQError as error:
+            data["gpa_not_updated"] = f"The grade is saved, but the terms' GPA figures are not: {error.message}"
+        return _result(**data)
 
     async def run(self, args, context):
         raise NotImplementedError
@@ -180,10 +210,11 @@ class HQOverviewSkill(_HQSkill):
         "this term's courses (code, name, instructors, page IDs), unread Left For You items, open loops, active "
         "observations, unsorted inbox items and the most recent lectures. Use it at the start of any academic work in Notion — studying, note-taking, preparing "
         "a pack, or when the owner asks what is in the workspace — so you know the page IDs before reading or writing. "
-        "Do not use it to read note contents (use hq_read) or to search a whole database (use hq_list); grades "
-        "and attendance are not here. Returns JSON with filing_protocol, study_note_playbook (the owner-approved standard every "
+        "Do not use it to read note contents (use hq_read) or to search a whole database (use hq_list); attendance "
+        "is not here. Returns JSON with filing_protocol, study_note_playbook (the owner-approved standard every "
         "Study Note must follow), calendar (the owner's Google Calendar for the next 30 days, which every date in HQ must agree with), upkeep (overdue items, items "
-        "with no course, study notes not due on their course's exam day, courses with no exam date or no study note), term, courses, left_for_you, "
+        "with no course, study notes not due on their course's exam day, courses with no exam date or no study note, scores missing from the transcript), transcript (every course's scores, "
+        "letter and ECTS, each term's GPA, the CGPA, and what each open final needs, all calculated: quote them, never redo them), term, courses, left_for_you, "
         "open_loops, observations, inbox and recent_lectures, each row carrying its page id, title, summary and key properties."
     )
     input_schema = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -208,11 +239,36 @@ class HQOverviewSkill(_HQSkill):
             logger.warning("hq_calendar_unavailable", extra={"error_type": type(error).__name__})
             return missing
 
+    @staticmethod
+    def transcript(records, active, exam_day, today, upkeep):
+        """The transcript as the agent reads it; what it lacks goes onto the upkeep list."""
+        rows, terms, totals = records
+        names, courses, missing = {term["id"]: term["title"] for term in terms}, [], []
+        for row, brief in zip(rows, _brief(rows)):
+            props = row["properties"]
+            needed = final_needed(props)
+            courses.append({**brief, "Term": [names.get(t, t) for t in props.get("Term", [])],
+                            **({"final_needed": needed} if needed else {})})
+            exam = next((exam_day[c] for c in props.get("Course", []) if c in exam_day), None)
+            status, lacks = props.get("Status"), []
+            if status == "In Progress" and exam:
+                lacks = [part for part, due in (("Midterm", True), ("Final", exam < today), ("Letter", exam < today))
+                         if due and props.get(part) is None]
+            elif status in ("Passed", "Failed"):
+                lacks = [part for part in ("Final", "Letter") if props.get(part) is None]
+            if lacks:
+                missing.append({"id": row["id"], "code": props.get("Code"), "missing": lacks})
+        listed = {code for row in rows if (code := row["properties"].get("Code"))}
+        upkeep["transcript_missing_scores"] = missing
+        upkeep["active_courses_not_in_transcript"] = [c["code"] or c["name"] for c in active if c["code"] not in listed]
+        upkeep["terms_with_an_outdated_gpa"] = [names[term] for term, _ in stale_terms(terms, totals)]
+        return {**totals, "courses": courses}
+
     async def run(self, args, context):
         await self.hq.map()
         newest = [{"property": "Date", "direction": "descending"}]
         soonest = [{"property": "Due", "direction": "ascending"}]
-        term, courses, instructors, unread, loops, inbox, lectures, observations, notes, playbook, calendar, course_schema = await asyncio.gather(
+        term, courses, instructors, unread, loops, inbox, lectures, observations, notes, playbook, calendar, course_schema, records = await asyncio.gather(
             self.hq.query("terms", [{"property": "Status", "select": {"equals": "Current"}}], limit=2),
             self.hq.query("courses", [{"property": "Status", "select": {"equals": "Active"}}], limit=40),
             self.hq.query("instructors", limit=100),
@@ -222,7 +278,7 @@ class HQOverviewSkill(_HQSkill):
             self.hq.query("lectures", sorts=newest, limit=8),
             self.hq.query("observations", [{"property": "Status", "select": {"equals": "Active"}}], limit=30),
             self.hq.query("left_for_you", [{"property": "Kind", "select": {"equals": "Study Note"}}], limit=100),
-            self.hq.playbook(), self.calendar(context), self.hq.schema("courses"))
+            self.hq.playbook(), self.calendar(context), self.hq.schema("courses"), self.hq.transcript())
         names = {item["id"]: item["title"] for item in instructors[0]}
         active = []
         for course in courses[0]:
@@ -254,7 +310,8 @@ class HQOverviewSkill(_HQSkill):
             for n in notes[0] if n["properties"].get("Status") != "Done" and off_exam_day(n)]
         if "Exam Date" in course_schema:
             upkeep["active_courses_without_an_exam_date"] = [c["code"] or c["name"] for c in active if not c.get("exam_date")]
-        return _result(status="ok", calendar=calendar, upkeep=upkeep, filing_protocol=self.hq.protocol,
+        transcript = self.transcript(records, active, exam_day, today, upkeep) if records else None
+        return _result(status="ok", calendar=calendar, upkeep=upkeep, transcript=transcript, filing_protocol=self.hq.protocol,
                        study_note_playbook=playbook or "Unavailable right now; tell the owner before writing a study note.",
                        term=_brief(term[0]), courses=sorted(active, key=lambda c: c["code"] or ""),
                        left_for_you=_brief(unread[0]), open_loops=_brief(loops[0]), inbox=_brief(inbox[0]),
@@ -354,7 +411,7 @@ class HQCreateSkill(_HQSkill):
     own_records = True
     description = (
         "Create a row in one of Ultron HQ's Notion databases, with its page content in Markdown: lecture notes "
-        "(lectures), a material (materials), a study note, revision pack or quiz for the owner (left_for_you), or an "
+        "(lectures), a material (materials), a study note, revision pack or quiz for the owner (left_for_you), a course's grades (transcript), or an "
         "entry in your own office (journal, observations, open_loops, inbox); also courses, instructors and terms "
         "when a new term begins. Use it whenever you take notes, leave the owner something to study, or record your "
         "own work; always give a one-line summary, and write in English unless the owner asked for Turkish. Do not use it to change an existing row "
@@ -394,7 +451,7 @@ class HQUpdateSkill(_HQSkill):
         "Change an existing row in Ultron HQ's Notion databases: its properties (state, status, summary, topics, "
         "instructor styles) and optionally its Markdown content, appended or replaced. Use it to mark a lecture "
         "Studied, close an open loop, mark a study note Read, add more notes to today's lecture, or record what an "
-        "instructor's exam looked like. Do not use it for pages outside HQ's databases, which it refuses, or to "
+        "instructor's exam looked like, or enter a score or letter in the transcript. Do not use it for pages outside HQ's databases, which it refuses, or to "
         "create rows (use hq_create); it never deletes child pages. Returns JSON with the updated row."
     )
     input_schema = {

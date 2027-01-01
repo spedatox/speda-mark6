@@ -13,6 +13,7 @@ import time
 import httpx
 
 from app.services.note_visuals import VisualError, extract
+from app.services.transcript import summary
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ PROTOCOL_HEADING = "Filing protocol"
 PLAYBOOK_TITLE = "Study Note Playbook"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # Notion's single-request upload limit
 DATABASES = ("terms", "courses", "instructors", "lectures", "materials", "left_for_you",
-             "journal", "observations", "open_loops", "inbox")
+             "journal", "observations", "open_loops", "inbox", "transcript")
 _JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 _PAGE_LINK = re.compile(r"https?://[^\s\"')>]*?([0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12})(?=[?#\"')>\s]|$)")
 # Notion serves its own files through signed links; written back into a page, they die within the hour.
@@ -115,6 +116,17 @@ def payload(schema, values):
         else:
             unknown.append(name)
     return out, unknown
+
+
+def stale_terms(terms, totals):
+    """(term id, right values) for each term row whose stored GPA figures no longer match the transcript."""
+    stored = {term["id"]: term["properties"] for term in terms}
+    out = []
+    for line in totals["terms"]:
+        right = {"GPA": line["gpa"], "CGPA": line["cgpa"], "Graded ECTS": line["graded_ects"]}
+        if any(stored[line["id"]].get(name) != value for name, value in right.items()):
+            out.append((line["id"], right))
+    return out
 
 
 class NotionHQ:
@@ -276,6 +288,27 @@ class NotionHQ:
             body["start_cursor"] = cursor
         data = await self._request("POST", f"/data_sources/{await self.data_source(key)}/query", body)
         return [row(page) for page in data.get("results", [])], data.get("next_cursor")
+
+    async def every(self, key):
+        """All rows of a small database."""
+        rows, cursor = await self.query(key, limit=100)
+        while cursor:
+            more, cursor = await self.query(key, limit=100, cursor=cursor)
+            rows += more
+        return rows
+
+    async def transcript(self):
+        """(rows, terms, GPA summary), or None when this HQ has no Transcript."""
+        if "transcript" not in (await self.map())["databases"]:
+            return None
+        rows, terms = await asyncio.gather(self.every("transcript"), self.every("terms"))
+        return rows, terms, summary(rows, terms)
+
+    async def refresh_gpa(self):
+        """Write each term's GPA and CGPA where they changed."""
+        _, terms, totals = await self.transcript()
+        for term, values in stale_terms(terms, totals):
+            await self.update(term, "terms", values)
 
     async def course(self, code):
         rows, _ = await self.query("courses", [{"property": "Code", "rich_text": {"equals": normalize_code(code)}}], limit=5)
