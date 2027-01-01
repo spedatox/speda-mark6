@@ -44,6 +44,14 @@ RUN uv sync --frozen --no-dev --no-install-project
 # Fetch the embedding model in its own layer, before any source is copied, so
 # code-only changes reuse it instead of re-downloading and re-shipping it.
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir='/app/.fastembed_cache')"
+# Notion and Tavily start through npx. Install them here so a new container starts them without
+# downloading: a download cut off by the startup limit leaves a broken copy that fails every retry.
+# Keep these versions equal to MCP_PACKAGE_PINS; a different pin is downloaded at startup instead.
+# npx asks the registry about the version on every start unless npm prefers its own cache.
+RUN echo "prefer-offline=true" >> /root/.npmrc \
+    && npx -y --package @notionhq/notion-mcp-server@2.6.1 -- node -e 0 \
+    && npx -y --package tavily-mcp@0.2.22 -- node -e 0 \
+    && rm -rf /root/.npm/_logs
 COPY app/ app/
 COPY forge/ forge/
 COPY scripts/ scripts/
