@@ -17,12 +17,14 @@ model decides) and the followed-topic check.
 """
 
 import asyncio
+import base64
 import json
 import logging
+import os
+import sys
 from datetime import datetime, timedelta
-from time import mktime
+from pathlib import Path
 
-import feedparser
 import httpx
 from sqlalchemy import delete, select
 
@@ -36,12 +38,14 @@ logger = logging.getLogger(__name__)
 
 _UA = "Speda-Mark-VI/1.0 (news collector)"
 _TIMEOUT = httpx.Timeout(10.0, connect=6.0)
+_PARSER = Path(__file__).with_name("parse_feeds.py")
+_PARSE_TIMEOUT = 120
 _MAX_ITEMS_PER_FEED = 40   # newest N entries per feed — older ones are stale anyway
 
 
-async def _fetch(client: httpx.AsyncClient, outlet: str, category: str, url: str) -> list[dict]:
-    """Fetch + parse one feed. Returns normalized item dicts; [] on any failure
-    (logged, never raised — a dead feed must not fail the whole poll)."""
+async def _download(client: httpx.AsyncClient, outlet: str, url: str) -> bytes | None:
+    """One feed's body; None on any failure (logged, never raised — a dead feed
+    must not fail the whole poll)."""
     try:
         try:
             resp = await client.get(url, headers={"User-Agent": _UA})
@@ -49,58 +53,85 @@ async def _fetch(client: httpx.AsyncClient, outlet: str, category: str, url: str
             # Retry a transient connection or response failure once.
             resp = await client.get(url, headers={"User-Agent": _UA})
         resp.raise_for_status()
+        return resp.content
     except Exception as e:  # noqa: BLE001
         logger.warning("news_feed_failed", extra={
             "outlet": outlet, "url": url, "error_type": type(e).__name__,
             "http_status": e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None,
         })
+        return None
+
+
+async def _parse(bodies: list[bytes]) -> list[list[dict] | None]:
+    """Parse in a separate process: in threads this work starves the event loop
+    (see parse_feeds.py). The process handles outside data, so it gets no secrets."""
+    if not bodies:
         return []
-    # feedparser is synchronous — keep it off the event loop.
-    parsed = await asyncio.to_thread(feedparser.parse, resp.content)
-    if not parsed.version:
-        logger.warning("news_feed_failed", extra={
-            "outlet": outlet, "url": url, "error_type": "InvalidFeed",
-            "http_status": resp.status_code,
-        })
-        return []
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", "-B", str(_PARSER), str(_MAX_ITEMS_PER_FEED),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env={key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "TZ") if key in os.environ})
+    try:
+        out, err = await asyncio.wait_for(process.communicate(
+            json.dumps([base64.b64encode(body).decode() for body in bodies]).encode()), _PARSE_TIMEOUT)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if process.returncode:
+        raise RuntimeError(f"Feed parser failed: {err.decode(errors='replace')[-500:]}")
+    return json.loads(out)
+
+
+async def _collect(client: httpx.AsyncClient, feeds: list[tuple[str, str, str]]) -> list[dict]:
+    """Fetch and parse every feed. Returns normalized item dicts in feed order."""
+    bodies = await asyncio.gather(*[_download(client, outlet, url) for outlet, _, url in feeds])
+    received = [(feed, body) for feed, body in zip(feeds, bodies) if body is not None]
     items: list[dict] = []
-    for entry in parsed.entries[:_MAX_ITEMS_PER_FEED]:
-        link = (getattr(entry, "link", "") or "").strip()
-        title = (getattr(entry, "title", "") or "").strip()
-        if not link or not title:
+    for ((outlet, category, url), _), entries in zip(received, await _parse([body for _, body in received]), strict=True):
+        if entries is None:
+            logger.warning("news_feed_failed", extra={
+                "outlet": outlet, "url": url, "error_type": "InvalidFeed", "http_status": 200})
             continue
-        summary = (getattr(entry, "summary", "") or "").strip()
-        published = None
-        tstruct = getattr(entry, "published_parsed", None) or getattr(entry, "updated_parsed", None)
-        if tstruct:
+        for entry in entries:
             try:
-                published = datetime.utcfromtimestamp(mktime(tstruct))
-            except (ValueError, OverflowError):
+                published = None if entry["published"] is None else datetime.utcfromtimestamp(entry["published"])
+            except (ValueError, OverflowError, OSError):
                 published = None
-        items.append({
-            "outlet": outlet,
-            "category": category,
-            "url": canonical_url(link),
-            "title": title,
-            "summary": summary[:2000],
-            "published_at": published,
-        })
+            items.append({
+                "outlet": outlet,
+                "category": category,
+                "url": canonical_url(entry["link"]),
+                "title": entry["title"],
+                "summary": entry["summary"],
+                "published_at": published,
+            })
     return items
+
+
+_polling: asyncio.Task | None = None
 
 
 async def poll_all(app=None, *, prune: bool = True) -> dict:
     """Run one full poll cycle. `app` (the FastAPI app) is used only to reach
     app.state for escalation services; when None, hits are flagged but no push
-    turn fires (safe for tests). Returns stats for the endpoint response."""
+    turn fires (safe for tests). Returns stats for the endpoint response.
+
+    n8n gives up on a slow poll and calls again while the first still runs. That
+    call joins the running poll instead of doing all the work twice."""
+    global _polling
+    if _polling is None or _polling.done():
+        _polling = asyncio.create_task(_poll(app, prune=prune))
+    return await asyncio.shield(_polling)
+
+
+async def _poll(app, *, prune: bool) -> dict:
     if not settings.news_poll_enabled:
         return {"enabled": False, "fetched": 0, "new": 0, "flagged": 0}
 
     feeds = enabled_feeds()
     async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
-        batches = await asyncio.gather(
-            *[_fetch(client, o, c, u) for (o, c, u) in feeds]
-        )
-    fetched = [item for batch in batches for item in batch]
+        fetched = await _collect(client, feeds)
 
     new_count = 0
     # Feeds repeat entries for weeks. One older than the retention window would be
@@ -109,6 +140,10 @@ async def poll_all(app=None, *, prune: bool = True) -> dict:
     async with AsyncSessionLocal() as db:
         # Within-batch dedup: first occurrence wins; later outlets fold into also_in.
         seen_urls: set[str] = set()
+        stored: set[str] = set()
+        urls = list({item["url"] for item in fetched})
+        for start in range(0, len(urls), 500):
+            stored.update(await db.scalars(select(NewsItem.url).where(NewsItem.url.in_(urls[start:start + 500]))))
         candidates = []
         for item in fetched:
             if item["url"] in seen_urls:
@@ -116,10 +151,7 @@ async def poll_all(app=None, *, prune: bool = True) -> dict:
             seen_urls.add(item["url"])
             if item["url"] in _folded or (item["published_at"] and item["published_at"] < oldest):
                 continue
-            stored = (
-                await db.execute(select(NewsItem.id).where(NewsItem.url == item["url"]))
-            ).scalar_one_or_none()
-            if stored is None:
+            if item["url"] not in stored:
                 candidates.append(item)
         same = await _same_stories(app, db, candidates)
         resolved: dict[int, NewsItem] = {}
