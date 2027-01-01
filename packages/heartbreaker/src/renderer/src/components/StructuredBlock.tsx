@@ -3,11 +3,12 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { parseTable, parseTimeline } from '../lib/richBlocks'
 import CodeBlock from './CodeBlock'
+import { MarkdownLink } from './ResearchImage'
 
 const plugins = [remarkGfm]
 function Inline({ text }: { text: string }) {
   return <ReactMarkdown remarkPlugins={plugins} allowedElements={['p', 'em', 'strong', 'del', 'code', 'a', 'br']} unwrapDisallowed
-    components={{ p: ({ children }) => <span>{children}</span> }}>{text}</ReactMarkdown>
+    components={{ a: MarkdownLink, p: ({ children }) => <span>{children}</span> }}>{text}</ReactMarkdown>
 }
 
 export function TableBlock({ source, title }: { source: string; title?: string }) {

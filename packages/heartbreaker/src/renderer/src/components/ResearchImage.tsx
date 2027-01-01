@@ -80,11 +80,11 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   return <ImagePreview src={src} alt={alt} showStatus />
 }
 
-export const MarkdownImageLink: NonNullable<Components['a']> = ({ node, href, children, ...props }) => {
-  const linkedImage = node?.children.some(child => child.type === 'element' && child.tagName === 'img')
-  const external = linkedImage && href && publicUrl(href)
-  return <a {...props} href={external || href} target={external ? '_blank' : props.target}
-    rel={external ? 'noreferrer' : props.rel}>{children}</a>
+/** Links open in a new tab so the chat stays put; in-page anchors (footnotes) and mail/phone links do not. */
+export const MarkdownLink: NonNullable<Components['a']> = ({ node: _node, href, children, ...props }) => {
+  const newTab = href && !/^(#|mailto:|tel:)/i.test(href)
+  return <a {...props} href={href} target={newTab ? '_blank' : props.target}
+    rel={newTab ? 'noopener noreferrer' : props.rel}>{children}</a>
 }
 
 export function ResearchPicture({ src, flow, title }: { src: string; flow?: boolean; title?: string }) {

@@ -29,7 +29,7 @@ import AircraftBlock from './AircraftBlock'
 import BusBlock from './BusBlock'
 import ErrorBoundary from './ErrorBoundary'
 import { BoardChatBlock } from './VoicePanelBody'
-import { MarkdownImage, MarkdownImageLink } from './ResearchImage'
+import { MarkdownImage, MarkdownLink } from './ResearchImage'
 import { BOARD_KINDS, type PanelKind } from '../lib/voicePanels'
 import HousePartyWarning from './HousePartyWarning'
 import { useT } from '../lib/i18n'
@@ -848,7 +848,7 @@ const REHYPE_PLUGINS: any = [[rehypeKatex, { throwOnError: false, errorColor: to
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mdComponents: any = {
-  img: MarkdownImage, a: MarkdownImageLink,
+  img: MarkdownImage, a: MarkdownLink,
   h1({ children }: { children?: React.ReactNode }) { return <StarkHeading tag="h1">{children}</StarkHeading> },
   h2({ children }: { children?: React.ReactNode }) { return <StarkHeading tag="h2">{children}</StarkHeading> },
   h3({ children }: { children?: React.ReactNode }) { return <StarkHeading tag="h3">{children}</StarkHeading> },

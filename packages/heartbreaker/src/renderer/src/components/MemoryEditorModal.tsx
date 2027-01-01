@@ -3,6 +3,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import ReactMarkdown from 'react-markdown'
+import { MarkdownLink } from './ResearchImage'
 import remarkGfm from 'remark-gfm'
 import { commitMemoryFile, fetchMemoryRevisions, memoryFileLabel, restoreMemoryRevision } from '../lib/api'
 import type { MemoryFileInfo, MemoryRevisionInfo } from '../lib/api'
@@ -784,7 +785,7 @@ export default function MemoryEditorModal({
                 <span>DOSSIER MARKDOWN CANLI ÖNİZLEME</span>
               </div>
               <div className="hb-mem-md">
-                <ReactMarkdown remarkPlugins={MEM_REMARK_PLUGINS}>
+                <ReactMarkdown components={{ a: MarkdownLink }} remarkPlugins={MEM_REMARK_PLUGINS}>
                   {content.trim() ? content : '*Dosya içeriği boş.*'}
                 </ReactMarkdown>
               </div>
