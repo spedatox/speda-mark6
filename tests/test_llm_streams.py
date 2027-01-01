@@ -183,3 +183,16 @@ async def test_a_busy_provider_is_asked_again_and_other_errors_are_not(memory, m
                     await stream.get_final_message()
         assert len(calls) == calls_made
         await client.close()
+
+
+async def test_an_empty_account_is_named_at_once_instead_of_waited_for(memory):
+    calls = []
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429, json={"error": {"code": "1113", "message": "Insufficient balance"}})
+    client = client_for(memory, handler)
+    with pytest.raises(ProviderError, match="kimi account is out of credit"):
+        async with client.stream_message(model="kimi:kimi-k2.6", system="", messages=[]) as stream:
+            await stream.get_final_message()
+    assert len(calls) == 1
+    await client.close()

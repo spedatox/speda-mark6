@@ -15,6 +15,7 @@ from app.services.coordination_budget import CoordinationError, ModelDispatchRej
 from app.services.llm_protocol import decode, request_body
 from app.services.model_policy import parse_model_ref
 
+NO_CREDIT_CODES = {"1113", "insufficient_quota", "credit_balance_exhausted"}
 BUSY_WAITS = (2, 6, 15, 30)  # seconds, when a provider answers "too many requests"
 
 logger = logging.getLogger(__name__)
@@ -217,6 +218,11 @@ class ProviderStream:
             if self.response.status_code >= 400:
                 status = self.response.status_code
                 # Never include raw provider errors/headers, which can contain secrets.
+                if status in {402, 429} and await self._out_of_credit(status):
+                    # Waiting cannot help, but a fallback on another provider can.
+                    provider = parse_model_ref(self.policy.spec.ref)[0]
+                    raise ProviderError("http_402", f"The {provider} account is out of credit. Top it up, or switch this "
+                                        "agent to a model from another provider.", retryable=True)
                 if self.policy.spec.protocol == "responses" and status in {400, 403}:
                     try:
                         error_code = (json.loads((await self.response.aread())[:4096]).get("error") or {}).get("code")
@@ -250,6 +256,16 @@ class ProviderStream:
         if self.cm and self.sdk:
             await self.cm.__aexit__(None, None, None)
             self.sdk = None
+
+    async def _out_of_credit(self, status):
+        """Providers also answer 429 for an empty account; only their error code tells it from a busy moment."""
+        if status == 402:
+            return True
+        try:
+            error = json.loads((await self.response.aread())[:4096]).get("error") or {}
+            return str(error.get("code")) in NO_CREDIT_CODES
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            return False
 
     def event_stream(self):
         if self._events is None:
