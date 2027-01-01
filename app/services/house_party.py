@@ -48,7 +48,7 @@ def expand(run, party, spending):
     run.limits = {**run.limits, "run": {**run.limits["run"],
         "contributions": max(limits.contributions, CONTRIBUTIONS), "seconds": seconds,
         "concurrency": max(limits.concurrency, min(8, spending.concurrent_calls))}}
-    run.deadline = time.time() + seconds if seconds else 0
+    run.deadline = time.time() + seconds if seconds and spending.enforce_limits else 0
     run.policy = {**run.policy, "house_party": {key: party[key] for key in ("objective", "engaged_at", "width")}}
 
 

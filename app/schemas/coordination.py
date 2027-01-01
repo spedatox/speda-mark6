@@ -21,14 +21,14 @@ class RunLimits(Contract):
     calls: int = Field(default=16, ge=0, le=1000)
     tokens: int = Field(default=200000, ge=0, le=20000000)
     microdollars: int = Field(default=0, ge=0)
-    seconds: int = Field(default=0, ge=0, le=86400, description="Zero disables the overall run deadline; per-call and command timeouts still apply.")
+    seconds: int = Field(default=0, ge=0, le=86400, description="Overall time limit of a run, applied only while limits are enforced. Zero disables it; per-call and command timeouts always apply.")
     contributions: int = Field(default=6, ge=1, le=32)
     concurrency: int = Field(default=3, ge=1, le=8)
 
 
 class SpendingPolicy(Contract):
     paused: bool = True
-    enforce_limits: bool = Field(default=True, description="Enforce daily allowances, run spending ceilings and configured prices. Per-run execution bounds still apply when disabled.")
+    enforce_limits: bool = Field(default=True, description="Enforce daily allowances, run spending ceilings and configured prices. When disabled, usage is only metered and no running reply is cut off.")
     daily_calls: int = Field(default=0, ge=0)
     daily_tokens: int = Field(default=0, ge=0)
     daily_microdollars: int = Field(default=0, ge=0)

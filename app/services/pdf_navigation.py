@@ -2,6 +2,7 @@
 """Local PDF navigation. Original bytes stay in the attachment store."""
 import asyncio
 import io
+import threading
 import time
 
 from pypdf import PdfReader
@@ -61,23 +62,37 @@ def preview_pdf(blob):
 PAGE_VIEW_PIXELS = 1600
 
 
+# PDFium keeps global state and crashes or corrupts documents when two threads use it.
+_PDFIUM = threading.Lock()
+
+
 def render_pdf_page(blob, page, pixels=PAGE_VIEW_PIXELS):
     """One page as a JPEG, rendered locally; its longer side at most ``pixels``."""
+    total, images = render_pdf_pages(blob, [page], pixels)
+    return total, images.get(page)
+
+
+def render_pdf_pages(blob, pages, pixels=PAGE_VIEW_PIXELS):
+    """(page count, {page: JPEG}) for the wanted pages that exist, opening the document once."""
     import pypdfium2
-    document = pypdfium2.PdfDocument(blob)
-    try:
-        total = len(document)
-        if not 1 <= page <= total:
-            return total, None
-        sheet = document[page - 1]
-        width, height = sheet.get_size()
-        scale = min(2.0, pixels / max(width, height, 1))
-        image = sheet.render(scale=scale).to_pil().convert('RGB')
-        out = io.BytesIO()
-        image.save(out, format='JPEG', quality=80)
-        return total, out.getvalue()
-    finally:
-        document.close()
+    images = {}
+    with _PDFIUM:
+        document = pypdfium2.PdfDocument(blob)
+        try:
+            total = len(document)
+            for page in pages:
+                if not 1 <= page <= total:
+                    continue
+                sheet = document[page - 1]
+                width, height = sheet.get_size()
+                scale = min(2.0, pixels / max(width, height, 1))
+                image = sheet.render(scale=scale).to_pil().convert('RGB')
+                out = io.BytesIO()
+                image.save(out, format='JPEG', quality=80)
+                images[page] = out.getvalue()
+        finally:
+            document.close()
+    return total, images
 
 
 def read_pdf_page(blob, page, offset):

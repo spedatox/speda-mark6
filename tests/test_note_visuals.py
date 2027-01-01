@@ -97,7 +97,7 @@ def test_a_toggle_that_hides_nothing_is_refused():
 def test_slide_text_says_what_it_leaves_out():
     from app.skills.read_chat_attachment import read_document_text
     text = "## Slide 1\n[picture]\nHello"
-    assert "view=true" in read_document_text(text, len(text), None, 0)["not_in_this_text"]
+    assert "slides=true" in read_document_text(text, len(text), None, 0)["not_in_this_text"]
     assert "not_in_this_text" not in read_document_text("Hello", 5, None, 0)
 
 

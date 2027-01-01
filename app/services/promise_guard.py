@@ -29,7 +29,9 @@ SYSTEM = (
     "this turn ('cleared', 'saved', 'sent', 'booked', 'updated') — and that NO listed action carries out or "
     "records. A promise is backed only when an action in this turn performed it or durably scheduled or "
     "recorded it (a saved memory or tracked item, a created reminder or automation, a calendar change, a "
-    "sent message). Saying something was done in an EARLIER turn is not a claim for this audit, and neither "
+    "sent message). When documents_read_this_turn is present it is the true record of how much of each "
+    "document was read: a reply that says or implies more of one was read or covered is a claimed_done that is not "
+    "backed. Saying something was done in an EARLIER turn is not a claim for this audit, and neither "
     "is describing what something set up earlier will do ('the 19:30 check will push you the result'). A "
     "step the reply announces and then carries out within this same turn ('one second, let me pull the "
     "article') is backed by that action. Ordinary conversation, opinions, offers phrased as questions or "
@@ -75,11 +77,12 @@ def _parse(text):
     return [item for item in items or [] if isinstance(item, dict) and str(item.get("quote") or "").strip()][:6]
 
 
-async def unbacked_promises(client, context, reply: str, actions: list[dict]) -> list[dict]:
+async def unbacked_promises(client, context, reply: str, actions: list[dict], documents=()) -> list[dict]:
     """Promises and claims in `reply` that no action in this turn backs. [] when unsure."""
     if not reply.strip() or client is None:
         return []
-    payload = json.dumps({"reply": reply[:6000], "actions_this_turn": actions[:40]}, ensure_ascii=False)
+    payload = json.dumps({"reply": reply[:6000], "actions_this_turn": actions[:40],
+                          **({"documents_read_this_turn": list(documents)} if documents else {})}, ensure_ascii=False)
     try:
         async with asyncio.timeout(CHECK_SECONDS):
             response = await client.create_message(

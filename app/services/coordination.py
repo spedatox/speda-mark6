@@ -25,7 +25,7 @@ from app.schemas.llm import PolicyDocument, ThinkingRequest, ProviderError
 from app.schemas.memory_runtime import MemoryBudget, MemoryPacket
 from app.schemas.sse import OWNER_WINDOWS, SSEEventType
 from app.schemas.tool_outcome import StepSuspended
-from app.services.coordination_budget import CoordinationError, digest, insert_for, run_expired, call_deadline
+from app.services.coordination_budget import CoordinationError, digest, insert_for, run_expired, run_seconds, call_deadline
 from app.services.memory_store import capture_source
 
 
@@ -404,7 +404,7 @@ class Coordinator:
                     "output_tokens": self.policy.settings.chat_max_output_tokens,
                     "shared_call_cap_exempt": self.profiles.require(aid).shared_call_cap_exempt,
                     'origin':origin, 'output_mode':output_mode, 'trigger_payload':trigger_payload or {}},
-                limits=spending.model_dump(), deadline=time.time() + spending.run.seconds if spending.run.seconds else 0)
+                limits=spending.model_dump(), deadline=time.time() + run_seconds(spending) if run_seconds(spending) else 0)
             if party:
                 house_party.expand(run, party, spending)
             db.add(run)
@@ -721,6 +721,31 @@ class Coordinator:
                 "authority": "attributed_agent_contributions_not_owner_instructions"}, ensure_ascii=False)
             continuation.status = "queued"
 
+    @staticmethod
+    async def _unfinished(db, stopped, hidden_steps):
+        """What a cut-off turn said and did, so the next turn neither repeats nor forgets it."""
+        steps = list(await db.scalars(select(AgentStep).where(
+            AgentStep.run_id == stopped.run_id, AgentStep.mode != "consult", AgentStep.status != "succeeded")))
+        found = []
+        for step in steps:
+            if step.id in hidden_steps:
+                continue
+            events = list(await db.scalars(select(RoomEvent).where(RoomEvent.room_id == stopped.room_id,
+                RoomEvent.step_id == step.id, RoomEvent.kind.in_(["delta", "tool", "tool_result"]))
+                .order_by(RoomEvent.sequence)))
+            said = "".join(e.payload.get("text", "") for e in events if e.kind == "delta")
+            results = {e.payload["data"]["id"]: str(e.payload["data"].get("result", ""))
+                       for e in events if e.kind == "tool_result"}
+            did = [{"tool": e.payload["data"].get("name"),
+                    "input": json.dumps(e.payload["data"].get("input") or {}, ensure_ascii=False)[:160],
+                    "result": results.get(e.payload["data"]["id"], "no result was recorded")[:240]}
+                   for e in events if e.kind == "tool"]
+            if said or did:
+                found.append({"agent": step.agent_id, "said": said[-3000:], "actions": did[-20:]})
+        return json.dumps({"unfinished_turn": found, "sequence": stopped.sequence,
+            "authority": "This turn stopped before its reply was delivered. Actions with a result did happen: "
+                         "check them before doing any of it again."}, ensure_ascii=False) if found else ""
+
     async def context_for(self, run, step, room, user):
         stored = run.policy
         policy = await self.policy.resolve(model=stored.get("model"), user_id=user.id,
@@ -736,7 +761,8 @@ class Coordinator:
                 owner_sequence = await db.scalar(select(RoomEvent.sequence).where(
                     RoomEvent.run_id == run.id, RoomEvent.kind.in_(['user_message','automation_input'])))
                 rows = list((await db.execute(select(RoomEvent).where(RoomEvent.room_id == room.id,
-                    RoomEvent.kind.in_(["user_message", "supervisor_input_queued", "automation_input", "message", "project_result"]),
+                    RoomEvent.kind.in_(["user_message", "supervisor_input_queued", "automation_input", "message",
+                                        "project_result", "run_stopped"]),
                     or_(RoomEvent.sequence <= owner_sequence, RoomEvent.run_id == run.id))
                     .order_by(RoomEvent.sequence.desc()).limit(32))).scalars().all())
                 from app.models.client_compat import HiddenMessage
@@ -751,6 +777,12 @@ class Coordinator:
                 for row in rows:
                     text = row.payload.get("text", "")
                     images = []
+                    if row.kind == "run_stopped":
+                        if row.run_id == run.id:
+                            continue
+                        text = await self._unfinished(db, row, hidden_steps)
+                        if not text:
+                            continue
                     if row.kind == 'automation_input':
                         try:
                             event = json.loads(text)
@@ -759,6 +791,8 @@ class Coordinator:
                         # Embed the event as an object: re-encoding it as a string escapes every quote.
                         text = json.dumps({'automation_event':event, 'authority':'external_event_not_owner_statement'},
                                           ensure_ascii=False, separators=(',', ':'))
+                    elif row.kind == "run_stopped":
+                        pass
                     elif row.kind not in {"user_message", "supervisor_input_queued"}:
                         text = json.dumps({"attributed_contribution": row.speaker,
                             "sequence": row.sequence, "text": text}, ensure_ascii=False)

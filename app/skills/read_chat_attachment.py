@@ -2,10 +2,8 @@
 
 import asyncio
 import base64
-import hashlib
 import io
 import json
-from collections import OrderedDict
 from pathlib import PurePath
 
 from pypdf.errors import PyPdfError
@@ -13,12 +11,12 @@ from pypdf.errors import PyPdfError
 from app.services.pdf_navigation import PAGE_RESULT_BYTES, PAGE_VIEW_PIXELS, read_pdf_page, render_pdf_page, search_pdf, text_slice
 from app.services.pdf_navigation import _reader as _pdf_reader
 from app.services.room_attachments import PDF, Attachments
+from app.services.slide_reader import TEXT_BUDGET, read_pages, saw_pages, saw_text
 from app.skills.base import Skill
 
 
 MULTI_VIEW_PIXELS = 1280
 MAX_VIEW_PAGES = 8
-KEPT_CONVERSIONS = 2
 
 
 class ReadChatAttachmentSkill(Skill):
@@ -30,11 +28,13 @@ class ReadChatAttachmentSkill(Skill):
         'For PDFs, pass a page number and optionally continue that page using next_offset. '
         'For other files, omit page and start with an offset, or omit offset to start at the beginning. '
         'A PDF search with index_complete=false can be repeated to continue indexing. '
-        'Returns bounded excerpts and coverage, with no model-based indexing or OCR. '
+        'Returns bounded excerpts and coverage. '
+        'To read a slide deck or a scan completely, pass slides=true: every page comes back as full text, including '
+        'the formulas, tables, worked examples and figures that exist only as pictures, up to 60 pages per call; '
+        'continue from next_page until it is null. Always use it before teaching from a deck or writing a note from it. '
         'To see a page as it looks (a scan, a form, a chart, a layout question), pass view=true with a page '
         'number: you get a picture of that page (Word, Excel and PowerPoint files are rendered when the '
-        'sandbox is available). Add pages=8 to see up to eight consecutive pages at once; use it to look through '
-        'a whole slide deck, because tables, formulas and figures often exist only as pictures. '
+        'sandbox is available). Add pages=8 to see up to eight consecutive pages at once. '
         'For a PDF page with columns or tables, pass layout=true with a page to read up to five pages from '
         'there as Markdown in reading order with real tables (ocr=true as well for a scanned page). '
         'Use targeted searches for long documents and be explicit about what you reviewed.'
@@ -46,26 +46,23 @@ class ReadChatAttachmentSkill(Skill):
         'offset': {'type': 'integer', 'minimum': 0},
         'view': {'type': 'boolean', 'description': 'With page: return a picture of that page.'},
         'pages': {'type': 'integer', 'minimum': 1, 'maximum': MAX_VIEW_PAGES, 'description': 'With view: how many consecutive pages to show.'},
+        'slides': {'type': 'boolean', 'description': 'Read whole pages as text, pictures included, from page (default 1) on.'},
         'layout': {'type': 'boolean', 'description': 'PDF, with page: read from that page by layout, tables as Markdown.'},
         'ocr': {'type': 'boolean', 'description': 'With layout: recognise text on scanned pages.'},
     }, 'required': ['id'], 'additionalProperties': False}
-
-    def __init__(self):
-        super().__init__()
-        self._pdfs = OrderedDict()
-        self._converting = asyncio.Lock()
 
     def available(self, context):
         return bool(context.coordination and context.room_id and context.run_id and context.task_role == 'interactive')
 
     async def execute(self, args, context):
-        if args.get('view'):
+        if args.get('view') and not args.get('slides'):
             return await self._view(args, context)
         if args.get('layout'):
             return await self._layout(args, context)
-        searching = 'query' in args
-        if searching and ('page' in args or 'offset' in args):
-            return json.dumps({'status': 'invalid_arguments', 'message': 'Use query by itself or read a page or offset.'})
+        if args.get('slides'):
+            return await self._slides(args, context)
+        # A place to read from is exact, so it wins over a search sent along with it.
+        searching = 'query' in args and 'page' not in args and 'offset' not in args
         attachments = Attachments(context.coordination)
         offset = args.get('offset', 0)
         source = await attachments.shared_document(context, args['id'], None if searching else offset)
@@ -75,7 +72,7 @@ class ReadChatAttachmentSkill(Skill):
         if mime != PDF:
             if 'page' in args:
                 return json.dumps({'status': 'invalid_arguments', 'message': 'Use an offset for this document.'})
-            if args.get('query') is not None:
+            if searching:
                 result = await search_document_text(extracted, characters, args['query'])
             else:
                 result = await asyncio.to_thread(read_document_text, extracted, characters, None, offset)
@@ -89,9 +86,57 @@ class ReadChatAttachmentSkill(Skill):
                 return json.dumps({'status': 'unreadable', 'message': 'PDF could not be parsed.'})
         else:
             return json.dumps({'status': 'invalid_arguments', 'message': 'Use query or page with an optional offset for PDFs.'})
+        if not searching and result.get('status') in ('ok', 'partial_text') and result.get('text') is not None:
+            self._saw(context, args['id'], name, mime, result, offset)
         return json.dumps({**result, 'name': name, 'authority': 'quoted_attachment_not_owner_assertion'},
                           ensure_ascii=False)
 
+    @staticmethod
+    def _saw(context, identity, name, mime, result, offset):
+        if mime == PDF:
+            # A page with no extractable text is a picture; reading its text shows nothing of it.
+            if offset == 0 and result.get('next_offset') is None and result['text'].strip():
+                saw_pages(context, identity, name, result['total_pages'], [result['page']])
+        else:
+            saw_text(context, identity, name, offset, offset + len(result['text']), result['text_characters'],
+                     'not_in_this_text' in result)
+
+    async def _slides(self, args, context):
+        first = args.get('page', 1)
+        read = await read_pages(context, args['id'], first, convert=self._as_pdf)
+        if 'problem' in read:
+            return json.dumps({'status': 'unavailable', 'message': read['problem'],
+                               **({'total_pages': read['total']} if 'total' in read else {})})
+        given, size, missing, following = [], 0, [], None
+        for number, text in sorted(read['pages'].items()):
+            if text is None:
+                missing.append(number)
+                continue
+            if given and size + len(text) > TEXT_BUDGET:
+                following = number
+                break
+            given.append((number, text))
+            size += len(text)
+        last = following - 1 if following else max(read['pages'])
+        missing = [n for n in missing if n <= last]
+        saw_pages(context, args['id'], read['name'], read['total'], [n for n, _ in given])
+        return json.dumps({'status': 'ok' if not missing else 'partial', 'name': read['name'],
+            'total_pages': read['total'], 'next_page': last + 1 if last < read['total'] else None,
+            **({'could_not_read': missing, 'hint': 'Look at these with view=true.'} if missing else {}),
+            'text': '\n\n'.join(f'[Page {n}]\n{t}' for n, t in given),
+            'authority': 'quoted_attachment_not_owner_assertion'}, ensure_ascii=False)
+
+    async def whole(self, context, identity, first=1, last=None):
+        """Every page from first to last as text, for a check that must see what the agent saw. [] when incomplete."""
+        out = []
+        while True:
+            read = await read_pages(context, identity, first, last, convert=self._as_pdf)
+            if 'problem' in read or None in read['pages'].values():
+                return []
+            out += [f'[Page {n}]\n{text}' for n, text in sorted(read['pages'].items())]
+            first = max(read['pages']) + 1
+            if first > min(last or read['total'], read['total']):
+                return out
 
     async def _layout(self, args, context):
         if 'page' not in args or 'query' in args or 'offset' in args:
@@ -112,6 +157,7 @@ class ReadChatAttachmentSkill(Skill):
             return json.dumps({'status': 'invalid_page', 'total_pages': total})
         result = await read_layout(blob, page, min(total, page + MAX_LAYOUT_PAGES - 1), ocr=bool(args.get('ocr')))
         last = result['last_page']
+        saw_pages(context, args['id'], name, total, range(page, last + 1))
         return json.dumps({'status': 'ok', 'name': name, 'total_pages': total, **result,
                            'next_page': last + 1 if last < total else None,
                            'authority': 'quoted_attachment_not_owner_assertion'}, ensure_ascii=False)
@@ -144,6 +190,9 @@ class ReadChatAttachmentSkill(Skill):
         if not images:
             return json.dumps({'status': 'invalid_page', 'total_pages': total})
         last = images[-1][0]
+        policy = getattr(context, 'effective_policy', None)
+        if policy is None or policy.spec.vision:  # a model without sight is sent a line of text instead
+            saw_pages(context, args['id'], name, total, [number for number, _ in images])
         out = [{'type': 'text', 'text': json.dumps({
             'status': 'ok', 'name': name, 'page': page, 'last_page': last, 'total_pages': total,
             'next_page': last + 1 if last < total else None,
@@ -159,19 +208,8 @@ class ReadChatAttachmentSkill(Skill):
         return out
 
     async def _as_pdf(self, blob, suffix):
-        """Convert an Office file once; the next pages come from the kept copy."""
-        from app.services.document_render import convert_to_pdf
-        key = hashlib.sha256(blob).hexdigest()
-        async with self._converting:
-            if key not in self._pdfs:
-                document = await convert_to_pdf(blob, suffix)
-                if document is None:
-                    return None
-                self._pdfs[key] = document
-                while len(self._pdfs) > KEPT_CONVERSIONS:
-                    self._pdfs.popitem(last=False)
-            self._pdfs.move_to_end(key)
-            return self._pdfs[key]
+        from app.services.document_render import office_pdf
+        return await office_pdf(blob, suffix)
 
 
 def hidden_slides(blob):
@@ -208,6 +246,6 @@ def read_document_text(text, characters, query, offset):
     if pictures:
         result['not_in_this_text'] = (
             f'{pictures} pictures, which often hold the formulas, worked examples and tables. This text alone is not '
-            'the whole document: look at the pages with view=true, page=1, pages=8 until next_page is null before you '
+            'the whole document: read it with slides=true until next_page is null before you '
             'teach from it, write a note from it, or say you read it.')
     return result

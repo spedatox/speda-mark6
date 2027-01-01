@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from app.services.notion_hq import NotionHQ, NotionHQError, payload
+from app.services.slide_reader import saw_pages
 from app.skills.notion_hq import hq_skills
 
 INDEX = "11111111-1111-1111-1111-111111111111"
@@ -218,7 +219,7 @@ def tools(notion):
 
 
 def owner(user_id=1):
-    return SimpleNamespace(user_id=user_id, timezone="Europe/Istanbul", agent_id="ultron")
+    return SimpleNamespace(user_id=user_id, timezone="Europe/Istanbul", agent_id="ultron", request_id="r", extra={})
 
 
 async def call(tools, name, args, context=None):
@@ -277,9 +278,55 @@ async def test_lecture_is_filed_under_its_course_once(notion, tools):
     assert again["status"] == "exists" and again["page"]["id"] == created["page"]["id"]
 
 
-async def test_create_refuses_fields_the_database_does_not_have(tools):
+async def test_a_field_the_database_lacks_is_reported_and_the_row_is_still_saved(notion, tools):
     result = await call(tools, "hq_create", {"database": "lectures", "title": "x", "area": "Weakness"})
-    assert result == {"status": "invalid_arguments", "reason": "lectures has no field for: area."}
+    assert result["status"] == "created" and result["page"]["id"] in notion.pages
+    assert result["not_saved"] == ["area"] and "topics" in result["hint"]
+    nothing = await call(tools, "hq_update", {"page_id": result["page"]["id"], "area": "Weakness"})
+    assert nothing["status"] == "invalid_arguments" and nothing["not_saved"] == ["area"]
+
+
+DECK = "d" * 32
+NOTE = {"database": "left_for_you", "title": "Ch 6", "kind": "Study Note", "body": "z = 5.41"}
+
+
+async def test_a_study_note_waits_until_its_source_was_read_whole(notion, tools):
+    context, before = owner(), set(notion.pages)
+    assert (await call(tools, "hq_create", NOTE, context))["status"] == "needs_sources"
+    saw_pages(context, DECK, "ch6.pptx", 29, [1, 2, 3, 7])
+    refused = await call(tools, "hq_file", {"entries": [{**NOTE, "sources": [{"id": DECK}]}]}, context)
+    assert refused["results"][0]["status"] == "source_not_read" and "4-6, 8-29" in refused["results"][0]["unread"][0]
+    assert set(notion.pages) == before
+    part = await call(tools, "hq_create", {**NOTE, "sources": [{"id": DECK, "first_page": 1, "last_page": 3}]}, context)
+    assert part["status"] == "created"
+    assert (await call(tools, "hq_create", {**NOTE, "sources": []}))["status"] == "created"
+
+
+async def test_a_saved_note_is_checked_against_its_source_when_the_turn_ends(notion, monkeypatch):
+    from app.services import note_review
+    asked = []
+
+    async def judge(client, **args):
+        asked.append(args["payload"])
+        return {"missing": [{"page": 2, "what": "Type II error"}], "wrong": [], "unsupported": "none"}
+
+    class Reader:
+        async def whole(self, context, identity, first, last):
+            return ["[Page 1]\nz test", "[Page 2]\nType II error"]
+
+    monkeypatch.setattr(note_review, "ask_json", judge)
+    hq = NotionHQ(Token(), INDEX, transport=httpx.MockTransport(notion.handler))
+    registry = SimpleNamespace(_skills={"read_chat_attachment": Reader()})
+    tools, context = {s.name: s for s in hq_skills(hq, registry)}, owner()
+    saw_pages(context, DECK, "ch6.pptx", 2, [1, 2])
+    page = (await call(tools, "hq_create", {**NOTE, "sources": [{"id": DECK}]}, context))["page"]["id"]
+    for _ in range(2):
+        (check,) = context.extra.pop("turn_end_checks").values()
+        message = await check()
+        assert "Type II error" in message and page in message
+        await call(tools, "hq_update", {"page_id": page, "body": "Type II: do not reject a false H0"}, context)
+    assert "z = 5.41" in asked[0]["note"] and "Type II: do not reject" in asked[1]["note"]
+    assert "turn_end_checks" not in context.extra  # two rounds, then the reply goes out
 
 
 async def test_unknown_course_is_reported_not_raised(tools):
@@ -491,8 +538,9 @@ async def test_attachments_are_refused_when_too_large_unshared_or_misplaced(noti
     assert (await call(tools, "hq_create", args, context))["code"] == "file_too_large"
     assert (await call(tools, "hq_create", {**args, "attachments": ["c" * 32]}, context))["code"] == "attachment_unavailable"
     assert (await call(tools, "hq_create", args))["code"] == "attachment_unavailable"
-    assert "attachments" in (await call(tools, "hq_create", {**args, "database": "journal"}, context))["reason"]
-    assert set(notion.pages) == before and not notion.uploads
+    assert set(notion.pages) == before
+    assert "attachments" in (await call(tools, "hq_create", {**args, "database": "journal"}, context))["not_saved"]
+    assert not notion.uploads
 
 
 async def test_read_pages_long_content(notion, tools):
@@ -574,16 +622,17 @@ async def test_file_writes_a_whole_session_in_one_call(notion, tools):
 async def test_file_reports_each_entry_on_its_own(notion, tools):
     result = await call(tools, "hq_file", {"entries": [
         {"database": "materials", "title": "Slides", "date": "2026-12-20"},
-        {"database": "journal", "page_id": "x", "title": "Both"},
+        {"database": "courses", "page_id": "course-243", "summary": "Both given"},
         {"database": "journal", "summary": "No title"},
         {"page_id": "outside", "summary": "x"},
         {"database": "journal", "title": "Still filed", "course_code": "NOPE999"},
         {"database": "journal", "title": "Filed anyway"},
     ]})
-    assert result["status"] == "partial" and result["created"] == 1 and result["failed"] == 5
+    assert result["status"] == "partial" and result["created"] == 2 and result["updated"] == 1 and result["failed"] == 3
+    assert result["saved_without_some_fields"] == 1
     statuses = [r["status"] for r in result["results"]]
-    assert statuses == ["invalid_arguments", "invalid_arguments", "invalid_arguments", "refused", "error", "created"]
-    assert "date" in result["results"][0]["reason"]
+    assert statuses == ["created", "updated", "invalid_arguments", "refused", "error", "created"]
+    assert result["results"][0]["not_saved"] == ["date"]
 
 
 CHART = "```chart\n" + json.dumps({"type": "line", "title": "Balance", "caption": "It falls", "x": ["2025", "2026"],
@@ -627,3 +676,25 @@ async def test_kept_images_read_short_and_cannot_be_written_back(notion, tools):
     assert text == '<image source="notion-file:kept-on-page">\nA\n</image>'
     result = await call(tools, "hq_update", {"page_id": "pic", "body": text, "body_mode": "replace"})
     assert result["code"] == "expiring_link"
+
+
+async def test_a_course_keeps_one_row_however_it_is_filed(notion, tools):
+    before = len(notion.pages)
+    filed = await call(tools, "hq_file", {"entries": [
+        {"database": "courses", "title": "MIS243 — General Accounting", "course_code": "mis 243", "summary": "Ch 14 done."}]})
+    assert filed["results"][0]["status"] == "updated" and len(notion.pages) == before
+    row = notion.pages["course-243"]["properties"]
+    assert row["Summary"]["rich_text"][0]["text"]["content"] == "Ch 14 done."
+    assert "MIS243 —" not in json.dumps(row["Name"], ensure_ascii=False)
+    nameless = await call(tools, "hq_create", {"database": "courses", "title": "Something"})
+    assert nameless["status"] == "invalid_arguments" and len(notion.pages) == before
+    new = await call(tools, "hq_create", {"database": "courses", "title": "New Course", "code": "ABC 101"})
+    assert new["status"] == "created" and "not_saved" not in new
+
+
+async def test_the_same_note_is_not_filed_twice(notion, tools):
+    args = {"database": "materials", "title": "Ch 8 slides", "course_code": "MIS243", "kind": "Slides"}
+    first = await call(tools, "hq_create", args)
+    again = await call(tools, "hq_create", args)
+    assert first["status"] == "created"
+    assert again["status"] == "exists" and again["page"]["id"] == first["page"]["id"]

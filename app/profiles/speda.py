@@ -39,6 +39,7 @@ class SPEDAProfile(AgentProfile):
         ModelSpec(ref="zai:glm-4.5-air", protocol="chat", control="toggle", can_disable=True),
         ModelSpec(ref="zai:glm-5.2", protocol="chat", control="effort", efforts=("high", "max"), can_disable=True),
         ModelSpec(ref="zai:glm-5.3", protocol="chat", control="effort", efforts=("low", "high", "max")),
+        ModelSpec(ref="zai:glm-5.4", protocol="chat", control="effort", efforts=("low", "high", "max"), vision=True),
         ModelSpec(ref="zai:glm-5.3-flash", protocol="chat", control="effort", efforts=("low", "high", "max"), vision=True),
         ModelSpec(ref="zai:glm-5.3-flashx", protocol="chat", control="effort", efforts=("low", "high", "max"), vision=True),
         ModelSpec(ref="deepseek:deepseek-v4-flash", protocol="chat", control="effort", efforts=("low", "high", "max"), can_disable=True),

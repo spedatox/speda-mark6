@@ -1055,6 +1055,22 @@ class AgentOrchestrator:
                         await supervisor.record_boundary(messages)
                         iterations += 1
                         continue
+                # Work a tool asked to have checked once the agent believes it is finished.
+                if not final_report and (checks := context.extra.pop("turn_end_checks", None)):
+                    found = []
+                    for name, check in checks.items():
+                        try:
+                            found.append(await check())
+                        except Exception as exc:  # noqa: BLE001 — a broken check never costs the reply
+                            log.warning("turn_end_check_failed", extra={"request_id": context.request_id,
+                                "check": name.split(":")[0], "error_type": type(exc).__name__})
+                    if found := [note for note in found if note]:
+                        log.info("turn_end_check_findings", extra={"request_id": context.request_id, "count": len(found)})
+                        messages.append({"role": "user", "content": [{"type": "text", "text": "\n\n".join(found)}]})
+                        yield SSEEvent(type=SSEEventType.CHUNK, data="\n\n",
+                                       session_id=context.session_id, request_id=context.request_id)
+                        iterations += 1
+                        continue
                 # Hold the agent to its own words: a promise or "done" with no action behind
                 # it goes back to the agent once, to be made real or withdrawn.
                 if (context.triggered_by in {"user", "n8n"} and context.task_role == "interactive"
@@ -1062,8 +1078,10 @@ class AgentOrchestrator:
                         and not final_report):
                     context.extra["promise_checked"] = True
                     from app.services.promise_guard import enforcement_note, turn_actions, unbacked_promises
+                    from app.services.slide_reader import coverage
                     reply = "".join(block.get("text", "") for block in assistant_content if block["type"] == "text")
-                    unbacked = await unbacked_promises(self._client, context, reply, turn_actions(messages, turn_start))
+                    unbacked = await unbacked_promises(self._client, context, reply, turn_actions(messages, turn_start),
+                                                       documents=coverage(context))
                     if unbacked:
                         messages.append({"role": "user", "content": [{"type": "text", "text": enforcement_note(unbacked)}]})
                         yield SSEEvent(type=SSEEventType.CHUNK, data="\n\n",

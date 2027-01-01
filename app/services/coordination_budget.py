@@ -68,9 +68,20 @@ def run_expired(run):
     return run.deadline > 0 and run.deadline <= time.time()
 
 
+# A long study note is thousands of tokens in one call. A provider that goes silent is
+# caught much sooner by the connection's own read timeout.
+CALL_SECONDS = 600
+
+
+def run_seconds(spending):
+    """The overall time limit of a run, or 0. Like every other ceiling it stops work only when enforced:
+    cutting a live reply at a fixed minute throws away what the agent already did."""
+    return spending.run.seconds if spending.enforce_limits else 0
+
+
 def call_deadline(run):
     """Keep each provider call bounded even when the overall run is not."""
-    return time.monotonic() + (max(0, run.deadline - time.time()) if run.deadline else 120)
+    return time.monotonic() + (max(0, run.deadline - time.time()) if run.deadline else CALL_SECONDS)
 
 
 def run_timeout(run):
@@ -216,7 +227,7 @@ class CoordinationBudget:
             run = await db.get(CoordinationRun, context.run_id)
             if run and run.deadline == 0:
                 context.extra["no_run_deadline"] = True
-                policy = replace(policy, deadline=time.monotonic() + 120)
+                policy = replace(policy, deadline=call_deadline(run))
         args["policy"] = policy
         body = request_body(policy, args["system"], args["messages"], args.get("tools", []), args["max_tokens"])
         if hasattr(self.client, "configured") and not self.client.configured(policy.spec.ref):

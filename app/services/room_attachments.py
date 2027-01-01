@@ -120,6 +120,9 @@ class Attachments:
                 elif previous_sha != sha:
                     raise CoordinationError('attachment_conflict', 'Attachment identity already has different content', 409)
                 ids.append(identity)
+        from app.services.document_render import prepare
+        for item in prepared:
+            prepare(item['original'], item['name'])
         return ids
 
     async def upload(self, owner, room_id, upload):

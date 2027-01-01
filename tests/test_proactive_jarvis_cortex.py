@@ -834,6 +834,7 @@ async def test_track_state_from_a_tool_writes_canonically_and_surfaces_next_turn
         "status": "planned",
         "starts_on": (today + timedelta(days=1)).isoformat(),
         "salience": "high",
+        "ends_when": "The owner is back from the trip.",
         "question": "When are you returning so I can clear conflicting local commitments?",
         "basis": "tool_result",
         "evidence_note": "Calendar event: Intercity bus departure tomorrow 13:00",
